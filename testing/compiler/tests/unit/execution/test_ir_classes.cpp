@@ -573,6 +573,39 @@ namespace
           return result;
      }
 
+     [[nodiscard]] ecpps::ast::NodePointer MakeQualifiedType(Fixture& fixture,
+                                                             const std::vector<std::string>& qualifiers,
+                                                             const std::string& typeName)
+     {
+          ecpps::SBOVector<ecpps::ast::QualifiedType::Section> sections{};
+          for (const auto& qualifier : qualifiers) sections.EmplaceBack(fixture.MakeBasicType(qualifier), false);
+          return MakeASTNode<ecpps::ast::QualifiedType>(fixture.astAllocator, std::move(sections),
+                                                        fixture.MakeBasicType(typeName), Source);
+     }
+
+     [[nodiscard]] ecpps::ast::NodePointer MakeNamespace(Fixture& fixture, const std::string& name,
+                                                         std::vector<ecpps::ast::NodePointer> declarations)
+     {
+          ecpps::SBOVector<ecpps::ast::NodePointer> namespaceDeclarations{};
+          for (auto& declaration : declarations) namespaceDeclarations.Push(std::move(declaration));
+          auto namespaceName = std::unique_ptr<ecpps::ast::IdentifierNode, ecpps::ast::ASTDeleter>(
+               new (fixture.astAllocator) ecpps::ast::IdentifierNode(fixture.astAllocator.Intern(name), Source));
+          return MakeASTNode<ecpps::ast::NamespaceNode>(fixture.astAllocator, std::move(namespaceName),
+                                                        std::move(namespaceDeclarations), Source);
+     }
+
+     [[nodiscard]] ecpps::ast::NodePointer MakeFunctionDeclarationWithParameter(Fixture& fixture,
+                                                                                const std::string& name,
+                                                                                ecpps::ast::NodePointer parameterType)
+     {
+          auto signature = fixture.MakeFunctionSignature("int", name, {});
+          ecpps::ast::FunctionParameter parameter{};
+          parameter.type = std::move(parameterType);
+          parameter.name = fixture.MakeIdentifier("value");
+          signature.parameters.parameters.push_back(std::move(parameter));
+          return MakeASTNode<ecpps::ast::FunctionDeclarationNode>(fixture.astAllocator, std::move(signature), Source);
+     }
+
      ecpps::ast::NodePointer MakeReturningFunction(Fixture& fixture, const std::string& returnType,
                                                    const std::string& name,
                                                    const std::vector<std::pair<std::string, std::string>>& parameters,
@@ -709,6 +742,49 @@ namespace
                std::move(specifiers), std::move(declarators), Source);
      }
 } // namespace
+
+TEST_CASE("IR - Resolves namespace-qualified types", "[unit][ir][classes][types]")
+{
+     Fixture fixture{};
+     auto widget = fixture.MakeStructDefinition("Widget", {});
+     auto innerNamespace = MakeNamespace(fixture, "Inner", AstNodes(std::move(widget)));
+     auto outerNamespace = MakeNamespace(fixture, "Outer", AstNodes(std::move(innerNamespace)));
+     auto declaration = MakeFunctionDeclarationWithParameter(fixture, "consume",
+                                                             MakeQualifiedType(fixture, {"Outer", "Inner"}, "Widget"));
+     auto ast = AstNodes(std::move(outerNamespace), std::move(declaration));
+
+     [[maybe_unused]] const auto nodes = fixture.Parse(ast);
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(fixture.context.globalScope->functions.size() == 1);
+     const auto* parameterType = fixture.context.globalScope->functions.front()
+                                      ->parameters.front()
+                                      .type->CastTo<ecpps::typeSystem::ClassType>();
+     REQUIRE(parameterType != nullptr);
+     CHECK(parameterType->Info().DisplayName() == "Outer::Inner::Widget");
+}
+
+TEST_CASE("IR - Resolves class-qualified nested types", "[unit][ir][classes][types]")
+{
+     Fixture fixture{};
+     auto item = fixture.MakeStructDefinition("Item", {});
+     auto container = MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Container"), ecpps::ast::ClassKey::Struct,
+          AstNodes(std::move(item)), false, false, Source);
+     auto declaration =
+          MakeFunctionDeclarationWithParameter(fixture, "consume", MakeQualifiedType(fixture, {"Container"}, "Item"));
+     auto ast = AstNodes(std::move(container), std::move(declaration));
+
+     [[maybe_unused]] const auto nodes = fixture.Parse(ast);
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(fixture.context.globalScope->functions.size() == 1);
+     const auto* parameterType = fixture.context.globalScope->functions.front()
+                                      ->parameters.front()
+                                      .type->CastTo<ecpps::typeSystem::ClassType>();
+     REQUIRE(parameterType != nullptr);
+     CHECK(parameterType->Info().DisplayName() == "Container::Item");
+}
 
 TEST_CASE("IR - Member functions can return pointers and references", "[unit][ir][classes]")
 {

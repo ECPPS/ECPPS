@@ -18,7 +18,6 @@
 #include "../Parsing/ASTs/Type.h"
 #include "../TypeSystem/ArithmeticTypes.h"
 #include "../TypeSystem/ClassType.h"
-#include "../TypeSystem/CompoundTypes.h"
 #include "Constexpr.h"
 #include "Context.h"
 #include "Execution/Diagnostics.h"
@@ -247,14 +246,65 @@ namespace
      }
      if (const auto* qualifiedType = dynamic_cast<const ast::QualifiedType*>(base); qualifiedType != nullptr)
      {
-          if (qualifiedType->Sections().Size() == 0)
+          if (qualifiedType->Sections().Size() == 0) return TypeASTToRequest(qualifiedType->UnqualifiedType());
+
+          Scope* targetScope{};
+          std::shared_ptr<ClassContext> optClassCtx = nullptr;
+          for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           {
-               const auto* unqualified = qualifiedType->UnqualifiedType().get();
-               if (dynamic_cast<const ast::BasicType*>(unqualified))
-                    return TypeASTToRequest(qualifiedType->UnqualifiedType());
+               auto* scope = &context->GetScope();
+               for (const auto& section : qualifiedType->Sections())
+               {
+                    const auto* name = dynamic_cast<const ast::BasicType*>(section.node.get());
+                    if (scope == nullptr || name == nullptr)
+                    {
+                         scope = nullptr;
+                         break;
+                    }
+                    Scope* nestedScope{};
+                    auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
+                    if (namespaceScope != nullptr)
+                    {
+                         for (const auto& candidate : namespaceScope->subNamespaces)
+                              if (candidate->Name() == std::string{name->Value().View()})
+                              {
+                                   nestedScope = candidate.get();
+                                   break;
+                              }
+                    }
+
+                    for (const auto& candidate : scope->classScopes)
+                         if (candidate->name == std::string{name->Value().View()})
+                         {
+                              nestedScope = candidate.get();
+                              optClassCtx = std::make_shared<ClassContext>(nestedScope, candidate->id);
+                              break;
+                         }
+
+                    scope = nestedScope;
+               }
+               if (scope != nullptr)
+               {
+                    targetScope = scope;
+                    break;
+               }
+          }
+          if (targetScope == nullptr)
+          {
+               std::vector<diagnostics::DiagnosticsMessage> diagnosticsList{};
+               diagnosticsList.push_back(diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    std::format("Unknown type name '{}'", qualifiedType->ToString(0)), qualifiedType->Source()));
+               return ErrorRequest(std::move(diagnosticsList));
           }
 
-          throw TracedException("Qualified types with namespaces not yet implemented");
+          auto lookupContext = this->GetContext();
+          lookupContext.contextSequence.clear();
+          const auto isNamespace = optClassCtx == nullptr;
+          if (isNamespace) lookupContext.contextSequence.push_back(std::make_shared<NamespaceContext>(targetScope));
+          else
+               lookupContext.contextSequence.push_back(optClassCtx);
+          IR lookupIr{&lookupContext};
+          return lookupIr.TypeASTToRequest(qualifiedType->UnqualifiedType());
      }
      if (const auto* classType = dynamic_cast<const ast::ClassType*>(base); classType != nullptr)
      {
