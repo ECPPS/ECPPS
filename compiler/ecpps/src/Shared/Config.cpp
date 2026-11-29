@@ -950,23 +950,20 @@ ecpps::CompilerConfig::CompilerConfig(
                continue;
           }
 
-          if (EqualsInsensitive(option.name, "D"))
+          if (EqualsInsensitive(option.name, "D") && option.hasValue)
           {
-               if (option.hasValue)
+               const auto& context = option.value;
+               if (!context.contains('='))
                {
-                    const auto& context = option.value;
-                    if (!context.contains('='))
-                    {
-                         // TODO: Validation (+ function macros)
-                         predefinedMacros.emplace_back(std::string{context}, std::nullopt, "", false);
-                         continue;
-                    }
-                    const auto name = context.substr(0, context.find('='));
-                    const auto value = context.substr(context.find('=') + 1);
-                    predefinedMacros.emplace_back(std::string{name}, std::nullopt, std::string{value}, false);
-                    // TODO: More validation lol
+                    // TODO: Validation (+ function macros)
+                    predefinedMacros.emplace_back(std::string{context}, std::nullopt, "", false);
                     continue;
                }
+               const auto name = context.substr(0, context.find('='));
+               const auto value = context.substr(context.find('=') + 1);
+               predefinedMacros.emplace_back(std::string{name}, std::nullopt, std::string{value}, false);
+               // TODO: More validation lol
+               continue;
           }
 
           if (EqualsInsensitive(option.name, "asm"))
