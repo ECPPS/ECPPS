@@ -18,7 +18,6 @@
 #include "../Parsing/ASTs/Type.h"
 #include "../TypeSystem/ArithmeticTypes.h"
 #include "../TypeSystem/ClassType.h"
-#include "../TypeSystem/CompoundTypes.h"
 #include "Constexpr.h"
 #include "Context.h"
 #include "Execution/Diagnostics.h"
@@ -249,30 +248,44 @@ namespace
      {
           if (qualifiedType->Sections().Size() == 0) return TypeASTToRequest(qualifiedType->UnqualifiedType());
 
-          NamespaceScope* targetScope{};
+          Scope* targetScope{};
+          std::shared_ptr<ClassContext> optClassCtx = nullptr;
           for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           {
-               auto* namespaceScope = dynamic_cast<NamespaceScope*>(&context->GetScope());
+               auto* scope = &context->GetScope();
                for (const auto& section : qualifiedType->Sections())
                {
                     const auto* name = dynamic_cast<const ast::BasicType*>(section.node.get());
-                    if (namespaceScope == nullptr || name == nullptr)
+                    if (scope == nullptr || name == nullptr)
                     {
-                         namespaceScope = nullptr;
+                         scope = nullptr;
                          break;
                     }
-                    NamespaceScope* nestedScope{};
-                    for (const auto& candidate : namespaceScope->subNamespaces)
-                         if (candidate->Name() == std::string{name->Value().View()})
+                    Scope* nestedScope{};
+                    auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
+                    if (namespaceScope != nullptr)
+                    {
+                         for (const auto& candidate : namespaceScope->subNamespaces)
+                              if (candidate->Name() == std::string{name->Value().View()})
+                              {
+                                   nestedScope = candidate.get();
+                                   break;
+                              }
+                    }
+
+                    for (const auto& candidate : scope->classScopes)
+                         if (candidate->name == std::string{name->Value().View()})
                          {
                               nestedScope = candidate.get();
+                              optClassCtx = std::make_shared<ClassContext>(nestedScope, candidate->id);
                               break;
                          }
-                    namespaceScope = nestedScope;
+
+                    scope = nestedScope;
                }
-               if (namespaceScope != nullptr)
+               if (scope != nullptr)
                {
-                    targetScope = namespaceScope;
+                    targetScope = scope;
                     break;
                }
           }
@@ -286,7 +299,10 @@ namespace
 
           auto lookupContext = this->GetContext();
           lookupContext.contextSequence.clear();
-          lookupContext.contextSequence.push_back(std::make_shared<NamespaceContext>(targetScope));
+          const auto isNamespace = optClassCtx != nullptr;
+          if (isNamespace) lookupContext.contextSequence.push_back(std::make_shared<NamespaceContext>(targetScope));
+          else
+               lookupContext.contextSequence.push_back(optClassCtx);
           IR lookupIr{&lookupContext};
           return lookupIr.TypeASTToRequest(qualifiedType->UnqualifiedType());
      }
