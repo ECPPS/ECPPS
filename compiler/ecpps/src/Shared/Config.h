@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include "Machine/Encoders/Context.h"
+#include "Parsing/Preprocessor.h"
 
 namespace ecpps
 {
@@ -156,6 +157,7 @@ namespace ecpps
 
           std::vector<std::string> sourceFiles{};
           std::vector<std::string> includeDirectories{};
+          std::vector<MacroReplacement> predefinedMacros{};
 
           std::unordered_map<DiagnosticType, DiagnosticState> diagnostics{};
 
