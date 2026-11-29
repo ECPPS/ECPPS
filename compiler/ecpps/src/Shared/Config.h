@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include "Machine/Encoders/Context.h"
+#include "Parsing/Preprocessor.h"
 
 namespace ecpps
 {
@@ -190,6 +191,7 @@ namespace ecpps
           Size ptrdiffSize{};
           Size boolSize{};
           Size intptrSize{};
+          std::vector<MacroReplacement> predefinedMacros{};
 
           [[nodiscard]] bool IsVerbose(VerboseFeature feature) const noexcept
           {

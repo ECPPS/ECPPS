@@ -777,6 +777,17 @@ namespace
                if (config.outputImage.empty()) config.outputImage = "out";
                break;
           }
+
+          switch (config.target.platform)
+          {
+          case ecpps::abi::encoding::Platform::Windows:
+               config.predefinedMacros.emplace_back("_WIN32", std::nullopt, "", false);
+               break;
+          case ecpps::abi::encoding::Platform::Linux:
+               config.predefinedMacros.emplace_back("__linux__", std::nullopt, "", false);
+               break;
+          default: break;
+          }
      }
 
      void ValidateConfig(const ecpps::CompilerConfig& config)
@@ -817,7 +828,7 @@ ecpps::CompilerConfig::CompilerConfig(
      bool imageWasSpecified = false;
      std::size_t dumpIndex{};
 
-     for (int argumentIndex = 1; argumentIndex < argc; ++argumentIndex)
+     for (int argumentIndex = 1; argumentIndex < argc; argumentIndex++)
      {
           if (argv[argumentIndex] == nullptr) break;
 
@@ -936,6 +947,22 @@ ecpps::CompilerConfig::CompilerConfig(
                }
 
                ParseVerboseFeatures(*this, option);
+               continue;
+          }
+
+          if (EqualsInsensitive(option.name, "D") && option.hasValue)
+          {
+               const auto& context = option.value;
+               if (!context.contains('='))
+               {
+                    // TODO: Validation (+ function macros)
+                    predefinedMacros.emplace_back(std::string{context}, std::nullopt, "", false);
+                    continue;
+               }
+               const auto name = context.substr(0, context.find('='));
+               const auto value = context.substr(context.find('=') + 1);
+               predefinedMacros.emplace_back(std::string{name}, std::nullopt, std::string{value}, false);
+               // TODO: More validation lol
                continue;
           }
 

@@ -4,6 +4,7 @@
 #include "Machine/Encoders/Context.h"
 #include "Machine/Encoders/InstructionEncoder.h"
 #include "Optimiser/selector.h"
+#include "Shared/RangeCompat.h"
 #include "TypeSystem/TypeBase.h"
 
 #ifdef _WIN32
@@ -389,6 +390,7 @@ namespace
                const auto now = std::chrono::system_clock::now();
 
                const std::chrono::year_month_day ymd{std::chrono::floor<std::chrono::days>(now)};
+               detail::AppendRange(macros, config.predefinedMacros);
 
                macros.emplace_back("__DATE__", std::nullopt, std::format("\"{:%b %e %Y}\"", ymd), false);
 
