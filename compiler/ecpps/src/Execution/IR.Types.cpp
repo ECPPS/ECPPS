@@ -247,14 +247,48 @@ namespace
      }
      if (const auto* qualifiedType = dynamic_cast<const ast::QualifiedType*>(base); qualifiedType != nullptr)
      {
-          if (qualifiedType->Sections().Size() == 0)
+          if (qualifiedType->Sections().Size() == 0) return TypeASTToRequest(qualifiedType->UnqualifiedType());
+
+          NamespaceScope* targetScope{};
+          for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           {
-               const auto* unqualified = qualifiedType->UnqualifiedType().get();
-               if (dynamic_cast<const ast::BasicType*>(unqualified))
-                    return TypeASTToRequest(qualifiedType->UnqualifiedType());
+               auto* namespaceScope = dynamic_cast<NamespaceScope*>(&context->GetScope());
+               for (const auto& section : qualifiedType->Sections())
+               {
+                    const auto* name = dynamic_cast<const ast::BasicType*>(section.node.get());
+                    if (namespaceScope == nullptr || name == nullptr)
+                    {
+                         namespaceScope = nullptr;
+                         break;
+                    }
+                    NamespaceScope* nestedScope{};
+                    for (const auto& candidate : namespaceScope->subNamespaces)
+                         if (candidate->Name() == std::string{name->Value().View()})
+                         {
+                              nestedScope = candidate.get();
+                              break;
+                         }
+                    namespaceScope = nestedScope;
+               }
+               if (namespaceScope != nullptr)
+               {
+                    targetScope = namespaceScope;
+                    break;
+               }
+          }
+          if (targetScope == nullptr)
+          {
+               std::vector<diagnostics::DiagnosticsMessage> diagnosticsList{};
+               diagnosticsList.push_back(diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    std::format("Unknown type name '{}'", qualifiedType->ToString(0)), qualifiedType->Source()));
+               return ErrorRequest(std::move(diagnosticsList));
           }
 
-          throw TracedException("Qualified types with namespaces not yet implemented");
+          auto lookupContext = this->GetContext();
+          lookupContext.contextSequence.clear();
+          lookupContext.contextSequence.push_back(std::make_shared<NamespaceContext>(targetScope));
+          IR lookupIr{&lookupContext};
+          return lookupIr.TypeASTToRequest(qualifiedType->UnqualifiedType());
      }
      if (const auto* classType = dynamic_cast<const ast::ClassType*>(base); classType != nullptr)
      {
