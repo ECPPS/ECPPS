@@ -157,7 +157,6 @@ namespace ecpps
 
           std::vector<std::string> sourceFiles{};
           std::vector<std::string> includeDirectories{};
-          std::vector<MacroReplacement> predefinedMacros{};
 
           std::unordered_map<DiagnosticType, DiagnosticState> diagnostics{};
 
@@ -192,6 +191,7 @@ namespace ecpps
           Size ptrdiffSize{};
           Size boolSize{};
           Size intptrSize{};
+          std::vector<MacroReplacement> predefinedMacros{};
 
           [[nodiscard]] bool IsVerbose(VerboseFeature feature) const noexcept
           {
