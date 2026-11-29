@@ -299,7 +299,7 @@ namespace
 
           auto lookupContext = this->GetContext();
           lookupContext.contextSequence.clear();
-          const auto isNamespace = optClassCtx != nullptr;
+          const auto isNamespace = optClassCtx == nullptr;
           if (isNamespace) lookupContext.contextSequence.push_back(std::make_shared<NamespaceContext>(targetScope));
           else
                lookupContext.contextSequence.push_back(optClassCtx);
