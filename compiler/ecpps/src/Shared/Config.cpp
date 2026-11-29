@@ -953,19 +953,17 @@ ecpps::CompilerConfig::CompilerConfig(
 
           if (EqualsInsensitive(option.name, "D"))
           {
-               if (!option.hasValue)
+               if (option.hasValue)
                {
-                    CommandLineError(option.index, option.original,
-                                     "option '/D' takes the macro name [and optionally a value]");
+                    const auto& context = option.value;
+                    if (!context.contains('='))
+                    {
+                         // TODO: Validation
+                         predefinedMacros.emplace_back(std::string{context}, std::nullopt, "", false);
+                    }
+                    // TODO: More validation lol
+                    continue;
                }
-               const auto& context = option.value;
-               if (!context.contains('='))
-               {
-                    // TODO: Validation
-                    predefinedMacros.emplace_back(std::string{context}, std::nullopt, "", false);
-               }
-               // TODO: More validation lol
-               continue;
           }
 
           if (EqualsInsensitive(option.name, "asm"))
