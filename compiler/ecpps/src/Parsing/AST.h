@@ -1136,6 +1136,7 @@ namespace ecpps::ast
 
           // Helpers (parse sub-components)
           FunctionParameter ParseFunctionParameter(ASTContext& context);
+          NodePointer ParseTemplateArgument(ASTContext& context);
           TemplateHead ParseTemplateHead(ASTContext& context);
           TemplateParameter ParseTemplateParameter(ASTContext& context);
 

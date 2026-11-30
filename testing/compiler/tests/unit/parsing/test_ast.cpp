@@ -626,4 +626,38 @@ TEST_CASE("AST - Out-of-class defaulted constructors preserve their body kind", 
      CHECK(function->ToString(0).ends_with("= default;"));
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
+
+TEST_CASE("AST - Template arguments parse as type-ids or constant-expressions", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> tokens{Keyword("int"),
+                                      Identifier("test"),
+                                      Punctuation(ecpps::TokenType::LeftParenthesis),
+                                      Punctuation(ecpps::TokenType::RightParenthesis),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Keyword("return"),
+                                      Identifier("Foo"),
+                                      Operator("<"),
+                                      Keyword("int"),
+                                      Operator(","),
+                                      Identifier("N"),
+                                      Operator("+"),
+                                      Integer(1),
+                                      Operator(","),
+                                      Identifier("N"),
+                                      Operator(">"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Punctuation(ecpps::TokenType::RightBrace)};
+
+     const auto nodes = fixture.Parse(std::move(tokens));
+     REQUIRE((nodes.size() == 1));
+     const auto* function = GetFunction(nodes);
+     REQUIRE((function != nullptr));
+     if (function == nullptr) return;
+     const auto* returnNode = GetReturn(*function);
+     REQUIRE((returnNode != nullptr));
+     if (returnNode == nullptr) return;
+     CHECK((returnNode->Value()->ToString(0) == "Foo<int, (N + 1), N>"));
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
 // NOLINTEND

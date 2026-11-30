@@ -2150,6 +2150,45 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      return nullptr;
 }
 
+NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
+{
+     const auto position = CurrentPosition();
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+     auto typeId = ParseTypeId(context);
+
+     if (typeId.WasSuccessful() && typeId.value != nullptr &&
+         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
+          return std::move(typeId.value);
+
+     SetPosition(position);
+     auto& diagnostics = this->_diagnostics.get().diagnosticsList;
+     diagnostics.resize(diagnosticsBefore);
+
+     std::size_t parentheses = 0;
+     std::size_t closingAngle = 0;
+
+     for (const auto potentialAngle : std::views::iota(position, this->_tokens.size()))
+     {
+          if (this->_tokens[potentialAngle].type == TokenType::LeftParenthesis) parentheses++;
+          else if (this->_tokens[potentialAngle].type == TokenType::RightParenthesis && parentheses != 0)
+               parentheses--;
+          else if (parentheses == 0 && IsOperatorToken(this->_tokens[potentialAngle], ">"))
+          {
+               closingAngle = potentialAngle;
+               break;
+          }
+     }
+
+     if (closingAngle == 0) return ParseConditionalExpression(context);
+
+     auto& closingToken = this->_tokens[closingAngle];
+     auto closingValue = closingToken.value;
+     closingToken.value = context.Intern(",");
+     auto expression = ParseConditionalExpression(context);
+     closingToken.value = closingValue;
+     return expression;
+}
+
 NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& context)
 {
      const auto source = Peek().location;
@@ -2198,7 +2237,7 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                Advance(); // <
                while (!AtEnd())
                {
-                    auto parsed = ParseSimpleTypeSpecifier(context); // TODO: not like THAAAAT
+                    auto parsed = ParseTemplateArgument(context);
                     if (parsed == nullptr || AtEnd()) break;
                     templateArguments.push_back(std::move(parsed));
                     if (IsOperatorToken(Peek(), ","))
