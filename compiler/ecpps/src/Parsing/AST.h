@@ -2,19 +2,18 @@
 
 #include <SBOVector.h>
 #include <cstdint>
-#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
-#include "../Machine/ABI.h"
 #include "../Shared/Diagnostics.h"
 #include "../Shared/Error.h"
 #include "ASTContext.h"
+#include "Machine/Mangling.h"
 #include "Tokeniser.h"
 
 namespace ecpps::ast
@@ -114,56 +113,7 @@ namespace ecpps::ast
           Decrement,        // --
           Comma,            // ,
      };
-     [[nodiscard]] constexpr std::string ToString(const Operator op) noexcept
-     {
-          switch (op)
-          {
-          case Operator::Function: return "()";
-          case Operator::Subscript: return "[]";
-          case Operator::Ellipsis: return "...";
-          case Operator::QuestionMark: return "?";
-          case Operator::FullStop: return ".";
-          case Operator::PointerToMemberObject: return ".*";
-          case Operator::Arrow: return "->";
-          case Operator::PointerToMember: return "->*";
-          case Operator::Tilde: return "~";
-          case Operator::Exclamation: return "!";
-          case Operator::Plus: return "+";
-          case Operator::Minus: return "-";
-          case Operator::Asterisk: return "*";
-          case Operator::Solidus: return "/";
-          case Operator::Percent: return "%";
-          case Operator::CircumflexAccent: return "^";
-          case Operator::Ampersand: return "&";
-          case Operator::VerticalLine: return "|";
-          case Operator::Assignment: return "=";
-          case Operator::PlusAssign: return "+=";
-          case Operator::MinusAssign: return "-=";
-          case Operator::MultiplyAssign: return "*=";
-          case Operator::DivideAssign: return "/=";
-          case Operator::ModuloAssign: return "%=";
-          case Operator::XorAssign: return "^=";
-          case Operator::AndAssign: return "&=";
-          case Operator::OrAssign: return "|=";
-          case Operator::EqualsSign: return "==";
-          case Operator::NotEqual: return "!=";
-          case Operator::Less: return "<";
-          case Operator::Greater: return ">";
-          case Operator::LessEqual: return "<=";
-          case Operator::GreaterEqual: return ">=";
-          case Operator::Spaceship: return "<=>";
-          case Operator::LogicalAnd: return "&&";
-          case Operator::LogicalOr: return "||";
-          case Operator::LeftShift: return "<<";
-          case Operator::RightShift: return ">>";
-          case Operator::LeftShiftAssign: return "<<=";
-          case Operator::RightShiftAssign: return ">>=";
-          case Operator::Increment: return "++";
-          case Operator::Decrement: return "--";
-          case Operator::Comma: return ",";
-          default: return "";
-          }
-     }
+     [[nodiscard]] std::string ToString(Operator op) noexcept;
 
      class AttributeNode : public Node
      {
@@ -172,25 +122,7 @@ namespace ecpps::ast
               : Node(source), _name(name), _arguments(std::move(arguments))
           {
           }
-          [[nodiscard]] std::string ToString([[maybe_unused]] std::size_t indent) const override
-          {
-               std::string built = "[[" + std::string(this->_name.View());
-               if (this->_arguments.Size() != 0)
-               {
-                    built += '(';
-
-                    for (const auto& arg : this->_arguments)
-                         built += (std::holds_alternative<InternedString>(arg.value)
-                                        ? std::string(std::get<InternedString>(arg.value).View())
-                                        : "") +
-                                  ", ";
-
-                    built.pop_back();
-                    built.pop_back();
-                    built += ')';
-               }
-               return built + "]]";
-          }
+          [[nodiscard]] std::string ToString([[maybe_unused]] std::size_t indent) const override;
           [[nodiscard]] InternedString Name(void) const noexcept
           {
                return this->_name;
@@ -255,31 +187,35 @@ namespace ecpps::ast
           NodePointer name{};
           NodePointer defaultInitialiser{};
      };
+     struct TemplateTypeParameter
+     {
+          // TODO: NodePointer constraint; bool isVariadic;
+          NodePointer name;
+          NodePointer defaultValue;
+     };
+     using TemplateParameter = std::variant<FunctionParameter,
+                                            TemplateTypeParameter>; // TODO: [C++ed8] type-tt-parameter,
+                                                                    // variable-tt-parameter, concept-tt-parameter
+     struct TemplateHead
+     {
+          bool hasError = false;
+          std::vector<TemplateParameter> parameters{};
+          // TODO: requires-clause
+          [[nodiscard]] static TemplateHead ErrorHead(void)
+          {
+               return {.hasError = true};
+          }
+          [[nodiscard]] static TemplateHead ErrorHead(TemplateHead head)
+          {
+               head.hasError = true;
+               return head;
+          }
+     };
 
      struct FunctionParameterList
      {
           std::vector<FunctionParameter> parameters{};
-          [[nodiscard]] std::string ToString(void) const
-          {
-               using std::string_literals::operator""s;
-               std::string built{};
-               for (const auto& param : this->parameters)
-               {
-                    for (const auto& attr : param.attributes) built += "[["s + attr->ToString(0) + "]] ";
-                    if (param.explicitThis == ExplicitThisSpecifier::Yes) built += "this ";
-                    if (param.type != nullptr) built += param.type->ToString(0) + " ";
-                    if (param.name != nullptr) built += param.name->ToString(0);
-                    if (param.defaultInitialiser != nullptr) built += " = "s + param.defaultInitialiser->ToString(0);
-                    built += ", ";
-               }
-
-               if (!built.empty()) // trailing comma
-               {
-                    built.pop_back();
-                    built.pop_back();
-               }
-               return built;
-          }
+          [[nodiscard]] std::string ToString(void) const;
      };
      struct ParametersAndQualifiers
      {
@@ -357,38 +293,7 @@ namespace ecpps::ast
           FunctionParameterList parameters{};
           // TODO: Trailing return types
 
-          [[nodiscard]] std::string ToString(void) const
-          {
-               using std::string_literals::operator""s;
-               std::string built{};
-               for (const auto& attr : this->attributes)
-                    built += (attr == nullptr ? "[[__unknown]]" : attr->ToString(0)) + " ";
-
-               if (this->isFriend) built += "friend ";
-               if (this->isInline) built += "inline ";
-               if (this->storageClassSpecifier & StorageClassSpecifier::Static) built += "static ";
-               const auto m = this->externOptional.has_value();
-               if (this->isExtern)
-                    built += "extern " + (m ? ("\""s + std::string(this->externOptional->View()) + "\" ") : "");
-               switch (this->constexprSpecifier)
-               {
-               case ConstantExpressionSpecifier::Constexpr: built += "constexpr "; break;
-               case ConstantExpressionSpecifier::Consteval: built += "consteval "; break;
-               case ConstantExpressionSpecifier::Constinit: built += "constinit "; break;
-               case ConstantExpressionSpecifier::None:
-               default: break;
-               }
-
-               built += this->type == nullptr ? "__unknown" : this->type->ToString(0) + " ";
-               built += ::ToString(this->callingConvention) + " ";
-               built += this->name == nullptr ? "__unknown" : this->name->ToString(0);
-               built += '(';
-               built += this->parameters.ToString();
-               if (this->isVariadic) built += this->parameters.parameters.empty() ? "..." : ", ...";
-               built += ')';
-
-               return built;
-          }
+          [[nodiscard]] std::string ToString(void) const;
 
           explicit FunctionSignature(NodePointer type, bool isFriend, bool isInline,
                                      ConstantExpressionSpecifier constexprSpecifier,
@@ -408,11 +313,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               const std::string built = std::string(indent * PrettyIndent, ' ') + this->_signature.ToString();
-               return built + ";";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
           [[nodiscard]] const FunctionSignature& Signature(void) const noexcept
           {
@@ -432,20 +333,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built = std::string(indent * PrettyIndent, ' ') + this->_signature.ToString();
-               if (this->_bodyKind == FunctionBodyKind::Defaulted) return built + " = default;";
-               built += "\n" + std::string(indent * PrettyIndent, ' ') + "{";
-
-               for (const auto& line : this->_body)
-               {
-                    if (line == nullptr) continue;
-                    built += "\n" + line->ToString(indent + 1) + ";";
-               }
-
-               return built + "\n" + std::string(indent * PrettyIndent, ' ') + "}";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
           [[nodiscard]] const FunctionSignature& Signature(void) const noexcept
           {
@@ -466,6 +354,29 @@ namespace ecpps::ast
           FunctionBodyKind _bodyKind{FunctionBodyKind::Block};
      };
 
+     class TemplateNode : public Node
+     {
+     public:
+          explicit TemplateNode(TemplateHead head, NodePointer declaration, Location source)
+              : Node(source), _head(std::move(head)), _declarationNode(std::move(declaration))
+          {
+          }
+          [[nodiscard]] const TemplateHead& Head(void) const noexcept
+          {
+               return this->_head;
+          }
+          [[nodiscard]] const NodePointer& Declaration(void) const noexcept
+          {
+               return this->_declarationNode;
+          }
+
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
+
+     private:
+          TemplateHead _head;
+          NodePointer _declarationNode;
+     };
+
      // Not a template
      class CallOperatorNode final : public Node
      {
@@ -475,21 +386,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string arguments{};
-               for (const auto& arg : this->_arguments)
-                    arguments += (arg == nullptr ? "__unknown" : arg->ToString(0)) + ", ";
-               if (!arguments.empty()) // trailing comma
-               {
-                    arguments.pop_back();
-                    arguments.pop_back();
-               }
-
-               return std::string(indent * PrettyIndent, ' ') + "(" +
-                      (this->_function == nullptr ? "__unknown" : this->_function->ToString(0)) + ")(" + arguments +
-                      ")";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
           [[nodiscard]] const NodePointer& Function(void) const noexcept
           {
@@ -521,19 +418,7 @@ namespace ecpps::ast
           {
                return this->_arguments;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string arguments{};
-               for (const auto& argument : this->_arguments)
-                    arguments += (argument == nullptr ? "__unknown" : argument->ToString(0)) + ", ";
-               if (!arguments.empty())
-               {
-                    arguments.pop_back();
-                    arguments.pop_back();
-               }
-               return std::string(indent * PrettyIndent, ' ') +
-                      (this->_object == nullptr ? "__unknown" : this->_object->ToString(0)) + "[" + arguments + "]";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _object;
@@ -548,10 +433,7 @@ namespace ecpps::ast
           explicit ThisNode(Location source) : Node(source)
           {
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "this";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
      };
 
      enum struct UnaryOperatorType : std::uint_fast8_t
@@ -579,12 +461,7 @@ namespace ecpps::ast
           {
                return this->_type;
           }
-          [[nodiscard]] std::string ToString([[maybe_unused]] const std::size_t indent) const override
-          {
-               return this->_type == UnaryOperatorType::Postfix
-                           ? (this->_operand->ToString(0) + ecpps::ast::ToString(this->_value))
-                           : (ecpps::ast::ToString(this->_value) + this->_operand->ToString(0));
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           Operator _value;
@@ -611,11 +488,7 @@ namespace ecpps::ast
           {
                return this->_right;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "(" + this->_left->ToString(0) + " " +
-                      ecpps::ast::ToString(this->_value) + " " + this->_right->ToString(0) + ")";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _left;
@@ -642,19 +515,7 @@ namespace ecpps::ast
           {
                return this->_elseBody;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built{};
-               for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-               built = std::string(indent * PrettyIndent, ' ') + "if (" + this->_condition->ToString(0) + ")\n" +
-                       std::string(indent * PrettyIndent, ' ') + "{\n" + built +
-                       std::string(indent * PrettyIndent, ' ') + "}";
-               if (this->_elseBody.empty()) return built;
-
-               std::string elseBuilt{};
-               for (const auto& node : this->_elseBody) elseBuilt += node->ToString(indent + 1) + ";\n";
-               return built + " else {\n" + elseBuilt + std::string(indent * PrettyIndent, ' ') + "}";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _condition;
@@ -676,15 +537,7 @@ namespace ecpps::ast
           {
                return this->_body;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built{};
-               for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-               built = std::string(indent * PrettyIndent, ' ') + "while (" + this->_condition->ToString(0) + ")\n" +
-                       std::string(indent * PrettyIndent, ' ') + "{\n" + built +
-                       std::string(indent * PrettyIndent, ' ') + "}";
-               return built;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _condition;
@@ -715,18 +568,7 @@ namespace ecpps::ast
           {
                return this->_body;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built{};
-               for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-               built = std::string(indent * PrettyIndent, ' ') + "for (" +
-                       (this->_init == nullptr ? ";" : this->_init->ToString(0)) + "; " +
-                       (this->_condition == nullptr ? "" : this->_condition->ToString(0)) + "; " +
-                       (this->_expression == nullptr ? "" : this->_expression->ToString(0)) + ")\n" +
-                       std::string(indent * PrettyIndent, ' ') + "{\n" + built +
-                       std::string(indent * PrettyIndent, ' ') + "}";
-               return built;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _init;
@@ -749,15 +591,7 @@ namespace ecpps::ast
           {
                return this->_body;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built{};
-               for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-               built = std::string(indent * PrettyIndent, ' ') + "do \n" + std::string(indent * PrettyIndent, ' ') +
-                       "{\n" + built + std::string(indent * PrettyIndent, ' ') + "} while (" +
-                       this->_condition->ToString(0) + ")\n";
-               return built;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _condition;
@@ -773,10 +607,7 @@ namespace ecpps::ast
           {
                return this->_name;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + std::string(this->_name.View()) + ":";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           InternedString _name;
@@ -791,10 +622,7 @@ namespace ecpps::ast
           {
                return this->_name;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "goto " + std::string(this->_name.View());
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           InternedString _name;
@@ -812,11 +640,7 @@ namespace ecpps::ast
           {
                return this->_expression;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               if (this->_expression == nullptr) return std::string(indent * PrettyIndent, ' ') + "return";
-               return std::string(indent * PrettyIndent, ' ') + "return " + this->_expression->ToString(0);
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _expression;
@@ -828,10 +652,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "break";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
      };
      class ContinueNode final : public Node
      {
@@ -840,10 +661,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "continue";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
      };
 
      class TypeAliasNode final : public Node
@@ -863,11 +681,7 @@ namespace ecpps::ast
                return this->_targetType;
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "using " + this->_aliasName->ToString(0) + " = " +
-                      this->_targetType->ToString(0);
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _aliasName;
@@ -933,38 +747,7 @@ namespace ecpps::ast
                return this->_explicitSpecifier;
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built(indent * PrettyIndent, ' ');
-               // add flags
-               if (this->_flags.isTypedef) built += "typedef ";
-               if (this->_flags.constexprSpecifier == ConstantExpressionSpecifier::Constexpr) built += "constexpr ";
-               else if (this->_flags.constexprSpecifier == ConstantExpressionSpecifier::Consteval)
-                    built += "consteval ";
-               else if (this->_flags.constexprSpecifier == ConstantExpressionSpecifier::Constinit)
-                    built += "constinit ";
-               if (this->_flags.isInline) built += "inline ";
-               if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Static) built += "static ";
-               if (this->_flags.storageClassSpecifier & StorageClassSpecifier::ThreadLocal) built += "thread_local ";
-               if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Extern) built += "extern ";
-               if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Mutable) built += "mutable ";
-               if (this->_flags.isFriend) built += "friend ";
-               if (this->_explicitSpecifier) built += "explicit ";
-
-               built += this->_type->ToString(0) + " ";
-
-               for (size_t i = 0; i < _declarators.size(); i++)
-               {
-                    const auto& declarator = this->_declarators[i];
-                    built += declarator.name->ToString(0);
-                    for (const auto& level : declarator.arrayLevels)
-                         built += std::format("[{}]", level == nullptr ? "" : level->ToString(0));
-                    if (declarator.initialiser) built += " = " + declarator.initialiser->ToString(0);
-                    if (i + 1 < this->_declarators.size()) built += ", ";
-               }
-
-               return built;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _type;
@@ -983,10 +766,7 @@ namespace ecpps::ast
           {
                return this->_value;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + (this->_value ? "true" : "false");
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           bool _value;
@@ -998,10 +778,7 @@ namespace ecpps::ast
           {
           }
 
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "\"" + std::string(this->_value.View()) + "\"";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
           [[nodiscard]] InternedString Value(void) const noexcept
           {
                return this->_value;
@@ -1021,10 +798,7 @@ namespace ecpps::ast
           {
                return this->_value;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + std::to_string(this->_value);
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           unsigned long long _value;
@@ -1040,10 +814,7 @@ namespace ecpps::ast
           {
                return this->_value;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + std::to_string(this->_value);
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           char _value;
@@ -1055,10 +826,7 @@ namespace ecpps::ast
           explicit GlobalScopeNode(Location source) : Node(source)
           {
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' '); // NOLINT
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
      };
 
      class SizeOfNode final : public Node
@@ -1080,11 +848,7 @@ namespace ecpps::ast
           {
                return this->_canBeTypeId;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "sizeof(" +
-                      (this->_node == nullptr ? "__unknown" : this->_node->ToString(0)) + ")";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _node;
@@ -1110,11 +874,7 @@ namespace ecpps::ast
           {
                return this->_canBeTypeId;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "alignof(" +
-                      (this->_node == nullptr ? "__unknown" : this->_node->ToString(0)) + ")";
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           NodePointer _node;
@@ -1132,17 +892,7 @@ namespace ecpps::ast
           {
                return this->_initialisers;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               std::string built = std::string(indent * PrettyIndent, ' ') + "{";
-               for (const auto& init : this->_initialisers)
-                    built += (init == nullptr ? std::string((indent * PrettyIndent) + PrettyIndent, ' ') + "__unknown"
-                                              : init->ToString(indent + 1)) +
-                             ",";
-               if (!this->_initialisers.empty()) built.pop_back(); // trailing comma
-               built += '}';
-               return built;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           std::vector<NodePointer> _initialisers;
@@ -1163,11 +913,7 @@ namespace ecpps::ast
           {
                return this->_initialiser;
           }
-          [[nodiscard]] std::string ToString(const std::size_t indent) const override
-          {
-               return std::string(indent * PrettyIndent, ' ') + "." + std::string(this->_member.View()) + " = " +
-                      (this->_initialiser == nullptr ? "__unknown" : this->_initialiser->ToString(0));
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           InternedString _member;
@@ -1259,166 +1005,7 @@ namespace ecpps::ast
                return _declarators;
           }
 
-          [[nodiscard]] std::string ToString(std::size_t indent) const override
-          {
-               std::string result;
-
-               for (const auto& attribute : _attributes) result += attribute->ToString(indent) + " ";
-
-               if (_specifiers.isFriend) result += "friend ";
-               if (_specifiers.isTypedef) result += "typedef ";
-
-               switch (_specifiers.constexprSpecifier)
-               {
-               case ConstantExpressionSpecifier::Constexpr: result += "constexpr "; break;
-               case ConstantExpressionSpecifier::Consteval: result += "consteval "; break;
-               case ConstantExpressionSpecifier::Constinit: result += "constinit "; break;
-               default: break;
-               }
-
-               if (_specifiers.isInline) result += "inline ";
-               if (_specifiers.storageSpecifier & StorageClassSpecifier::Static) result += "static ";
-               if (_specifiers.storageSpecifier & StorageClassSpecifier::ThreadLocal) result += "thread_local ";
-               if (_specifiers.storageSpecifier & StorageClassSpecifier::Extern) result += "extern ";
-               if (_specifiers.storageSpecifier & StorageClassSpecifier::Mutable) result += "mutable ";
-               if (_specifiers.functionSpecifier.isVirtual) result += "virtual ";
-
-               if (_specifiers.functionSpecifier.explicitSpecifier.has_value())
-               {
-                    const auto& condition = *_specifiers.functionSpecifier.explicitSpecifier;
-                    result += condition == nullptr ? "explicit " : "explicit(" + condition->ToString(indent) + ") ";
-               }
-
-               if (_specifiers.definingTypeSpecifier != nullptr)
-                    result += _specifiers.definingTypeSpecifier->ToString(indent) + " ";
-
-               if (_declarators.empty() && !result.empty() && result.back() == ' ') result.pop_back();
-
-               for (std::size_t index = 0; index < _declarators.size(); index++)
-               {
-                    const auto& member = _declarators[index];
-                    if (index != 0) result += ", ";
-
-                    std::vector<const Declarator*> chain{};
-                    for (const Declarator* level = &member; level != nullptr; level = level->nested.get())
-                         chain.push_back(level);
-
-                    std::string text;
-                    for (auto& it : std::ranges::reverse_view(chain))
-                    {
-                         const Declarator& level = *it;
-                         std::string current;
-
-                         for (const auto& op : level.ptrOperators)
-                         {
-                              switch (op.kind)
-                              {
-                              case PtrOperator::Kind::Pointer: current += '*'; break;
-                              case PtrOperator::Kind::LValueReference: current += '&'; break;
-                              case PtrOperator::Kind::RValueReference: current += "&&"; break;
-                              case PtrOperator::Kind::PointerToMember:
-                                   current += op.nestedNameSpecifier->ToString(indent) + "::*";
-                                   break;
-                              }
-                              for (const auto& attribute : op.attributes) current += " " + attribute->ToString(indent);
-                              if (op.isConst) current += " const";
-                              if (op.isVolatile) current += " volatile";
-                              if (op.isConst || op.isVolatile || !op.attributes.empty()) current += ' ';
-                         }
-
-                         if (level.nested != nullptr)
-                         {
-                              current += "(" + text + ")";
-                         }
-                         else
-                         {
-                              if (level.isParameterPack) current += "...";
-                              current += level.declaredIdExpression ? level.declaredIdExpression->ToString(indent)
-                                                                    : "__unknown";
-                         }
-
-                         for (const auto& attribute : level.attributes) current += " " + attribute->ToString(indent);
-
-                         for (const auto& suffix : level.suffixes)
-                         {
-                              if (const auto* array = std::get_if<ArrayBound>(&suffix))
-                              {
-                                   current += '[';
-                                   if (array->size != nullptr) current += array->size->ToString(indent);
-                                   current += ']';
-                                   for (const auto& attribute : array->attributes)
-                                        current += " " + attribute->ToString(indent);
-                                   continue;
-                              }
-
-                              const auto& function = std::get<ParametersAndQualifiers>(suffix);
-                              current += '(';
-                              for (std::size_t parameterIndex = 0; parameterIndex < function.parameters.size();
-                                   ++parameterIndex)
-                              {
-                                   const auto& parameter = function.parameters[parameterIndex];
-                                   if (parameterIndex != 0) current += ", ";
-                                   if (parameter.type != nullptr) current += parameter.type->ToString(indent);
-                                   if (parameter.name != nullptr) current += " " + parameter.name->ToString(indent);
-                                   if (parameter.defaultInitialiser != nullptr)
-                                        current += " = " + parameter.defaultInitialiser->ToString(indent);
-                              }
-                              if (function.isVariadic) current += function.parameters.empty() ? "..." : ", ...";
-                              current += ')';
-
-                              if (function.isConst) current += " const";
-                              if (function.isVolatile) current += " volatile";
-                              if (function.refQualifier == RefQualifier::LValue) current += " &";
-                              if (function.refQualifier == RefQualifier::RValue) current += " &&";
-                              if (function.noexceptSpecifier.isPresent)
-                              {
-                                   current += " noexcept";
-                                   if (function.noexceptSpecifier.condition != nullptr)
-                                        current += "(" + function.noexceptSpecifier.condition->ToString(indent) + ")";
-                              }
-                              for (const auto& attribute : function.attributes)
-                                   current += " " + attribute->ToString(indent);
-                              if (function.trailingReturnType != nullptr)
-                                   current += " -> " + function.trailingReturnType->ToString(indent);
-                         }
-
-                         text = std::move(current);
-                    }
-
-                    if (member.isBitField)
-                    {
-                         if (!text.empty()) text += ' ';
-                         text += ": " + member.bitFieldWidth->ToString(indent);
-                    }
-                    if (member.isOverride) text += " override";
-                    if (member.isFinal) text += " final";
-                    if (member.isPure) text += " = 0";
-                    if (member.functionBody == FunctionBodyKind::Defaulted) text += " = default";
-                    if (member.functionBody == FunctionBodyKind::Deleted) text += " = delete";
-                    if (member.functionBody == FunctionBodyKind::Block)
-                    {
-                         text += " {";
-                         for (const auto& statement : member.body)
-                              if (statement != nullptr) text += " " + statement->ToString(indent);
-                         text += member.body.empty() ? "}" : " }";
-                    }
-                    if (member.initialiser != nullptr)
-                    {
-                         if (member.initialisationType == InitialisationType::EqualInitialiser) text += " = ";
-                         else
-                              text += ' ';
-                         text += member.initialiser->ToString(indent);
-                    }
-
-                    result += text;
-               }
-
-               const bool endsWithFunctionBody =
-                    _declarators.size() == 1 && _declarators.front().functionBody == FunctionBodyKind::Block;
-               if (!endsWithFunctionBody) result += ';';
-
-               return result;
-          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> _attributes;
@@ -1439,6 +1026,7 @@ namespace ecpps::ast
           std::vector<Token> _tokens;
           std::size_t _position{};
           std::reference_wrapper<Diagnostics> _diagnostics;
+          std::vector<InternedString> _templateTypeParameters;
 
           [[nodiscard]] bool AtEnd(void) const
           {
@@ -1488,6 +1076,7 @@ namespace ecpps::ast
           NodePointer ParseBlockDeclaration(ASTContext& context);
           NodePointer ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile);
           NodePointer ParseNameDeclaration(ASTContext& context);
+          NodePointer ParseTemplateDeclaration(ASTContext& context);
           NodePointer ParseFunctionDefinition(ASTContext& context);
           NodePointer ParseMemberSpecification(ASTContext& context);
           NodePointer ParseMemberDeclaration(ASTContext& context);
@@ -1548,6 +1137,9 @@ namespace ecpps::ast
 
           // Helpers (parse sub-components)
           FunctionParameter ParseFunctionParameter(ASTContext& context);
+          NodePointer ParseTemplateArgument(ASTContext& context);
+          TemplateHead ParseTemplateHead(ASTContext& context);
+          TemplateParameter ParseTemplateParameter(ASTContext& context);
 
           void SynchroniseMember(void);
           std::vector<std::unique_ptr<AttributeNode, ASTDeleter>> ParseAttributeSpecifierSeq(ASTContext& context);

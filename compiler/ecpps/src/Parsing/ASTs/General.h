@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include "../AST.h"
 namespace ecpps::ast
 {
@@ -19,6 +20,33 @@ namespace ecpps::ast
 
      private:
           InternedString _value;
+     };
+     class SimpleTemplateIdNode final : public Node
+     {
+     public:
+          explicit SimpleTemplateIdNode(InternedString value, std::vector<NodePointer> arguments, Location where)
+              : Node(where), _value(value), _arguments(std::move(arguments))
+          {
+          }
+          [[nodiscard]] InternedString Value(void) const noexcept
+          {
+               return this->_value;
+          }
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               std::string args = "<";
+               for (const auto& arg : this->_arguments) args += arg->ToString(0) + ", ";
+               if (args.size() > 1)
+               {
+                    args.pop_back();
+                    args.pop_back();
+               }
+               return std::string(indent * PrettyIndent, ' ') + std::string(this->_value.View()) + args + '>';
+          }
+
+     private:
+          InternedString _value;
+          std::vector<NodePointer> _arguments;
      };
 
      class OperatorFunctionId final : public Node
