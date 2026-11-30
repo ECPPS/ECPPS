@@ -1,5 +1,8 @@
 #include "AST.h"
+#include <ranges>
+#include <string>
 #include "../Machine/ABI.h"
+#include "Parsing/StringPool.h"
 
 namespace ecpps::ast
 {
