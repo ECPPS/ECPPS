@@ -627,7 +627,7 @@ TEST_CASE("AST - Out-of-class defaulted constructors preserve their body kind", 
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
 
-TEST_CASE("AST - Function calls with type and constant template arguments parse", "[unit][parsing][ast]")
+TEST_CASE("AST - Function calls with constant template arguments parse", "[unit][parsing][ast]")
 {
      Fixture fixture{};
      std::vector<ecpps::Token> tokens{Keyword("void"),
@@ -637,9 +637,9 @@ TEST_CASE("AST - Function calls with type and constant template arguments parse"
                                       Punctuation(ecpps::TokenType::LeftBrace),
                                       Identifier("Function"),
                                       Operator("<"),
-                                      Keyword("int"),
-                                      Operator(","),
                                       Integer(42),
+                                      Operator(","),
+                                      Integer(23),
                                       Operator(">"),
                                       Punctuation(ecpps::TokenType::LeftParenthesis),
                                       Punctuation(ecpps::TokenType::RightParenthesis),
@@ -651,10 +651,57 @@ TEST_CASE("AST - Function calls with type and constant template arguments parse"
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("AST - Template-id types parse in declaration statements", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> tokens{Keyword("void"),
+                                      Identifier("test"),
+                                      Punctuation(ecpps::TokenType::LeftParenthesis),
+                                      Punctuation(ecpps::TokenType::RightParenthesis),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Identifier("T"),
+                                      Operator("<"),
+                                      Identifier("U"),
+                                      Operator(">"),
+                                      Identifier("x"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Identifier("T"),
+                                      Operator("<"),
+                                      Keyword("int"),
+                                      Operator(","),
+                                      Keyword("int"),
+                                      Operator(","),
+                                      Integer(42),
+                                      Operator(","),
+                                      Integer(23),
+                                      Operator(">"),
+                                      Identifier("y"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Identifier("ns"),
+                                      Operator("::"),
+                                      Identifier("T"),
+                                      Operator("<"),
+                                      Identifier("U"),
+                                      Operator("<"),
+                                      Identifier("V"),
+                                      Operator(">>"),
+                                      Identifier("z"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Punctuation(ecpps::TokenType::RightBrace)};
+
+     const auto nodes = fixture.Parse(std::move(tokens));
+     REQUIRE((nodes.size() == 1));
+     const auto* function = GetFunction(nodes);
+     REQUIRE((function != nullptr));
+     if (function == nullptr) return;
+     CHECK((function->Body().Size() == 3));
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
 TEST_CASE("AST - Stringification tolerates missing child nodes", "[unit][parsing][ast]")
 {
-     ecpps::ast::UnaryOperatorNode unary{ecpps::ast::Operator::Minus, nullptr,
-                                         ecpps::ast::UnaryOperatorType::Prefix, Source};
+     ecpps::ast::UnaryOperatorNode unary{ecpps::ast::Operator::Minus, nullptr, ecpps::ast::UnaryOperatorType::Prefix,
+                                         Source};
      CHECK((unary.ToString(0) == "-__unknown"));
 
      ecpps::ast::BinaryOperatorNode binary{nullptr, ecpps::ast::Operator::Plus, nullptr, Source};

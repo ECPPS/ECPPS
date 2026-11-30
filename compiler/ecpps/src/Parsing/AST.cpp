@@ -961,6 +961,27 @@ bool ecpps::ast::AST::IsDeclarationStart([[maybe_unused]] ASTContext& context)
      while (IsOperatorToken(Peek(i + 1), "::") && Peek(i + 2).type == TokenType::Identifier) i += 2; // a::b::c
 
      std::ptrdiff_t j = i + 1;
+     if (IsOperatorToken(Peek(j), "<"))
+     {
+          std::ptrdiff_t templateDepth = 0;
+          std::ptrdiff_t parenthesesDepth = 0;
+          while (CurrentPosition() + static_cast<std::size_t>(j) < this->_tokens.size())
+          {
+               const auto& token = Peek(j);
+               if (token.type == TokenType::LeftParenthesis) parenthesesDepth++;
+               else if (token.type == TokenType::RightParenthesis && parenthesesDepth != 0)
+                    parenthesesDepth--;
+               else if (parenthesesDepth == 0 && IsOperatorToken(token, "<"))
+                    templateDepth++;
+               else if (parenthesesDepth == 0 && IsOperatorToken(token, ">"))
+                    templateDepth--;
+               else if (parenthesesDepth == 0 && IsOperatorToken(token, ">>"))
+                    templateDepth -= 2;
+               j++;
+               if (templateDepth <= 0) break;
+          }
+          if (templateDepth > 0) return false;
+     }
      if (Peek(j).type == TokenType::Identifier) return true; // Foo x
      while (CurrentPosition() + static_cast<std::size_t>(j) < this->_tokens.size() &&
             (IsOperatorToken(Peek(j), "*") || IsOperatorToken(Peek(j), "&") || IsOperatorToken(Peek(j), "&&")))
@@ -1304,6 +1325,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                if (Peek(1).type == TokenType::LeftParenthesis) break;
                while (true)
                {
+                    const auto namePosition = CurrentPosition();
                     NodePointer part = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(new (context) BasicType(
                          std::get<InternedString>(Peek().value), Peek().location, nextConst, nextVolatile));
                     Advance();
@@ -1313,10 +1335,9 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                     bool isTemplate = false;
                     if (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "<")
                     {
-                         // TODO: Implement
-                         part = std::unique_ptr<QualifiedType, ecpps::ast::ASTDeleter>(new (context) QualifiedType(
-                              SBOVector<QualifiedType::Section>{}, std::move(part), Peek().location));
-                         isTemplate = true;
+                         SetPosition(namePosition);
+                         part = ParseIdExpression(context);
+                         if (part == nullptr) return {};
                     }
 
                     if (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "::")
@@ -2164,6 +2185,14 @@ NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
      auto& diagnostics = this->_diagnostics.get().diagnosticsList;
      diagnostics.resize(diagnosticsBefore);
 
+     auto idExpression = ParseIdExpression(context);
+     if (idExpression != nullptr &&
+         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
+          return idExpression;
+
+     SetPosition(position);
+     diagnostics.resize(diagnosticsBefore);
+
      std::size_t parentheses = 0;
      std::size_t closingAngle = 0;
 
@@ -2218,8 +2247,8 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           }
           if (AtEnd() || Peek().type != TokenType::Identifier)
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("Expected an identifier", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected an identifier in an id-expression", Peek().location));
                return nullptr;
           }
 
