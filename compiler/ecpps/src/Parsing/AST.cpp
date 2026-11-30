@@ -2187,16 +2187,20 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           const auto& currentToken = Peek();
           const auto& identifierName = std::get<InternedString>(currentToken.value);
           Advance();
+          bool isTemplateId = false;
+          std::vector<NodePointer> templateArguments{};
 
           if (!AtEnd() && IsOperatorToken(Peek(), "<"))
           {
                const auto savedPosition = CurrentPosition();
                const auto savedDiagnostics = this->_diagnostics.get().diagnosticsList.size();
-               bool isTemplateId = false;
+
                Advance(); // <
                while (!AtEnd())
                {
-                    if (ParseSimpleTypeSpecifier(context) == nullptr || AtEnd()) break;
+                    auto parsed = ParseSimpleTypeSpecifier(context); // TODO: not like THAAAAT
+                    if (parsed == nullptr || AtEnd()) break;
+                    templateArguments.push_back(std::move(parsed));
                     if (IsOperatorToken(Peek(), ","))
                     {
                          Advance();
@@ -2222,17 +2226,18 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                     auto& list = this->_diagnostics.get().diagnosticsList;
                     list.erase(list.begin() + static_cast<std::ptrdiff_t>(savedDiagnostics), list.end());
                }
-               else
-               {
-                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                         std::format("Template syntax is not yet supported: '{}<...>'", identifierName.View()),
-                         currentToken.location));
-                    return nullptr;
-               }
           }
-
-          parts.push_back(std::unique_ptr<IdentifierNode, ecpps::ast::ASTDeleter>(
-               new (context) IdentifierNode(identifierName, currentToken.location)));
+          if (isTemplateId)
+          {
+               parts.push_back(std::unique_ptr<SimpleTemplateIdNode, ecpps::ast::ASTDeleter>(
+                    new (context)
+                         SimpleTemplateIdNode(identifierName, std::move(templateArguments), currentToken.location)));
+          }
+          else
+          {
+               parts.push_back(std::unique_ptr<IdentifierNode, ecpps::ast::ASTDeleter>(
+                    new (context) IdentifierNode(identifierName, currentToken.location)));
+          }
 
           if (sawTemplateKeyword)
           {
