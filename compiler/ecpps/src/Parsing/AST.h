@@ -1026,6 +1026,7 @@ namespace ecpps::ast
           std::vector<Token> _tokens;
           std::size_t _position{};
           std::reference_wrapper<Diagnostics> _diagnostics;
+          std::vector<InternedString> _templateTypeParameters;
 
           [[nodiscard]] bool AtEnd(void) const
           {

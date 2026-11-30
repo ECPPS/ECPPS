@@ -698,6 +698,86 @@ TEST_CASE("AST - Template-id types parse in declaration statements", "[unit][par
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("AST - typename-specifiers parse in dependent type declarations", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> tokens{Keyword("void"),
+                                      Identifier("test"),
+                                      Punctuation(ecpps::TokenType::LeftParenthesis),
+                                      Punctuation(ecpps::TokenType::RightParenthesis),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Keyword("typename"),
+                                      Identifier("T"),
+                                      Operator("::"),
+                                      Identifier("type"),
+                                      Identifier("value"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Keyword("typename"),
+                                      Identifier("T"),
+                                      Operator("::"),
+                                      Keyword("template"),
+                                      Identifier("rebind"),
+                                      Operator("<"),
+                                      Identifier("U"),
+                                      Operator(">"),
+                                      Operator("::"),
+                                      Identifier("type"),
+                                      Identifier("other"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Keyword("using"),
+                                      Identifier("alias"),
+                                      Operator("="),
+                                      Keyword("typename"),
+                                      Identifier("T"),
+                                      Operator("::"),
+                                      Identifier("type"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Identifier("Box"),
+                                      Operator("<"),
+                                      Keyword("typename"),
+                                      Identifier("U"),
+                                      Operator("::"),
+                                      Identifier("type"),
+                                      Operator(">"),
+                                      Identifier("item"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Punctuation(ecpps::TokenType::RightBrace)};
+
+     const auto nodes = fixture.Parse(std::move(tokens));
+     REQUIRE((nodes.size() == 1));
+     const auto* function = GetFunction(nodes);
+     REQUIRE((function != nullptr));
+     if (function == nullptr) return;
+     CHECK((function->Body().Size() == 4));
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("AST - dependent qualified types require typename", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> tokens{Keyword("template"),
+                                      Operator("<"),
+                                      Keyword("typename"),
+                                      Identifier("T"),
+                                      Operator(">"),
+                                      Keyword("void"),
+                                      Identifier("test"),
+                                      Punctuation(ecpps::TokenType::LeftParenthesis),
+                                      Punctuation(ecpps::TokenType::RightParenthesis),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Identifier("T"),
+                                      Operator("::"),
+                                      Identifier("U"),
+                                      Identifier("value"),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Punctuation(ecpps::TokenType::RightBrace)};
+
+     static_cast<void>(fixture.Parse(std::move(tokens)));
+     REQUIRE((fixture.diagnostics.diagnosticsList.size() >= 1));
+     CHECK((fixture.diagnostics.diagnosticsList.front()->Message() ==
+            "Dependent qualified type name requires 'typename'"));
+}
+
 TEST_CASE("AST - Stringification tolerates missing child nodes", "[unit][parsing][ast]")
 {
      ecpps::ast::UnaryOperatorNode unary{ecpps::ast::Operator::Minus, nullptr, ecpps::ast::UnaryOperatorType::Prefix,

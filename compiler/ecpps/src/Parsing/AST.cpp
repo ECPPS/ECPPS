@@ -172,7 +172,23 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context)
 
      NodePointer type = nullptr;
 
-     if (Peek().type == TokenType::Keyword &&
+     if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "typename")
+     {
+          const auto typenameLocation = Peek().location;
+          Advance();
+          auto qualifiedId = ParseIdExpression(context);
+          const auto* qualified = dynamic_cast<const QualifiedIdNode*>(qualifiedId.get());
+          if (qualified == nullptr || qualified->Path().size() < 2)
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a qualified name after 'typename'", typenameLocation));
+               return ASTExpected{nullptr};
+          }
+          type = std::unique_ptr<QualifiedType, ASTDeleter>(new (context) QualifiedType(
+               SBOVector<QualifiedType::Section>{}, std::move(qualifiedId), typenameLocation));
+     }
+
+     if (type == nullptr && Peek().type == TokenType::Keyword &&
          std::ranges::contains(SimpleTypes, std::get<InternedString>(Peek().value).View()))
      {
           std::vector<InternedString> typeWords;
@@ -188,8 +204,15 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context)
           type = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(
                new (context) BasicType(combinedType, source, leadConst, leadVolatile));
      }
-     else if (Peek().type == TokenType::Identifier)
+     else if (type == nullptr && Peek().type == TokenType::Identifier)
      {
+          if (IsOperatorToken(Peek(1), "::") &&
+              std::ranges::contains(this->_templateTypeParameters, Peek().AsIdentifier()))
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Dependent qualified type name requires 'typename'", Peek().location));
+               return ASTExpected{nullptr};
+          }
           const auto& typeName = std::get<InternedString>(Peek().value);
           const auto& peekSource = Peek().location;
           source.endPosition = peekSource.endPosition;
@@ -197,7 +220,7 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context)
           type = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(
                new (context) BasicType(typeName, source, leadConst, leadVolatile));
      }
-     else
+     else if (type == nullptr)
      {
           type = ParseSimpleTypeSpecifier(context, leadConst, leadVolatile);
      }
@@ -388,7 +411,23 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                bool nextConst = false;
                bool nextVolatile = false;
 
-               while (Peek().type == TokenType::Keyword)
+               if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "typename")
+               {
+                    const auto typenameLocation = Peek().location;
+                    Advance();
+                    auto qualifiedId = ParseIdExpression(context);
+                    const auto* qualified = dynamic_cast<const QualifiedIdNode*>(qualifiedId.get());
+                    if (qualified == nullptr || qualified->Path().size() < 2)
+                    {
+                         this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                              "Expected a qualified name after 'typename'", typenameLocation));
+                         return nullptr;
+                    }
+                    targetType = std::unique_ptr<QualifiedType, ecpps::ast::ASTDeleter>(new (context) QualifiedType(
+                         SBOVector<QualifiedType::Section>{}, std::move(qualifiedId), typenameLocation));
+               }
+
+               while (targetType == nullptr && Peek().type == TokenType::Keyword)
                {
                     const auto& qual = std::get<InternedString>(Peek().value);
                     if (qual == "const")
@@ -407,7 +446,7 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                     }
                }
 
-               if (Peek().type == TokenType::Keyword &&
+               if (targetType == nullptr && Peek().type == TokenType::Keyword &&
                    std::ranges::contains(SimpleTypes, std::get<InternedString>(Peek().value).View()))
                {
                     std::vector<InternedString> typeWords;
@@ -423,8 +462,15 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                     targetType = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(
                          new (context) BasicType(combinedType, source, nextConst, nextVolatile));
                }
-               else if (Peek().type == TokenType::Identifier)
+               else if (targetType == nullptr && Peek().type == TokenType::Identifier)
                {
+                    if (IsOperatorToken(Peek(1), "::") &&
+                        std::ranges::contains(this->_templateTypeParameters, Peek().AsIdentifier()))
+                    {
+                         this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                              "Dependent qualified type name requires 'typename'", Peek().location));
+                         return nullptr;
+                    }
                     while (true)
                     {
                          NodePointer part = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(new (context) BasicType(
@@ -455,7 +501,7 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                          }
                     }
                }
-               else
+               else if (targetType == nullptr)
                {
                     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                          "Expected type-id after '=' in using alias-declaration", Peek().location));
@@ -528,8 +574,17 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context)
      auto source = Peek().location;
 
      auto head = ParseTemplateHead(context);
+     const auto templateParameterCount = this->_templateTypeParameters.size();
+     for (const auto& parameter : head.parameters)
+     {
+          const auto* typeParameter = std::get_if<TemplateTypeParameter>(&parameter);
+          const auto* name =
+               typeParameter == nullptr ? nullptr : dynamic_cast<const IdentifierNode*>(typeParameter->name.get());
+          if (name != nullptr) this->_templateTypeParameters.push_back(name->Value());
+     }
      // TODO: concept-definition
      auto declaration = ParseDeclaration(context);
+     this->_templateTypeParameters.resize(templateParameterCount);
 
      return std::unique_ptr<TemplateNode, ecpps::ast::ASTDeleter>(
           new (context) TemplateNode(std::move(head), std::move(declaration), source));
@@ -949,6 +1004,7 @@ bool ecpps::ast::AST::IsDeclarationStart([[maybe_unused]] ASTContext& context)
           if (std::ranges::contains(SimpleTypes, kw.View()) || kw == "struct" || kw == "class" || kw == "union" ||
               kw == "typedef" || kw == "using" || kw == "namespace")
                return true;
+          if (kw == "typename") return true;
           if (kw != "const" && kw != "volatile" && kw != "extern" && kw != "static" && kw != "inline" &&
               kw != "constexpr" && kw != "consteval" && kw != "constinit" && kw != "thread_local" && kw != "mutable")
                break;
@@ -1113,6 +1169,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
      bool isThreadLocal = false;
      bool isExtern = false;
      bool isMutable = false;
+     bool isTypenameSpecifier = false;
      std::optional<NodePointer> optExplicitSpecifier = std::nullopt;
 
      NodePointer typeSpecifier = nullptr;
@@ -1224,6 +1281,10 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                     }
                     isMutable = true;
                }
+               else if (keyword == "typename")
+               {
+                    isTypenameSpecifier = true;
+               }
                else if (keyword == "explicit") // explicit-specifier
                {
                     if (optExplicitSpecifier.has_value())
@@ -1323,6 +1384,29 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
           {
                if (typeSpecifier != nullptr) break;
                if (Peek(1).type == TokenType::LeftParenthesis) break;
+               if (isTypenameSpecifier)
+               {
+                    const auto typenameLocation = Peek(-1).location;
+                    auto qualifiedId = ParseIdExpression(context);
+                    const auto* qualified = dynamic_cast<const QualifiedIdNode*>(qualifiedId.get());
+                    if (qualified == nullptr || qualified->Path().size() < 2)
+                    {
+                         this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                              "Expected a qualified name after 'typename'", typenameLocation));
+                         return {};
+                    }
+                    typeSpecifier = std::unique_ptr<QualifiedType, ecpps::ast::ASTDeleter>(
+                         new (context) QualifiedType(std::move(sections), std::move(qualifiedId), typenameLocation));
+                    isTypenameSpecifier = false;
+                    break;
+               }
+               if (IsOperatorToken(Peek(1), "::") &&
+                   std::ranges::contains(this->_templateTypeParameters, Peek().AsIdentifier()))
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Dependent qualified type name requires 'typename'", Peek().location));
+                    return {};
+               }
                while (true)
                {
                     const auto namePosition = CurrentPosition();
@@ -2307,13 +2391,10 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                     new (context) IdentifierNode(identifierName, currentToken.location)));
           }
 
-          if (sawTemplateKeyword)
+          if (sawTemplateKeyword && !isTemplateId)
           {
-               // TODO: Implement template keyword disambiguation
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>(std::format("The 'template' keyword for dependent name "
-                                                                           "disambiguation is not yet supported"),
-                                                               currentToken.location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a template-id after 'template'", currentToken.location));
                return nullptr;
           }
 
@@ -2325,7 +2406,8 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           {
                Advance();
 
-               if (AtEnd() || Peek().type != TokenType::Identifier) // TODO: template & operator op
+               if (AtEnd() || (Peek().type != TokenType::Identifier &&
+                               (Peek().AsKeyword() != "template" || Peek().type != TokenType::Keyword)))
                {
                     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                          "Expected an identifier after '::' in qualified-id", Peek().location));
