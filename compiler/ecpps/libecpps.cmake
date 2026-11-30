@@ -1,6 +1,7 @@
 # Source sets
 set(PARSING_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Parsing/AST.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Parsing/AST.String.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Parsing/ASTContext.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Parsing/Preprocessor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Parsing/SourceMap.cpp"

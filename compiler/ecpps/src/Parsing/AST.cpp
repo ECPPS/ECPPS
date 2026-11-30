@@ -12,6 +12,7 @@
 #include <vector>
 #include "ASTs/General.h"
 #include "ASTs/Type.h"
+#include "Machine/ABI.h"
 #include "Parsing/ASTContext.h"
 #include "Parsing/Tokeniser.h"
 #include "Shared/Error.h"
@@ -502,6 +503,8 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
 NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
 {
      if (Match(TokenType::SemiColon)) return nullptr; // empty-declaration
+     if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "template")
+          return ParseTemplateDeclaration(context);
 
      if (Peek().type == TokenType::Keyword && std::holds_alternative<InternedString>(Peek().value))
      {
@@ -519,6 +522,65 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
 
      return ParseFunctionDefinition(context);
 }
+
+NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context)
+{
+     auto source = Peek().location;
+
+     auto head = ParseTemplateHead(context);
+     // TODO: concept-definition
+     auto declaration = ParseDeclaration(context);
+
+     return std::unique_ptr<TemplateNode, ecpps::ast::ASTDeleter>(
+          new (context) TemplateNode(std::move(head), std::move(declaration), source));
+}
+
+ecpps::ast::TemplateParameter ecpps::ast::AST::ParseTemplateParameter([[maybe_unused]] ASTContext& context)
+{
+     if (Peek().type == TokenType::Keyword && (Peek().AsKeyword() == "typename" || Peek().AsKeyword() == "class"))
+     {
+          Advance();
+          // TODO: ...
+          auto identifier = ParseIdentifier(context);
+          // TODO: default value
+          return TemplateTypeParameter{
+               .name = std::move(identifier),
+               .defaultValue = nullptr,
+          };
+     }
+     // TODO: C++ed8
+     return ParseFunctionParameter(context);
+}
+ecpps::ast::TemplateHead ecpps::ast::AST::ParseTemplateHead(ASTContext& context)
+{
+     runtime_assert(Peek().type == TokenType::Keyword && Peek().AsKeyword() == "template",
+                    "Expected 'template' in a template-head");
+     Advance(); // template
+     if (Peek().type != TokenType::Operator || Peek().AsOperator() != "<")
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected '<' in a template-head", Peek().location));
+          return TemplateHead::ErrorHead(); // TODO: Attempt to recover
+     }
+     Advance(); // <
+     TemplateHead head{};
+
+     // clang-format off
+     do
+     {
+          head.parameters.emplace_back(ParseTemplateParameter(context));
+          // clang-format on
+     } while (IsOperatorToken(Peek(), ",") && (Advance(), true));
+     if (Peek().type != TokenType::Operator || Peek().AsOperator() != ">")
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected '>' in a template-head", Peek().location));
+          return TemplateHead::ErrorHead(std::move(head)); // TODO: Attempt to recover
+     }
+     Advance(); // >
+     return head;
+}
+
 NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile)
 {
      auto source = Peek().location;
