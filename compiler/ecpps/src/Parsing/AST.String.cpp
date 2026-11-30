@@ -80,7 +80,8 @@ namespace ecpps::ast
           std::string built{};
           for (const auto& param : this->parameters)
           {
-               for (const auto& attr : param.attributes) built += "[["s + attr->ToString(0) + "]] ";
+               for (const auto& attr : param.attributes)
+                    built += attr == nullptr ? "[[__unknown]] " : "[["s + attr->ToString(0) + "]] ";
                if (param.explicitThis == ExplicitThisSpecifier::Yes) built += "this ";
                if (param.type != nullptr) built += param.type->ToString(0) + " ";
                if (param.name != nullptr) built += param.name->ToString(0);
@@ -162,7 +163,8 @@ namespace ecpps::ast
                                        using std::operator""s;
                                        std::string built{};
                                        for (const auto& attr : param.attributes)
-                                            built += "[["s + attr->ToString(0) + "]] ";
+                                            built += attr == nullptr ? "[[__unknown]] "
+                                                                     : "[["s + attr->ToString(0) + "]] ";
                                        if (param.explicitThis == ExplicitThisSpecifier::Yes) built += "this ";
                                        if (param.type != nullptr) built += param.type->ToString(0) + " ";
                                        if (param.name != nullptr) built += param.name->ToString(0);
@@ -173,7 +175,9 @@ namespace ecpps::ast
                                   },
                                   [](const TemplateTypeParameter& typeParam) -> std::string
                                   {
-                                       return std::format("typename {}", typeParam.name->ToString(0));
+                                       return std::format("typename {}", typeParam.name == nullptr
+                                                                               ? "__unknown"
+                                                                               : typeParam.name->ToString(0));
                                   },
                              },
                              param) +
@@ -185,7 +189,8 @@ namespace ecpps::ast
                built.pop_back();
           }
           built += '>';
-          return built + "\n" + this->_declarationNode->ToString(indent);
+          return built + "\n" +
+                 (this->_declarationNode == nullptr ? "__unknown" : this->_declarationNode->ToString(indent));
      }
 
      std::string CallOperatorNode::ToString(const std::size_t indent) const
@@ -224,36 +229,44 @@ namespace ecpps::ast
 
      std::string UnaryOperatorNode::ToString([[maybe_unused]] const std::size_t indent) const
      {
+          const std::string operand = this->_operand == nullptr ? "__unknown" : this->_operand->ToString(0);
           return this->_type == UnaryOperatorType::Postfix
-                      ? (this->_operand->ToString(0) + ecpps::ast::ToString(this->_value))
-                      : (ecpps::ast::ToString(this->_value) + this->_operand->ToString(0));
+                      ? (operand + ecpps::ast::ToString(this->_value))
+                      : (ecpps::ast::ToString(this->_value) + operand);
      }
 
      std::string BinaryOperatorNode::ToString(const std::size_t indent) const
      {
-          return std::string(indent * PrettyIndent, ' ') + "(" + this->_left->ToString(0) + " " +
-                 ecpps::ast::ToString(this->_value) + " " + this->_right->ToString(0) + ")";
+          return std::string(indent * PrettyIndent, ' ') + "(" +
+                 (this->_left == nullptr ? "__unknown" : this->_left->ToString(0)) + " " +
+                 ecpps::ast::ToString(this->_value) + " " +
+                 (this->_right == nullptr ? "__unknown" : this->_right->ToString(0)) + ")";
      }
 
      std::string IfStatementNode::ToString(const std::size_t indent) const
      {
           std::string built{};
-          for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-          built = std::string(indent * PrettyIndent, ' ') + "if (" + this->_condition->ToString(0) + ")\n" +
+          for (const auto& node : this->_body)
+               built += (node == nullptr ? "__unknown" : node->ToString(indent + 1)) + ";\n";
+          built = std::string(indent * PrettyIndent, ' ') + "if (" +
+                  (this->_condition == nullptr ? "__unknown" : this->_condition->ToString(0)) + ")\n" +
                   std::string(indent * PrettyIndent, ' ') + "{\n" + built + std::string(indent * PrettyIndent, ' ') +
                   "}";
           if (this->_elseBody.empty()) return built;
 
           std::string elseBuilt{};
-          for (const auto& node : this->_elseBody) elseBuilt += node->ToString(indent + 1) + ";\n";
+          for (const auto& node : this->_elseBody)
+               elseBuilt += (node == nullptr ? "__unknown" : node->ToString(indent + 1)) + ";\n";
           return built + " else {\n" + elseBuilt + std::string(indent * PrettyIndent, ' ') + "}";
      }
 
      std::string WhileStatementNode::ToString(const std::size_t indent) const
      {
           std::string built{};
-          for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
-          built = std::string(indent * PrettyIndent, ' ') + "while (" + this->_condition->ToString(0) + ")\n" +
+          for (const auto& node : this->_body)
+               built += (node == nullptr ? "__unknown" : node->ToString(indent + 1)) + ";\n";
+          built = std::string(indent * PrettyIndent, ' ') + "while (" +
+                  (this->_condition == nullptr ? "__unknown" : this->_condition->ToString(0)) + ")\n" +
                   std::string(indent * PrettyIndent, ' ') + "{\n" + built + std::string(indent * PrettyIndent, ' ') +
                   "}";
           return built;
@@ -262,7 +275,8 @@ namespace ecpps::ast
      std::string ForStatementNode::ToString(const std::size_t indent) const
      {
           std::string built{};
-          for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
+          for (const auto& node : this->_body)
+               built += (node == nullptr ? "__unknown" : node->ToString(indent + 1)) + ";\n";
           built = std::string(indent * PrettyIndent, ' ') + "for (" +
                   (this->_init == nullptr ? ";" : this->_init->ToString(0)) + "; " +
                   (this->_condition == nullptr ? "" : this->_condition->ToString(0)) + "; " +
@@ -275,9 +289,11 @@ namespace ecpps::ast
      std::string DoWhileStatementNode::ToString(const std::size_t indent) const
      {
           std::string built{};
-          for (const auto& node : this->_body) built += node->ToString(indent + 1) + ";\n";
+          for (const auto& node : this->_body)
+               built += (node == nullptr ? "__unknown" : node->ToString(indent + 1)) + ";\n";
           built = std::string(indent * PrettyIndent, ' ') + "do \n" + std::string(indent * PrettyIndent, ' ') + "{\n" +
-                  built + std::string(indent * PrettyIndent, ' ') + "} while (" + this->_condition->ToString(0) + ")\n";
+                  built + std::string(indent * PrettyIndent, ' ') + "} while (" +
+                  (this->_condition == nullptr ? "__unknown" : this->_condition->ToString(0)) + ")\n";
           return built;
      }
 
@@ -309,8 +325,9 @@ namespace ecpps::ast
 
      std::string TypeAliasNode::ToString(const std::size_t indent) const
      {
-          return std::string(indent * PrettyIndent, ' ') + "using " + this->_aliasName->ToString(0) + " = " +
-                 this->_targetType->ToString(0);
+          return std::string(indent * PrettyIndent, ' ') + "using " +
+                 (this->_aliasName == nullptr ? "__unknown" : this->_aliasName->ToString(0)) + " = " +
+                 (this->_targetType == nullptr ? "__unknown" : this->_targetType->ToString(0));
      }
 
      std::string VariableDeclarationNode::ToString(const std::size_t indent) const
@@ -331,12 +348,12 @@ namespace ecpps::ast
           if (this->_flags.isFriend) built += "friend ";
           if (this->_explicitSpecifier) built += "explicit ";
 
-          built += this->_type->ToString(0) + " ";
+          built += (this->_type == nullptr ? "__unknown" : this->_type->ToString(0)) + " ";
 
           for (size_t i = 0; i < _declarators.size(); i++)
           {
                const auto& declarator = this->_declarators[i];
-               built += declarator.name->ToString(0);
+               built += declarator.name == nullptr ? "__unknown" : declarator.name->ToString(0);
                for (const auto& level : declarator.arrayLevels)
                     built += std::format("[{}]", level == nullptr ? "" : level->ToString(0));
                if (declarator.initialiser) built += " = " + declarator.initialiser->ToString(0);
@@ -405,7 +422,8 @@ namespace ecpps::ast
      {
           std::string result;
 
-          for (const auto& attribute : _attributes) result += attribute->ToString(indent) + " ";
+          for (const auto& attribute : _attributes)
+               result += (attribute == nullptr ? "__unknown" : attribute->ToString(indent)) + " ";
 
           if (_specifiers.isFriend) result += "friend ";
           if (_specifiers.isTypedef) result += "typedef ";
@@ -459,10 +477,14 @@ namespace ecpps::ast
                          case PtrOperator::Kind::LValueReference: current += '&'; break;
                          case PtrOperator::Kind::RValueReference: current += "&&"; break;
                          case PtrOperator::Kind::PointerToMember:
-                              current += op.nestedNameSpecifier->ToString(indent) + "::*";
+                                   current += (op.nestedNameSpecifier == nullptr
+                                                   ? "__unknown"
+                                                   : op.nestedNameSpecifier->ToString(indent)) + "::*";
                               break;
                          }
-                         for (const auto& attribute : op.attributes) current += " " + attribute->ToString(indent);
+                              for (const auto& attribute : op.attributes)
+                                   current += " " +
+                                              (attribute == nullptr ? "__unknown" : attribute->ToString(indent));
                          if (op.isConst) current += " const";
                          if (op.isVolatile) current += " volatile";
                          if (op.isConst || op.isVolatile || !op.attributes.empty()) current += ' ';
@@ -479,7 +501,8 @@ namespace ecpps::ast
                               level.declaredIdExpression ? level.declaredIdExpression->ToString(indent) : "__unknown";
                     }
 
-                    for (const auto& attribute : level.attributes) current += " " + attribute->ToString(indent);
+                         for (const auto& attribute : level.attributes)
+                              current += " " + (attribute == nullptr ? "__unknown" : attribute->ToString(indent));
 
                     for (const auto& suffix : level.suffixes)
                     {
@@ -489,7 +512,8 @@ namespace ecpps::ast
                               if (array->size != nullptr) current += array->size->ToString(indent);
                               current += ']';
                               for (const auto& attribute : array->attributes)
-                                   current += " " + attribute->ToString(indent);
+                                   current += " " +
+                                              (attribute == nullptr ? "__unknown" : attribute->ToString(indent));
                               continue;
                          }
 
@@ -518,7 +542,9 @@ namespace ecpps::ast
                               if (function.noexceptSpecifier.condition != nullptr)
                                    current += "(" + function.noexceptSpecifier.condition->ToString(indent) + ")";
                          }
-                         for (const auto& attribute : function.attributes) current += " " + attribute->ToString(indent);
+                         for (const auto& attribute : function.attributes)
+                              current += " " +
+                                         (attribute == nullptr ? "__unknown" : attribute->ToString(indent));
                          if (function.trailingReturnType != nullptr)
                               current += " -> " + function.trailingReturnType->ToString(indent);
                     }
@@ -529,7 +555,8 @@ namespace ecpps::ast
                if (member.isBitField)
                {
                     if (!text.empty()) text += ' ';
-                    text += ": " + member.bitFieldWidth->ToString(indent);
+                    text += ": " +
+                            (member.bitFieldWidth == nullptr ? "__unknown" : member.bitFieldWidth->ToString(indent));
                }
                if (member.isOverride) text += " override";
                if (member.isFinal) text += " final";
