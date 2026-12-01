@@ -1092,6 +1092,7 @@ namespace ecpps::ir
                std::shared_ptr<NamespaceScope> scope;
                Instantiation result{};
                bool inProgress = true;
+               bool deferredClass = false;
           };
 
           std::unordered_map<typeSystem::TemplateId, std::deque<ContextPointer>> definitionScopes{};
@@ -1111,9 +1112,12 @@ namespace ecpps::ir
           std::deque<ContextPointer> contextSequence{};
 
           using Instantiation = TemplateSideTable::Instantiation;
-          [[nodiscard]] Instantiation FindAndInstantiate(const ast::SimpleTemplateIdNode& node);
+          [[nodiscard]] Instantiation FindAndInstantiate(const ast::SimpleTemplateIdNode& node,
+                                                         const Scope* lookupScope = nullptr,
+                                                         bool requireComplete = true);
           [[nodiscard]] Instantiation TryInstantiate(const ast::SimpleTemplateIdNode& node,
-                                                     const typeSystem::TemplateInfo& info);
+                                                     const typeSystem::TemplateInfo& info, bool requireComplete = true);
+          void CompleteTemplateClass(typeSystem::ClassId id);
 
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)
               : diagnostics(std::ref(diagnostics)), nodeAllocator(&allocator)

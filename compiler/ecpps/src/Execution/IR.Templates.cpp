@@ -81,10 +81,12 @@ bool ecpps::ir::Context::IsTypeArgument(const ecpps::ast::Node& argument)
             dynamic_cast<const ClassType*>(&argument) != nullptr ||
             dynamic_cast<const PointerType*>(&argument) != nullptr ||
             dynamic_cast<const ReferenceType*>(&argument) != nullptr ||
-            dynamic_cast<const QualifiedType*>(&argument) != nullptr;
+            dynamic_cast<const QualifiedType*>(&argument) != nullptr ||
+            dynamic_cast<const SimpleTemplateIdNode*>(&argument) != nullptr;
 }
 
-ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const ast::SimpleTemplateIdNode& node)
+ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const ast::SimpleTemplateIdNode& node,
+                                                                         const Scope* lookupScope, bool requireComplete)
 {
      bool foundName = false;
      const auto& arguments = node.Arguments();
@@ -94,11 +96,13 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const a
           const auto definition = templateTable->definitionScopes.find(info.id);
           if (definition == templateTable->definitionScopes.end() || definition->second.empty()) continue;
           const auto* scope = &definition->second.back()->GetScope();
-          if (scope != globalScope.get() && !std::ranges::any_of(contextSequence,
-                                                                 [scope](const auto& context)
-                                                                 {
-                                                                      return &context->GetScope() == scope;
-                                                                 }))
+          if (lookupScope != nullptr
+                   ? scope != lookupScope
+                   : scope != globalScope.get() && !std::ranges::any_of(contextSequence,
+                                                                        [scope](const auto& context)
+                                                                        {
+                                                                             return &context->GetScope() == scope;
+                                                                        }))
                continue;
           foundName = true;
 
@@ -112,7 +116,7 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const a
                                              IsTypeArgument(*argument) ==
                                                   std::holds_alternative<typeSystem::TemplateTypeParameter>(parameter);
                                  }))
-               return TryInstantiate(node, info);
+               return TryInstantiate(node, info, requireComplete);
      }
      DiagnosticSink::Report<diagnostics::TypeError>(
           *this,
@@ -139,7 +143,8 @@ static ecpps::ir::Context::Instantiation ResultCopy(const ecpps::ir::Context::In
 };
 
 ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::SimpleTemplateIdNode& node,
-                                                                     const typeSystem::TemplateInfo& info)
+                                                                     const typeSystem::TemplateInfo& info,
+                                                                     bool requireComplete)
 {
      if (info.syntax == nullptr || info.syntax->Declaration() == nullptr) return {};
 
@@ -170,7 +175,7 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
      {
           if (const auto* parameter = std::get_if<ast::TemplateTypeParameter>(&parameters[index]))
           {
-               const auto* type = argumentIR.ParseType(arguments[index]);
+               const auto* type = GetTypeContext().Get(argumentIR.TypeASTToRequest(arguments[index], false));
                if (type == nullptr) return {};
                bindings.emplace_back(type, std::nullopt);
                if (parameter->name != nullptr) scope->typeAliases.emplace(parameter->name->ToString(0), type);
@@ -209,14 +214,22 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
                                               });
      if (cached != templateTable->specialisations.end())
      {
-          if (cached->inProgress)
+          const auto& specialisation = *cached;
+          if (specialisation.inProgress)
                DiagnosticSink::Report<diagnostics::TypeError>(*this, "Recursive template instantiation", node.Source());
-          return ResultCopy(cached->result);
+          if (requireComplete)
+               if (const auto* type = std::get_if<typeSystem::NonowningTypePointer>(&specialisation.result))
+                    if (const auto* classType = (*type)->CastTo<typeSystem::ClassType>();
+                        classType != nullptr && !classType->IsComplete())
+                         CompleteTemplateClass(classType->Info().id);
+          return ResultCopy(specialisation.result);
      }
 
      auto& specialisation = templateTable->specialisations.emplace_back(info.id, std::move(bindings), scope);
      const auto diagnosticsBefore = DiagnosticSink::Count(*this);
-     specialisation.result = declarationIR.ParseTemplateSpecialisation(declarationAst, *scope);
+     specialisation.result = declarationIR.ParseTemplateSpecialisation(declarationAst, *scope, requireComplete);
+     specialisation.deferredClass =
+          !requireComplete && dynamic_cast<const ast::ClassDefNode*>(declarationAst.get()) != nullptr;
      specialisation.inProgress = false;
 
      if (std::ranges::any_of(DiagnosticSink::List(*this) | std::views::drop(diagnosticsBefore),
@@ -238,8 +251,32 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
      return ResultCopy(specialisation.result);
 }
 
+void ecpps::ir::Context::CompleteTemplateClass(typeSystem::ClassId id)
+{
+     const auto match =
+          std::ranges::find_if(templateTable->specialisations,
+                               [id](const auto& entry)
+                               {
+                                    if (!entry.deferredClass) return false;
+                                    const auto* type = std::get_if<typeSystem::NonowningTypePointer>(&entry.result);
+                                    const auto* classType =
+                                         type != nullptr ? (*type)->template CastTo<typeSystem::ClassType>() : nullptr;
+                                    return classType != nullptr && classType->Info().id == id;
+                               });
+     if (match == templateTable->specialisations.end()) return;
+
+     match->deferredClass = false;
+     Context definition = *this;
+     definition.contextSequence = templateTable->definitionScopes.at(match->templateId);
+     definition.contextSequence.push_back(std::make_shared<NamespaceContext>(match->scope.get()));
+     IR ir{&definition};
+     ir.ParseNode(GetTypeContext().Template(match->templateId).syntax->Declaration());
+     auto& built = templateTable->built;
+     built.insert(built.end(), std::make_move_iterator(ir._built.begin()), std::make_move_iterator(ir._built.end()));
+}
+
 ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(const ast::NodePointer& declaration,
-                                                                             const Scope& scope)
+                                                                             Scope& scope, bool requireComplete)
 {
      if (const auto* variable = dynamic_cast<const ast::VariableDeclarationNode*>(declaration.get()))
      {
@@ -261,21 +298,23 @@ ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(con
                           variable->GetFlags().constexprSpecifier == ast::ConstantExpressionSpecifier::Constexpr};
      }
 
-     ParseNode(declaration);
      if (const auto* classType = dynamic_cast<const ast::ClassType*>(declaration.get()))
      {
+          if (requireComplete) ParseClassNode(*classType);
+          else
+               DeclareClassInScope(scope, *classType);
           const auto found = scope.classes.find(std::string(classType->Value().View()));
           if (found != scope.classes.end())
                return GetTypeContext().Get(
                     TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = found->second}});
      }
-     else if (const auto* alias = dynamic_cast<const ast::TypeAliasNode*>(declaration.get()))
+     if (const auto* alias = dynamic_cast<const ast::TypeAliasNode*>(declaration.get()))
      {
-          if (const auto found = scope.typeAliases.find(alias->AliasName()->ToString(0));
-              found != scope.typeAliases.end())
-               return found->second;
+          const auto* type = GetTypeContext().Get(TypeASTToRequest(alias->TargetType(), requireComplete));
+          if (type != nullptr) return type;
+          return {};
      }
-     else if (!scope.functions.empty())
-          return scope.functions.front();
+     ParseNode(declaration);
+     if (!scope.functions.empty()) return scope.functions.front();
      return {};
 }

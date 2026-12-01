@@ -228,7 +228,7 @@ namespace ecpps::ir
           void ParseClassNode(const ast::ClassType& node);
           void ParseTemplateNode(const ast::TemplateNode& node);
           [[nodiscard]] Context::Instantiation ParseTemplateSpecialisation(const ast::NodePointer& declaration,
-                                                                           const Scope& scope);
+                                                                           Scope& scope, bool requireComplete);
 
           [[nodiscard]] std::vector<std::string> NamespacePathFromContext(void) const;
 
@@ -479,7 +479,11 @@ namespace ecpps::ir
           [[nodiscard]] bool IsNarrowingConversion(const Expression& expression,
                                                    typeSystem::NonowningTypePointer toType) const;
 
-          [[nodiscard]] TypeRequest TypeASTToRequest(const ast::NodePointer& type);
+          [[nodiscard]] TypeRequest TypeASTToRequest(const ast::NodePointer& type, bool requireComplete = true);
+          [[nodiscard]] static TypeRequest ResolvedTypeToRequest(typeSystem::NonowningTypePointer type, bool isConst,
+                                                                 bool isVolatile);
+          [[nodiscard]] TypeRequest TemplateTypeToRequest(const ast::SimpleTemplateIdNode& templateId,
+                                                          const Scope* lookupScope, bool requireComplete);
           [[nodiscard]] typeSystem::NonowningTypePointer ParseType(const ast::NodePointer& type);
           [[nodiscard]] Expression ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const;
           [[nodiscard]] bool IsEligibleForStringLiteralInitialisation(typeSystem::NonowningTypePointer type) const;

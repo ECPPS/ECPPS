@@ -222,6 +222,8 @@ Expression ecpps::ir::IR::ParseAdditiveExpression(Expression left, ast::Operator
           }
 
           const auto* pointee = leftPointer->BaseType();
+          if (const auto* classType = pointee->CastTo<typeSystem::ClassType>(); classType && !classType->IsComplete())
+               this->GetContext().CompleteTemplateClass(classType->Info().id);
           if (!pointee->IsComplete() || pointee->Size() == 0)
           {
                DiagnosticSink::Report(
@@ -1211,6 +1213,7 @@ Expression ecpps::ir::IR::ParseBinaryExpression(const ast::BinaryOperatorNode& n
                                            "Member access requires a class type", node.Source()));
                return nullptr;
           }
+          if (!RequireComplete(classType, node.Source(), "member access")) return nullptr;
           for (const auto& field : classType->Info().fields)
                if (!field.name.empty() && field.name == memberName->Value())
                     return this->BuildMemberAccess(std::move(objectPointer), classType->Info(), field, node.Source());
@@ -1517,6 +1520,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           pointerType != nullptr ? pointerType->BaseType()->CastTo<typeSystem::ClassType>() : nullptr;
      if (classType == nullptr)
           return report("Member function access requires a pointer to a class", memberAccess.Source());
+     if (!RequireComplete(classType, memberAccess.Source(), "member function access")) return nullptr;
 
      const auto classRecord = this->GetContext().classTable->classes.find(classType->Info().id);
      if (classRecord == this->GetContext().classTable->classes.end() || classRecord->second.scope == nullptr)
@@ -1860,6 +1864,7 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
 
      const auto* classType = object->Type()->CastTo<typeSystem::ClassType>();
      if (classType == nullptr) return report(std::format("Member operator{} requires a class object", name));
+     if (!RequireComplete(classType, source, "member operator access")) return nullptr;
 
      const auto classRecord = this->GetContext().classTable->classes.find(classType->Info().id);
      if (classRecord == this->GetContext().classTable->classes.end() || classRecord->second.scope == nullptr)
@@ -2754,6 +2759,7 @@ Expression ecpps::ir::IR::ParseAlignofExpression(const ast::AlignOfNode& express
                               expression.Value()->Source()));
                     return nullptr;
                }
+               if (!RequireComplete(type, expression.Source(), "an alignof expression")) return nullptr;
                const auto size = type->Alignment();
 
                TypeRequest sizeTypeRequest{};

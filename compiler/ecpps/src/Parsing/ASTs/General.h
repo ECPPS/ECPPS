@@ -36,6 +36,8 @@ namespace ecpps::ast
           {
                return this->_arguments;
           }
+          bool isConst{};
+          bool isVolatile{};
           [[nodiscard]] std::string ToString(const std::size_t indent) const override
           {
                std::string args = "<";
@@ -116,6 +118,10 @@ namespace ecpps::ast
           [[nodiscard]] const std::vector<NodePointer>& Path(void) const noexcept
           {
                return this->_path;
+          }
+          [[nodiscard]] std::vector<NodePointer> TakePath(void) &&
+          {
+               return std::move(this->_path);
           }
 
      private:
