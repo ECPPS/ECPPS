@@ -1,6 +1,7 @@
 #define CATCH_CONFIG_MAIN
 #include <Execution/OverloadDiagnostics.h>
 #include <IRTestHelpers.h>
+#include <Parsing/Preprocessor.h>
 #include <catch_amalgamated.hpp>
 #include <algorithm>
 #include <array>
@@ -15,6 +16,23 @@ using namespace irTestHelpers;
 
 namespace
 {
+     std::vector<ecpps::ir::NodePointer> ParseTemplateSource(Fixture& fixture, const std::string& source)
+     {
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.astAllocator};
+          const auto tokens = ecpps::Tokeniser::Tokenise(preprocessor.Parse(source, macros, ""), fixture.astAllocator);
+          REQUIRE(preprocessor.diagnostics.empty());
+          const auto ast = std::make_shared<std::vector<ecpps::ast::NodePointer>>(
+               ecpps::ast::AST{tokens, fixture.diagnostics}.Parse(fixture.astAllocator));
+          fixture.context.astOwner = ast;
+          auto nodes = fixture.Parse(*ast);
+          auto& types = ecpps::ir::GetTypeContext();
+          for (const auto& info : types.Templates())
+               if (!info.syntax.owner_before(ast) && !ast.owner_before(info.syntax))
+                    types.Template(info.id).syntax.reset();
+          return nodes;
+     }
+
      std::size_t ReferenceDistance(const std::string_view left, const std::string_view right)
      {
           std::vector<std::size_t> previous(right.size() + 1);
@@ -218,17 +236,149 @@ TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-re
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "Template 'missingFunctionTemplate' not found"));
 }
 
-TEST_CASE("IR - Class template lookup matches argument count and form", "[unit][ir][overload-resolution]")
+TEST_CASE("IR - Template specializations are accepted as types", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
-     auto& types = ecpps::ir::GetTypeContext();
+     SECTION("Alias template in a local declaration")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template <typename T> using U = T;
+               int main() { U<int> a = 1; }
+          )");
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("Qualified class with a nested alias from the use site")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace ns { template <class T> struct Box { T value; }; }
+               template <class T> using U = T;
+               int main() {
+                    using Local = int;
+                    ::ns::Box<U<Local>> box;
+                    box.value = 9;
+                    return box.value;
+               }
+          )");
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("A dependent qualified alias target is a type-only context")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               struct Owner { using meow = int; };
+               template <typename T> using U = T::meow;
+               int main() { U<Owner> a = 1; return a; }
+          )");
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("A class specialization can qualify a member type")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template <typename T> struct MyClass { using Layout = T; };
+               int main() { MyClass<short>::Layout a = 1; return a; }
+          )");
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("Pointer use defers the definition and later object use completes it")
+     {
+          ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template <class T> struct Box { T value; };
+               template <class T> using U = Box<T>;
+               int read(Box<int>* p) { return p->value; }
+               int main() { U<void>* unused; Box<int> actual; actual.value = 11; return actual.value; }
+          )");
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+          CHECK(std::ranges::count(fixture.context.templateTable->specialisations, true,
+                                   &ecpps::ir::TemplateSideTable::Specialisation::deferredClass) == 1);
+     }
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Function template calls reuse a specialization", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          namespace ns {
+               using Result = int;
+               template <class T, T N> Result value() { return N; }
+               int caller() {
+                    using Result = short;
+                    using Arg = int;
+                    return value<Arg, 7>() + value<int, 7>() + value<int, 8>();
+               }
+          }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(FindProcedure(nodes, "caller") != nullptr);
+     CHECK(fixture.context.templateTable->specialisations.size() == 2);
+     const auto* function = FindProcedure(nodes, "value");
+     REQUIRE(function != nullptr);
+}
+
+TEST_CASE("IR - Invalid template uses are diagnosed", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     std::string source;
+     std::string expected;
+     SECTION("A function specialization still checks call arguments")
+     {
+          source = "template<class T> void f(T value) {} int main() { f<int>(); }";
+          expected = "No matching overload for call to 'f'";
+     }
+     SECTION("A function template cannot supply a type")
+     {
+          source = "template<class T> void f() {} int main() { f<int> value; }";
+          expected = "Expected a type template";
+     }
+     SECTION("Integral template arguments cannot narrow")
+     {
+          source = "template<unsigned char N> int f() { return N; } int main() { return f<256>(); }";
+          expected = "Expected an integral converted constant expression";
+     }
+     SECTION("Recursive instantiation fails without re-entering the same specialization")
+     {
+          source = "template<class T> int f() { return f<int>(); } int main() { return f<int>(); }";
+          expected = "Recursive template instantiation";
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, expected));
+}
+
+TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
      const auto name = fixture.astAllocator.Intern("TemplateArgumentMatch");
-     ecpps::typeSystem::TemplateInfo info;
-     info.parameters.emplace_back(ecpps::typeSystem::TemplateTypeParameter{});
-     info.parameters.emplace_back(ecpps::typeSystem::TemplateNonTypeParameter{});
-     info.syntax = std::make_shared<ecpps::ast::TemplateNode>(ecpps::ast::TemplateHead{},
-                                                              fixture.MakeClassType("TemplateArgumentMatch"), Source);
-     const auto id = types.DeclareTemplate(std::move(info));
+     ecpps::ast::TemplateHead head;
+     head.parameters.emplace_back(ecpps::ast::TemplateTypeParameter{fixture.MakeIdentifier("T"), nullptr});
+     ecpps::ast::FunctionParameter parameter;
+     parameter.type = fixture.MakeBasicType("T");
+     parameter.name = fixture.MakeIdentifier("N");
+     head.parameters.emplace_back(std::move(parameter));
+     auto ast = std::make_shared<std::vector<ecpps::ast::NodePointer>>();
+     ecpps::ast::NodePointer declaration;
+     SECTION("Class with a dependent field")
+     {
+          declaration = fixture.MakeStructDefinition("TemplateArgumentMatch", {{"T", "value"}});
+     }
+     SECTION("Alias with a dependent target")
+     {
+          declaration = MakeASTNode<ecpps::ast::TypeAliasNode>(fixture.astAllocator,
+                                                               fixture.MakeIdentifier("TemplateArgumentMatch"),
+                                                               fixture.MakeBasicType("T"), Source);
+     }
+     SECTION("Variable with a dependent initializer")
+     {
+          std::vector<ecpps::ast::VariableDeclarationNode::Declarator> declarators;
+          declarators.emplace_back(fixture.MakeIdentifier("TemplateArgumentMatch"),
+                                   ecpps::ast::InitialisationType::EqualInitialiser, fixture.MakeIdentifier("N"));
+          declaration = MakeASTNode<ecpps::ast::VariableDeclarationNode>(
+               fixture.astAllocator, fixture.MakeBasicType("T"), std::move(declarators),
+               ecpps::ast::VariableDeclarationNode::Flags{}, std::nullopt, Source);
+     }
+     ast->push_back(
+          MakeASTNode<ecpps::ast::TemplateNode>(fixture.astAllocator, std::move(head), std::move(declaration), Source));
+     fixture.context.astOwner = ast;
+     const auto nodes = fixture.Parse(*ast);
      std::vector<ecpps::ast::NodePointer> matched;
      matched.push_back(fixture.MakeBasicType("int"));
      matched.push_back(fixture.MakeIntegerLiteral(1));
@@ -245,9 +395,10 @@ TEST_CASE("IR - Class template lookup matches argument count and form", "[unit][
      const auto diagnosticsAfterMatch = fixture.diagnostics.diagnosticsList.size();
      const auto formMismatch = instantiate(std::move(wrongForm));
      const auto countMismatch = instantiate({});
-     types.Template(id).syntax.reset();
+     for (auto& info : ecpps::ir::GetTypeContext().Templates())
+          if (info.syntax.get() == ast->front().get()) ecpps::ir::GetTypeContext().Template(info.id).syntax.reset();
 
-     CHECK(std::holds_alternative<std::monostate>(result));
+     CHECK_FALSE(std::holds_alternative<std::monostate>(result));
      CHECK(std::holds_alternative<std::monostate>(formMismatch));
      CHECK(std::holds_alternative<std::monostate>(countMismatch));
      CHECK(diagnosticsAfterMatch == 0);
