@@ -272,6 +272,7 @@ namespace ecpps::ir
           Expression ParseIdExpression(const ast::IdentifierNode& expression);
           Expression ParseSizeofExpression(const ast::SizeOfNode& expression);
           Expression ParseAlignofExpression(const ast::AlignOfNode& expression);
+          Expression ParseCastExpression(const ast::CastNode& expression);
           Expression ParseExpression(const ast::NodePointer& expression);
 
           // initialisers

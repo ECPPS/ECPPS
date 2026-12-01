@@ -353,6 +353,41 @@ namespace ecpps::ast
           SBOVector<NodePointer> _body;
           FunctionBodyKind _bodyKind{FunctionBodyKind::Block};
      };
+     class CastNode final : public Node
+     {
+     public:
+          enum struct CastType : std::uint8_t
+          {
+               StaticCast,
+               DynamicCast,
+               ReinterpretCast,
+               ConstCast,
+          };
+          explicit CastNode(NodePointer operand, NodePointer type, const CastType category, Location source)
+              : Node(source), _expression(std::move(operand)), _type(std::move(type)), _castType(category)
+          {
+          }
+
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
+
+          [[nodiscard]] const NodePointer& Operand(void) const noexcept
+          {
+               return this->_expression;
+          }
+          [[nodiscard]] const NodePointer& Type(void) const noexcept
+          {
+               return this->_type;
+          }
+          [[nodiscard]] CastType Category(void) const noexcept
+          {
+               return this->_castType;
+          }
+
+     private:
+          NodePointer _expression;
+          NodePointer _type;
+          CastType _castType;
+     };
 
      class TemplateNode : public Node
      {

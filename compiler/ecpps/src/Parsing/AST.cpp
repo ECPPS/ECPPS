@@ -724,7 +724,7 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      }
 
      auto declarator = ParseDeclarator(context);
-     if (!declarator.has_value()) return nullptr; // already reported; ParseDeclaration resynchronises
+     if (!declarator.has_value()) return nullptr;
      if (!declarator->IsFunction()) return fallBackToSimpleDeclaration();
 
      if (declarator->nested != nullptr)
@@ -2315,12 +2315,68 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
           /*
            * TODO:
            * dynamic_cast < type-id > ( expression )
-           * static_cast < type-id > ( expression )
            * reinterpret_cast < type-id > ( expression )
            * const_cast < type-id > ( expression )
            * typeid ( expression )
            * typeid ( type-id )
            */
+
+          if (currentToken.AsKeyword() == "static_cast" || currentToken.AsKeyword() == "const_cast" ||
+              currentToken.AsKeyword() == "reinterpret_cast" || currentToken.AsKeyword() == "dynamic_cast")
+          {
+               const auto& typeStr = currentToken.AsKeyword();
+               CastNode::CastType type = currentToken.AsKeyword() == "static_cast"  ? CastNode::CastType::StaticCast
+                                         : currentToken.AsKeyword() == "const_cast" ? CastNode::CastType::ConstCast
+                                         : currentToken.AsKeyword() == "reinterpret_cast"
+                                              ? CastNode::CastType::ReinterpretCast
+                                              : CastNode::CastType::DynamicCast;
+
+               Advance(); // static_cast
+               if (Peek().type != TokenType::Operator || Peek().AsOperator() != "<")
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(
+                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                              std::format("Expected {}<type-id> [missing opening <]", typeStr), Peek().location));
+                    return nullptr;
+               }
+               Advance(); // <
+               auto typeId = ParseTypeId(context);
+
+               if (!typeId.WasSuccessful())
+               {
+                    std::vector<diagnostics::DiagnosticsMessage> diagnostics = std::move(typeId.diagnostics);
+
+                    std::ranges::move(diagnostics, std::back_inserter(this->_diagnostics.get().diagnosticsList));
+               }
+
+               if (Peek().type != TokenType::Operator || Peek().AsOperator() != ">")
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(
+                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                              std::format("Expected {}<type-id> [missing closing >]", typeStr), Peek().location));
+                    return nullptr;
+               }
+               Advance(); // >
+               if (!Match(TokenType::LeftParenthesis))
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(
+                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                              std::format("Expected {}<type-id>(expression) [missing opening (]", typeStr),
+                              Peek().location));
+                    return nullptr;
+               }
+               auto expression = ParseExpression(context);
+               if (!Match(TokenType::RightParenthesis))
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(
+                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                              std::format("Expected {}<type-id>(expression) [missing closing )]", typeStr),
+                              Peek().location));
+                    return nullptr;
+               }
+               return std::unique_ptr<CastNode, ASTDeleter>(
+                    new (context) CastNode(std::move(expression), std::move(typeId.value), type, source));
+          }
      }
 
      NodePointer expression = nullptr;

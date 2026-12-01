@@ -2805,6 +2805,11 @@ Expression ecpps::ir::IR::ParseAlignofExpression(const ast::AlignOfNode& express
      return std::make_unique<PRValue>(sizeType, std::move(node), true);
 }
 
+Expression ecpps::ir::IR::ParseCastExpression([[maybe_unused]] const ast::CastNode& expression)
+{
+     return nullptr;
+}
+
 Expression ecpps::ir::IR::ParseThisExpression(const Location& source)
 {
      if (!this->_objectInitialisationStack.empty())
@@ -3007,6 +3012,8 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
           return this->ParseSizeofExpression(*sizeofNode);
      if (auto* const alignofNode = dynamic_cast<ast::AlignOfNode*>(expression.get()); alignofNode != nullptr)
           return this->ParseAlignofExpression(*alignofNode);
+     if (auto* const castNode = dynamic_cast<ast::CastNode*>(expression.get()); castNode != nullptr)
+          return this->ParseCastExpression(*castNode);
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

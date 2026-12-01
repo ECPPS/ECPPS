@@ -1,4 +1,5 @@
 #include "AST.h"
+#include <format>
 #include <ranges>
 #include <string>
 #include "../Machine/ABI.h"
@@ -400,6 +401,22 @@ namespace ecpps::ast
      {
           return std::string(indent * PrettyIndent, ' ') + "alignof(" +
                  (this->_node == nullptr ? "__unknown" : this->_node->ToString(0)) + ")";
+     }
+
+     std::string CastNode::ToString(const std::size_t indent) const
+     {
+          std::string castName{};
+          switch (this->_castType)
+          {
+          case CastType::StaticCast: castName = "static_cast"; break;
+          case CastType::DynamicCast: castName = "dynamic_cast"; break;
+          case CastType::ReinterpretCast: castName = "reinterpret_cast"; break;
+          case CastType::ConstCast: castName = "const_cast"; break;
+          }
+          return std::string(indent * PrettyIndent, ' ') +
+                 std::format("{}<{}>({})", castName,
+                             this->_type == nullptr ? "__unknown_type" : this->_type->ToString(0),
+                             this->_expression == nullptr ? "__unknown" : this->_expression->ToString(0));
      }
 
      std::string InitialiserListNode::ToString(const std::size_t indent) const
