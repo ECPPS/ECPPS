@@ -10,6 +10,7 @@
 #include <memory>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "../TypeSystem/TypeBase.h"
 #include "Entities.h"
 #include "Execution/NodeBase.h"
+#include "Parsing/ASTs/General.h"
 #include "Shared/BumpAllocator.h"
 #include "Shared/Config.h"
 #include "Shared/RangeCompat.h"
@@ -1089,9 +1091,17 @@ namespace ecpps::ir
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
 
+          using Instantiation =
+               std::variant<std::monostate, std::shared_ptr<FunctionScope>, typeSystem::NonowningTypePointer, Variable>;
+          [[nodiscard]] Instantiation FindAndInstantiate(const ast::SimpleTemplateIdNode& node);
+
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)
               : diagnostics(std::ref(diagnostics)), nodeAllocator(&allocator)
           {
           }
+
+     private:
+          [[nodiscard]] static std::string_view TemplateName(const ast::Node* declaration);
+          [[nodiscard]] static bool IsTypeArgument(const ast::Node& argument);
      };
 } // namespace ecpps::ir

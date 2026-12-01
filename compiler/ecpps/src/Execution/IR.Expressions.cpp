@@ -12,6 +12,7 @@
 #include <optional>
 #include <queue>
 #include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -2258,6 +2259,17 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           }
      }
 
+     const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(node.Function().get());
+     std::shared_ptr<FunctionScope> instantiatedFunction;
+     if (templateId != nullptr)
+     {
+          auto instantiation = this->GetContext().FindAndInstantiate(*templateId);
+          // TODO: overloaded classes.. classes in general lol
+          const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&instantiation);
+          if (function == nullptr || *function == nullptr) return nullptr;
+          instantiatedFunction = *function;
+     }
+
      const ast::IdentifierNode* identifierFunction = nullptr;
      std::vector<std::string> qualifiers;
      bool isFromGlobalNamespace = false;
@@ -2291,7 +2303,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           identifierFunction = dynamic_cast<ast::IdentifierNode*>(parts.back().get());
      }
 
-     if (!identifierFunction)
+     if (identifierFunction == nullptr && templateId == nullptr)
      {
           DiagnosticSink::Report(this->GetContext(),
                                  diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -2301,7 +2313,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           return nullptr;
      }
 
-     const std::string name{identifierFunction->Value().View()};
+     const std::string name{templateId != nullptr ? templateId->Value().View() : identifierFunction->Value().View()};
+     const auto calleeSource = templateId != nullptr ? templateId->Source() : identifierFunction->Source();
      using FunctionCandidate = CompareByPriority::Candidate;
      std::priority_queue<FunctionCandidate, std::vector<FunctionCandidate>, CompareByPriority> candidates{};
 
@@ -2363,9 +2376,11 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                                    }) |
                                               ecpps::detail::ToVector;
 
-          for (const auto& candidate : scope->functions)
+          const auto functions =
+               instantiatedFunction != nullptr ? std::span{&instantiatedFunction, 1uz} : std::span{scope->functions};
+          for (const auto& candidate : functions)
           {
-               if (candidate->Name() != name) continue;
+               if (instantiatedFunction == nullptr && candidate->Name() != name) continue;
 
                std::size_t objectQualificationPenalty{};
                if ((candidate->memberClassInfo != nullptr) && (!candidate->isStatic))
@@ -2430,8 +2445,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                const std::string displayName = selectedFunction->memberClassInfo != nullptr
                                                     ? selectedFunction->memberClassInfo->DisplayName() + "::" + name
                                                     : name;
-               DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::AmbiguousOverload(
-                                                               displayName, identifierFunction->Source()));
+               DiagnosticSink::Report(this->GetContext(),
+                                      ecpps::ir::overloadDiagnostics::AmbiguousOverload(displayName, calleeSource));
                return nullptr;
           }
           const auto& candidate = candidates.top().function;
@@ -2441,15 +2456,15 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           {
                const std::string signature = FormatFunctionSignature(candidate);
                DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::SelectedOverloadFailure(
-                                                               signature, identifierFunction->Source(), true, false));
+                                                               signature, calleeSource, true, false));
                return nullptr;
           }
 
           if (candidate->isDeleted)
           {
-               DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::SelectedOverloadFailure(
-                                                               FormatFunctionSignature(candidate),
-                                                               identifierFunction->Source(), false, true));
+               DiagnosticSink::Report(this->GetContext(),
+                                      ecpps::ir::overloadDiagnostics::SelectedOverloadFailure(
+                                           FormatFunctionSignature(candidate), calleeSource, false, true));
                return nullptr;
           }
 
@@ -2474,8 +2489,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                          receiver = std::make_unique<PRValue>(
                               this->PointerTo(this->_objectInitialisationStack.back().type),
                               std::unique_ptr<high::ThisExpressionNode, IRDeleter>{
-                                   new (*this->GetContext().nodeAllocator)
-                                        high::ThisExpressionNode(identifierFunction->Source())},
+                                   new (*this->GetContext().nodeAllocator) high::ThisExpressionNode(calleeSource)},
                               false);
                }
                if (receiver == nullptr)
@@ -2488,20 +2502,18 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                                         ? activePointer->BaseType()->CastTo<typeSystem::ClassType>()
                                                         : nullptr;
                          if (activeClass != nullptr && activeClass->Info().id == candidate->memberClassInfo->id)
-                              receiver = std::make_unique<PRValue>(
-                                   activeFunction->thisType,
-                                   std::unique_ptr<high::ThisExpressionNode, IRDeleter>{
-                                        new (*this->GetContext().nodeAllocator)
-                                             high::ThisExpressionNode(identifierFunction->Source())},
-                                   false);
+                              receiver = std::make_unique<PRValue>(activeFunction->thisType,
+                                                                   std::unique_ptr<high::ThisExpressionNode, IRDeleter>{
+                                                                        new (*this->GetContext().nodeAllocator)
+                                                                             high::ThisExpressionNode(calleeSource)},
+                                                                   false);
                          break;
                     }
                if (receiver == nullptr)
                {
-                    DiagnosticSink::Report(
-                         this->GetContext(),
-                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                              "A non-static member function requires an object", identifierFunction->Source()));
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                "A non-static member function requires an object", calleeSource));
                     return nullptr;
                }
                evaluatedArguments.push_back(std::move(receiver));
@@ -2528,7 +2540,9 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                                          }) |
                                                     ecpps::detail::ToVector;
 
-     auto exactMatches = CollectExactMatches(name, this->GetContext().contextSequence);
+     auto exactMatches = instantiatedFunction != nullptr
+                              ? std::vector{instantiatedFunction}
+                              : CollectExactMatches(name, this->GetContext().contextSequence);
      const auto makeCandidateDiagnostic = [&](const std::shared_ptr<FunctionScope>& function)
      {
           OverloadCandidateDiagnostic candidate{
@@ -2541,7 +2555,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                const bool hasArgument = std::cmp_not_equal(parameterIndex, -1) && parameterIndex > 0 &&
                                         parameterIndex <= node.Arguments().Size();
                const Location argumentSource =
-                    hasArgument ? node.Arguments()[parameterIndex - 1]->Source() : identifierFunction->Source();
+                    hasArgument ? node.Arguments()[parameterIndex - 1]->Source() : calleeSource;
                std::optional<std::string> followup{};
                if (std::cmp_not_equal(parameterIndex, -1) && parameterIndex > 0 &&
                    parameterIndex <= argumentsForAnalysis.size() && parameterIndex <= function->parameters.size())
@@ -2579,7 +2593,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                     {
                          similarNames.push_back(OverloadSimilarName{
                               .name = functionName,
-                              .source = identifierFunction->Source(),
+                              .source = calleeSource,
                               .distance = distance,
                               .argumentFailureCount = std::numeric_limits<std::size_t>::max(),
                          });
@@ -2622,15 +2636,14 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           {
                displayName = exactMatches.front()->memberClassInfo->DisplayName() + "::" + name;
           }
-          DiagnosticSink::Report(this->GetContext(),
-                                 ecpps::ir::overloadDiagnostics::NoMatchingOverload(
-                                      displayName, identifierFunction->Source(), candidateDiagnostics, similarNames,
-                                      SimilarNamesKind::Functions));
+          DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::NoMatchingOverload(
+                                                          displayName, calleeSource, candidateDiagnostics, similarNames,
+                                                          SimilarNamesKind::Functions));
      }
      else
      {
-          DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::UnresolvedFunction(
-                                                          name, identifierFunction->Source(), similarNames));
+          DiagnosticSink::Report(this->GetContext(),
+                                 ecpps::ir::overloadDiagnostics::UnresolvedFunction(name, calleeSource, similarNames));
      }
 
      return nullptr;

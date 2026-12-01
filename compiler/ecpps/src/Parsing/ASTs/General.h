@@ -32,6 +32,10 @@ namespace ecpps::ast
           {
                return this->_value;
           }
+          [[nodiscard]] const std::vector<NodePointer>& Arguments(void) const noexcept
+          {
+               return this->_arguments;
+          }
           [[nodiscard]] std::string ToString(const std::size_t indent) const override
           {
                std::string args = "<";

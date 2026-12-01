@@ -210,6 +210,52 @@ TEST_CASE("IR - No matching overload is a type error with candidate failures", "
      CHECK(ContainsMessage(diagnostic, "Expected 1 argument, got 2"));
 }
 
+TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const ecpps::ast::SimpleTemplateIdNode id{fixture.astAllocator.Intern("missingFunctionTemplate"), {}, Source};
+     CHECK(std::holds_alternative<std::monostate>(fixture.context.FindAndInstantiate(id)));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Template 'missingFunctionTemplate' not found"));
+}
+
+TEST_CASE("IR - Class template lookup matches argument count and form", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     auto& types = ecpps::ir::GetTypeContext();
+     const auto name = fixture.astAllocator.Intern("TemplateArgumentMatch");
+     ecpps::typeSystem::TemplateInfo info;
+     info.parameters.emplace_back(ecpps::typeSystem::TemplateTypeParameter{});
+     info.parameters.emplace_back(ecpps::typeSystem::TemplateNonTypeParameter{});
+     info.syntax = std::make_shared<ecpps::ast::TemplateNode>(ecpps::ast::TemplateHead{},
+                                                              fixture.MakeClassType("TemplateArgumentMatch"), Source);
+     const auto id = types.DeclareTemplate(std::move(info));
+     std::vector<ecpps::ast::NodePointer> matched;
+     matched.push_back(fixture.MakeBasicType("int"));
+     matched.push_back(fixture.MakeIntegerLiteral(1));
+     std::vector<ecpps::ast::NodePointer> wrongForm;
+     wrongForm.push_back(fixture.MakeIntegerLiteral(1));
+     wrongForm.push_back(fixture.MakeBasicType("int"));
+
+     const auto instantiate = [&](std::vector<ecpps::ast::NodePointer> arguments)
+     {
+          return fixture.context.FindAndInstantiate(
+               ecpps::ast::SimpleTemplateIdNode{name, std::move(arguments), Source});
+     };
+     const auto result = instantiate(std::move(matched));
+     const auto diagnosticsAfterMatch = fixture.diagnostics.diagnosticsList.size();
+     const auto formMismatch = instantiate(std::move(wrongForm));
+     const auto countMismatch = instantiate({});
+     types.Template(id).syntax.reset();
+
+     CHECK(std::holds_alternative<std::monostate>(result));
+     CHECK(std::holds_alternative<std::monostate>(formMismatch));
+     CHECK(std::holds_alternative<std::monostate>(countMismatch));
+     CHECK(diagnosticsAfterMatch == 0);
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 2);
+     for (const auto& diagnostic : fixture.diagnostics.diagnosticsList)
+          CHECK(ContainsMessage(*diagnostic, "Template arguments do not match"));
+}
+
 TEST_CASE("IR - Unknown function suggestions rank argument matches", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
