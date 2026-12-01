@@ -28,6 +28,7 @@
 #include "TypeSystem/ClassInfo.h"
 #include "TypeSystem/ClassType.h"
 #include "TypeSystem/CompoundTypes.h"
+#include "TypeSystem/TemplateInfo.h"
 
 namespace ecpps::ir
 {
@@ -380,6 +381,19 @@ namespace ecpps::ir
           {
                return this->_classes.at(std::to_underlying(id));
           }
+          typeSystem::TemplateId DeclareTemplate(typeSystem::TemplateInfo info)
+          {
+               info.id = static_cast<typeSystem::TemplateId>(this->_templates.size());
+               return this->_templates.emplace_back(std::move(info)).id;
+          }
+          [[nodiscard]] const typeSystem::TemplateInfo& Template(typeSystem::TemplateId id) const
+          {
+               return this->_templates.at(id);
+          }
+          [[nodiscard]] typeSystem::TemplateInfo& Template(typeSystem::TemplateId id)
+          {
+               return this->_templates.at(id);
+          }
           void BeginDefinition(typeSystem::ClassId id)
           {
                auto& info = this->_classes.at(std::to_underlying(id));
@@ -582,6 +596,7 @@ namespace ecpps::ir
 
           std::unordered_map<TypeRequest, Node, TypeRequestHash> _typeDatabase{};
           std::deque<typeSystem::ClassInfo> _classes{}; // stable bointers
+          std::deque<typeSystem::TemplateInfo> _templates{};
           std::unordered_map<std::string, typeSystem::ClassId> _instantiations{};
      };
 
@@ -731,21 +746,6 @@ namespace ecpps::ir
           Constexpr,
           Consteval,
      };
-     struct TemplateParameter
-     {
-          virtual ~TemplateParameter(void) = default;
-          std::string name{};
-     };
-     struct TemplateTypeParameter final : TemplateParameter
-     {
-     };
-     struct TemplateNonTypeParameter final : TemplateParameter
-     {
-          typeSystem::NonowningTypePointer type;
-          explicit TemplateNonTypeParameter(typeSystem::NonowningTypePointer type) : type(type)
-          {
-          }
-     };
      struct Variable final : ir::Entity
      {
           typeSystem::NonowningTypePointer type;
@@ -834,7 +834,7 @@ namespace ecpps::ir
                }
           };
 
-          std::vector<std::unique_ptr<TemplateParameter>> templateParameters{};
+          typeSystem::TemplateId templateId{typeSystem::InvalidTemplateId};
           std::vector<std::string> namespacePath{};
 
           explicit FunctionScope(void) : ir::Entity(ir::EntityKind::Function, std::nullopt)

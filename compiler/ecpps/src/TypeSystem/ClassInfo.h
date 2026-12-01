@@ -9,15 +9,14 @@
 #include <utility>
 #include <vector>
 #include "Shared/Error.h"
+#include "TemplateInfo.h"
 #include "TypeBase.h"
 
 namespace ecpps::typeSystem
 {
      enum struct ClassId : std::uint32_t;
-     using TemplateId = std::uint32_t;
 
      constexpr ClassId InvalidClassId = std::numeric_limits<ClassId>::max();
-     constexpr TemplateId InvalidTemplateId = std::numeric_limits<TemplateId>::max();
 
      enum struct ScopeKind : std::uint_fast8_t
      {
@@ -79,6 +78,7 @@ namespace ecpps::typeSystem
           static constexpr std::size_t PropertyCount = static_cast<std::size_t>(Property::Count);
 
           ClassId id{InvalidClassId};
+          TemplateId templateId{InvalidTemplateId};
           ClassKind kind{ClassKind::Struct};
           std::string name{}; // empty == unnamed
           std::vector<ScopeSegment> enclosingPath{};
