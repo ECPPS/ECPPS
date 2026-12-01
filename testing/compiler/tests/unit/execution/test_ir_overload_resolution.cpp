@@ -349,7 +349,8 @@ TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][ov
      Fixture fixture{};
      const auto name = fixture.astAllocator.Intern("TemplateArgumentMatch");
      ecpps::ast::TemplateHead head;
-     head.parameters.emplace_back(ecpps::ast::TemplateTypeParameter{fixture.MakeIdentifier("T"), nullptr});
+     head.parameters.emplace_back(
+          ecpps::ast::TemplateTypeParameter{.name = fixture.MakeIdentifier("T"), .defaultValue = nullptr});
      ecpps::ast::FunctionParameter parameter;
      parameter.type = fixture.MakeBasicType("T");
      parameter.name = fixture.MakeIdentifier("N");
@@ -373,7 +374,7 @@ TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][ov
                                    ecpps::ast::InitialisationType::EqualInitialiser, fixture.MakeIdentifier("N"));
           declaration = MakeASTNode<ecpps::ast::VariableDeclarationNode>(
                fixture.astAllocator, fixture.MakeBasicType("T"), std::move(declarators),
-               ecpps::ast::VariableDeclarationNode::Flags{}, std::nullopt, Source);
+               ecpps::ast::VariableDeclarationNode::Flags{}, std::nullopt, Source); // NOLINT
      }
      ast->push_back(
           MakeASTNode<ecpps::ast::TemplateNode>(fixture.astAllocator, std::move(head), std::move(declaration), Source));
@@ -395,7 +396,7 @@ TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][ov
      const auto diagnosticsAfterMatch = fixture.diagnostics.diagnosticsList.size();
      const auto formMismatch = instantiate(std::move(wrongForm));
      const auto countMismatch = instantiate({});
-     for (auto& info : ecpps::ir::GetTypeContext().Templates())
+     for (const auto& info : ecpps::ir::GetTypeContext().Templates())
           if (info.syntax.get() == ast->front().get()) ecpps::ir::GetTypeContext().Template(info.id).syntax.reset();
 
      CHECK_FALSE(std::holds_alternative<std::monostate>(result));
