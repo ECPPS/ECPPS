@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
@@ -273,6 +274,20 @@ namespace ecpps::ir
           Expression ParseSizeofExpression(const ast::SizeOfNode& expression);
           Expression ParseAlignofExpression(const ast::AlignOfNode& expression);
           Expression ParseCastExpression(const ast::CastNode& expression);
+          enum struct CastFailure : std::uint8_t
+          {
+               Unsupported,
+               Invalid,
+          };
+          using CastAttempt = std::expected<Expression, CastFailure>;
+          CastAttempt TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                    const Location& source) const;
+          CastAttempt TryDynamicCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                     const Location& source) const;
+          CastAttempt TryConstCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                   const Location& source) const;
+          CastAttempt TryReinterpretCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                         const Location& source) const;
           Expression ParseExpression(const ast::NodePointer& expression);
 
           // initialisers

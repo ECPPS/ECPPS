@@ -236,6 +236,76 @@ TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-re
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "Template 'missingFunctionTemplate' not found"));
 }
 
+TEST_CASE("IR - Integral static_cast normalises constant values", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     std::string source;
+     std::uint64_t expected{};
+     SECTION("Unsigned narrowing discards high bits")
+     {
+          source = "int cast() { return static_cast<unsigned char>(256); }";
+     }
+     SECTION("Signed narrowing sign-extends the new value")
+     {
+          source = "int cast() { return static_cast<signed char>(255); }";
+          expected = ~std::uint64_t{};
+     }
+     SECTION("Integral conversion to bool checks the entire value")
+     {
+          source = "int cast() { return static_cast<int>(static_cast<bool>(256)); }";
+          expected = 1;
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cast");
+     REQUIRE(procedure != nullptr);
+     const auto& body = procedure->Body();
+     const auto* returnNode = dynamic_cast<const ecpps::ir::SSAReturnNode*>(body.back().get());
+     REQUIRE(returnNode != nullptr);
+     CHECK(std::ranges::any_of(body,
+                               [&](const auto& node)
+                               {
+                                    const auto* immediate = dynamic_cast<const ecpps::ir::SSAImmNode*>(node.get());
+                                    return immediate != nullptr && &immediate->Result() == returnNode->Operand() &&
+                                           immediate->Value() == expected;
+                               }));
+}
+
+TEST_CASE("IR - Integral static_cast widens using the source signedness", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     using enum ecpps::ir::ConversionType;
+     std::string source;
+     auto expected = SignExtendAndReinterpret;
+     SECTION("Signed source and unsigned target")
+     {
+          source = "unsigned long long cast(short value) { return static_cast<unsigned long long>(value); }";
+     }
+     SECTION("Unsigned source and signed target")
+     {
+          source = "long long cast(unsigned short value) { return static_cast<long long>(value); }";
+          expected = ZeroExtendAndReinterpret;
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cast");
+     REQUIRE(procedure != nullptr);
+     CHECK(std::ranges::any_of(procedure->Body(),
+                               [expected](const auto& node)
+                               {
+                                    const auto* conversion = dynamic_cast<const ecpps::ir::SSAConvertNode*>(node.get());
+                                    return conversion != nullptr && conversion->Type() == expected;
+                               }));
+}
+
+TEST_CASE("IR - Unsupported named casts are diagnosed", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     const auto* const name = GENERATE("static_cast", "dynamic_cast", "const_cast", "reinterpret_cast");
+     const auto nodes = ParseTemplateSource(fixture, std::format("void test() {{ {}<void>(1); }}", name));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, std::format("{} from 'int' to 'void' is not supported", name)));
+}
+
 TEST_CASE("IR - Template specialisations are accepted as types", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};

@@ -163,7 +163,7 @@ namespace ecpps::ir
           {
                return this->_value;
           }
-          [[nodiscard]] std::uint64_t Value(const std::uint64_t newValue) noexcept
+          std::uint64_t Value(const std::uint64_t newValue) noexcept
           {
                return std::exchange(this->_value, newValue);
           }
