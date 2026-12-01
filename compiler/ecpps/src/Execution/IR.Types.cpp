@@ -284,6 +284,22 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
                          break;
                     }
                     Scope* nestedScope{};
+                    if (const auto alias = scope->typeAliases.find(std::string{name->Value().View()});
+                        alias != scope->typeAliases.end())
+                    {
+                         if (const auto* classType = alias->second->CastTo<typeSystem::ClassType>())
+                         {
+                              if (!RequireComplete(classType, section.node->Source(), "a nested type lookup"))
+                                   return ErrorRequest();
+                              if (const auto record = this->GetContext().classTable->classes.find(classType->Info().id);
+                                  record != this->GetContext().classTable->classes.end())
+                                   nestedScope = record->second.scope;
+                              if (nestedScope != nullptr)
+                                   optClassCtx = std::make_shared<ClassContext>(nestedScope, classType->Info().id);
+                         }
+                         scope = nestedScope;
+                         continue;
+                    }
                     auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
                     if (namespaceScope != nullptr)
                     {
