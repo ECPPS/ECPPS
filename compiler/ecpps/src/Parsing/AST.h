@@ -1069,6 +1069,7 @@ namespace ecpps::ast
           // General
           std::unique_ptr<IdentifierNode, ASTDeleter> ParseIdentifier(ASTContext& context);
           NodePointer ParseSimpleTypeSpecifier(ASTContext& context, bool isConst = false, bool isVolatile = false);
+          NodePointer ParseNamedType(ASTContext& context, bool isConst, bool isVolatile, bool hasTypename);
           ASTExpected ParseTypeId(ASTContext& context, bool typeOnly = false);
 
           // Declarations

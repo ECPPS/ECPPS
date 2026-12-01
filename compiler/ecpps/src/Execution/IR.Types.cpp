@@ -267,18 +267,38 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
 
           Scope* targetScope{};
           std::shared_ptr<ClassContext> optClassCtx = nullptr;
+          const auto classScope = [&](typeSystem::NonowningTypePointer type, Location source) -> Scope*
+          {
+               const auto* classType = type->CastTo<typeSystem::ClassType>();
+               if (classType == nullptr || !RequireComplete(classType, source, "a nested type lookup")) return nullptr;
+               const auto record = this->GetContext().classTable->classes.find(classType->Info().id);
+               if (record == this->GetContext().classTable->classes.end() || record->second.scope == nullptr)
+                    return nullptr;
+               optClassCtx = std::make_shared<ClassContext>(record->second.scope, classType->Info().id);
+               return record->second.scope;
+          };
           for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           {
                auto* scope = &context->GetScope();
+               optClassCtx.reset();
                for (const auto& section : qualifiedType->Sections())
                {
+                    if (scope == nullptr) break;
                     if (dynamic_cast<const ast::GlobalScopeNode*>(section.node.get()) != nullptr)
                     {
                          scope = this->GetContext().globalScope.get();
                          continue;
                     }
+                    if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(section.node.get()))
+                    {
+                         const auto* lookupScope = &section == &qualifiedType->Sections()[0] ? nullptr : scope;
+                         const auto* qualifier = typeContext.Get(TemplateTypeToRequest(*templateId, lookupScope, true));
+                         if (qualifier == nullptr) return ErrorRequest();
+                         scope = classScope(qualifier, templateId->Source());
+                         continue;
+                    }
                     const auto* name = dynamic_cast<const ast::BasicType*>(section.node.get());
-                    if (scope == nullptr || name == nullptr)
+                    if (name == nullptr)
                     {
                          scope = nullptr;
                          break;
@@ -287,17 +307,7 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
                     if (const auto alias = scope->typeAliases.find(std::string{name->Value().View()});
                         alias != scope->typeAliases.end())
                     {
-                         if (const auto* classType = alias->second->CastTo<typeSystem::ClassType>())
-                         {
-                              if (!RequireComplete(classType, section.node->Source(), "a nested type lookup"))
-                                   return ErrorRequest();
-                              if (const auto record = this->GetContext().classTable->classes.find(classType->Info().id);
-                                  record != this->GetContext().classTable->classes.end())
-                                   nestedScope = record->second.scope;
-                              if (nestedScope != nullptr)
-                                   optClassCtx = std::make_shared<ClassContext>(nestedScope, classType->Info().id);
-                         }
-                         scope = nestedScope;
+                         scope = classScope(alias->second, section.node->Source());
                          continue;
                     }
                     auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
