@@ -236,7 +236,7 @@ TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-re
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "Template 'missingFunctionTemplate' not found"));
 }
 
-TEST_CASE("IR - Template specializations are accepted as types", "[unit][ir][overload-resolution]")
+TEST_CASE("IR - Template specialisations are accepted as types", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
      SECTION("Alias template in a local declaration")
@@ -270,7 +270,7 @@ TEST_CASE("IR - Template specializations are accepted as types", "[unit][ir][ove
           )");
           CHECK(FindProcedure(nodes, "main") != nullptr);
      }
-     SECTION("A class specialization can qualify a member type")
+     SECTION("A class specialisation can qualify a member type")
      {
           const auto nodes = ParseTemplateSource(fixture, R"(
                template <typename T> struct MyClass { using Layout = T; };
@@ -294,7 +294,7 @@ TEST_CASE("IR - Template specializations are accepted as types", "[unit][ir][ove
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
 
-TEST_CASE("IR - Function template calls reuse a specialization", "[unit][ir][overload-resolution]")
+TEST_CASE("IR - Function template calls reuse a specialisation", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
      const auto nodes = ParseTemplateSource(fixture, R"(
@@ -320,7 +320,7 @@ TEST_CASE("IR - Invalid template uses are diagnosed", "[unit][ir][overload-resol
      Fixture fixture{};
      std::string source;
      std::string expected;
-     SECTION("A function specialization still checks call arguments")
+     SECTION("A function specialisation still checks call arguments")
      {
           source = "template<class T> void f(T value) {} int main() { f<int>(); }";
           expected = "No matching overload for call to 'f'";
@@ -335,7 +335,7 @@ TEST_CASE("IR - Invalid template uses are diagnosed", "[unit][ir][overload-resol
           source = "template<unsigned char N> int f() { return N; } int main() { return f<256>(); }";
           expected = "Expected an integral converted constant expression";
      }
-     SECTION("Recursive instantiation fails without re-entering the same specialization")
+     SECTION("Recursive instantiation fails without re-entering the same specialisation")
      {
           source = "template<class T> int f() { return f<int>(); } int main() { return f<int>(); }";
           expected = "Recursive template instantiation";
@@ -367,7 +367,7 @@ TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][ov
                                                                fixture.MakeIdentifier("TemplateArgumentMatch"),
                                                                fixture.MakeBasicType("T"), Source);
      }
-     SECTION("Variable with a dependent initializer")
+     SECTION("Variable with a dependent initialiser")
      {
           std::vector<ecpps::ast::VariableDeclarationNode::Declarator> declarators;
           declarators.emplace_back(fixture.MakeIdentifier("TemplateArgumentMatch"),
