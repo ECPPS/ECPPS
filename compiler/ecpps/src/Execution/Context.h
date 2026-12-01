@@ -619,6 +619,8 @@ namespace ecpps::ir
                types{};
           std::vector<std::shared_ptr<FunctionScope>> functions{};
           std::unordered_map<std::string, typeSystem::NonowningTypePointer> typeAliases{};
+          std::unordered_map<std::string, std::pair<typeSystem::NonowningTypePointer, std::uint64_t>>
+               templateConstants{};
           std::unordered_map<std::string, typeSystem::ClassId> classes{};
           std::vector<std::unique_ptr<ClassScope>> classScopes{};
      };
@@ -1079,6 +1081,22 @@ namespace ecpps::ir
      };
      struct TemplateSideTable
      {
+          using Instantiation =
+               std::variant<std::monostate, std::shared_ptr<FunctionScope>, typeSystem::NonowningTypePointer, Variable>;
+          using Argument = std::pair<typeSystem::NonowningTypePointer, std::optional<std::uint64_t>>;
+
+          struct Specialisation
+          {
+               typeSystem::TemplateId templateId;
+               std::vector<Argument> arguments;
+               std::shared_ptr<NamespaceScope> scope;
+               Instantiation result{};
+               bool inProgress = true;
+          };
+
+          std::unordered_map<typeSystem::TemplateId, std::deque<ContextPointer>> definitionScopes{};
+          std::deque<Specialisation> specialisations{};
+          std::vector<NodePointer> built{};
      };
 
      struct Context
@@ -1086,14 +1104,16 @@ namespace ecpps::ir
           std::reference_wrapper<Diagnostics> diagnostics;
           BumpAllocator* nodeAllocator;
           std::shared_ptr<ClassSideTable> classTable = std::make_shared<ClassSideTable>();
+          std::shared_ptr<TemplateSideTable> templateTable = std::make_shared<TemplateSideTable>();
           std::shared_ptr<const std::vector<ast::NodePointer>> astOwner{};
 
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
 
-          using Instantiation =
-               std::variant<std::monostate, std::shared_ptr<FunctionScope>, typeSystem::NonowningTypePointer, Variable>;
+          using Instantiation = TemplateSideTable::Instantiation;
           [[nodiscard]] Instantiation FindAndInstantiate(const ast::SimpleTemplateIdNode& node);
+          [[nodiscard]] Instantiation TryInstantiate(const ast::SimpleTemplateIdNode& node,
+                                                     const typeSystem::TemplateInfo& info);
 
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)
               : diagnostics(std::ref(diagnostics)), nodeAllocator(&allocator)

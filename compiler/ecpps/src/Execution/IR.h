@@ -117,6 +117,8 @@ namespace ecpps::ir
           static std::vector<NodePointer> Parse(Context& context, const std::vector<ast::NodePointer>& ast);
 
      private:
+          friend struct Context;
+
           explicit IR(Context* context) : _context(context)
           {
           }
@@ -225,6 +227,8 @@ namespace ecpps::ir
           void ParseContinueNode(const ast::ContinueNode& node);
           void ParseClassNode(const ast::ClassType& node);
           void ParseTemplateNode(const ast::TemplateNode& node);
+          [[nodiscard]] Context::Instantiation ParseTemplateSpecialisation(const ast::NodePointer& declaration,
+                                                                           const Scope& scope);
 
           [[nodiscard]] std::vector<std::string> NamespacePathFromContext(void) const;
 

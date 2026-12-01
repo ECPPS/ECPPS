@@ -2,6 +2,7 @@
 #include <RuntimeAssert.h>
 #include <TypeSystem/TypeBase.h>
 #include <format>
+#include <iterator>
 #include <ranges>
 #include <string_view>
 #include <variant>
@@ -49,7 +50,8 @@ void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
      typeSystem::TemplateInfo info{.source = node.Source(), .parameters = std::move(parameters)};
      if (const auto& owner = this->GetContext().astOwner; owner != nullptr)
           info.syntax = std::shared_ptr<const ast::TemplateNode>{owner, &node};
-     GetTypeContext().DeclareTemplate(std::move(info));
+     const auto id = GetTypeContext().DeclareTemplate(std::move(info));
+     this->GetContext().templateTable->definitionScopes.emplace(id, this->GetContext().contextSequence);
 }
 
 std::string_view ecpps::ir::Context::TemplateName(const ecpps::ast::Node* declaration)
@@ -89,27 +91,191 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const a
      for (const auto& info : GetTypeContext().Templates())
      {
           if (info.syntax == nullptr || TemplateName(info.syntax->Declaration().get()) != node.Value().View()) continue;
+          const auto definition = templateTable->definitionScopes.find(info.id);
+          if (definition == templateTable->definitionScopes.end() || definition->second.empty()) continue;
+          const auto* scope = &definition->second.back()->GetScope();
+          if (scope != globalScope.get() && !std::ranges::any_of(contextSequence,
+                                                                 [scope](const auto& context)
+                                                                 {
+                                                                      return &context->GetScope() == scope;
+                                                                 }))
+               continue;
           foundName = true;
 
           // TODO: default values
           if (arguments.size() != info.parameters.size()) continue;
 
-          if (!std::ranges::equal(arguments, info.parameters,
-                                  [](const ast::NodePointer& argument, const typeSystem::TemplateParameter& parameter)
-                                  {
-                                       return argument != nullptr &&
-                                              IsTypeArgument(*argument) ==
-                                                   std::holds_alternative<typeSystem::TemplateTypeParameter>(parameter);
-                                  }))
-               continue;
-
-          // TODO: check constant-expressions & instantiate
-          return {};
+          if (std::ranges::equal(arguments, info.parameters,
+                                 [](const ast::NodePointer& argument, const typeSystem::TemplateParameter& parameter)
+                                 {
+                                      return argument != nullptr &&
+                                             IsTypeArgument(*argument) ==
+                                                  std::holds_alternative<typeSystem::TemplateTypeParameter>(parameter);
+                                 }))
+               return TryInstantiate(node, info);
      }
      DiagnosticSink::Report<diagnostics::TypeError>(
           *this,
           foundName ? std::format("Template arguments do not match the parameters of '{}'", node.Value().View())
                     : std::format("Template '{}' not found", node.Value().View()),
           node.Source());
+     return {};
+}
+
+static ecpps::ir::Context::Instantiation ResultCopy(const ecpps::ir::Context::Instantiation& result)
+{
+     return std::visit(
+          [](const auto& value) -> ecpps::ir::Context::Instantiation
+          {
+               if constexpr (std::is_same_v<std::decay_t<decltype(value)>, ecpps::ir::Variable>)
+                    return ecpps::ir::Variable{
+                         value.Name().value(),    value.type, value.storageDuration, value.declarationSource,
+                         value.isExplicitlyConst,
+                    };
+               else
+                    return value;
+          },
+          result);
+};
+
+ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::SimpleTemplateIdNode& node,
+                                                                     const typeSystem::TemplateInfo& info)
+{
+     if (info.syntax == nullptr || info.syntax->Declaration() == nullptr) return {};
+
+     const auto& declarationAst = info.syntax->Declaration();
+     const auto& parameters = info.syntax->Head().parameters;
+     const auto& arguments = node.Arguments();
+     const auto definition = templateTable->definitionScopes.find(info.id);
+
+     if (definition == templateTable->definitionScopes.end() || definition->second.empty() ||
+         parameters.size() != arguments.size())
+          return {};
+
+     IR argumentIR{this};
+     Context instantiationContext = *this;
+     instantiationContext.contextSequence = definition->second;
+     IR declarationIR{&instantiationContext};
+
+     auto scope = std::make_shared<NamespaceScope>(
+          std::format("__ecpps_template_{}_{}", std::to_underlying(info.id), templateTable->specialisations.size()));
+
+     scope->parentScope = &definition->second.back()->GetScope();
+     instantiationContext.contextSequence.push_back(std::make_shared<NamespaceContext>(scope.get()));
+
+     std::vector<TemplateSideTable::Argument> bindings{};
+     bindings.reserve(arguments.size());
+
+     for (const auto index : std::views::iota(0uz, arguments.size()))
+     {
+          if (const auto* parameter = std::get_if<ast::TemplateTypeParameter>(&parameters[index]))
+          {
+               const auto* type = argumentIR.ParseType(arguments[index]);
+               if (type == nullptr) return {};
+               bindings.emplace_back(type, std::nullopt);
+               if (parameter->name != nullptr) scope->typeAliases.emplace(parameter->name->ToString(0), type);
+               continue;
+          }
+
+          const auto& parameter = std::get<ast::FunctionParameter>(parameters[index]);
+          const auto* type = declarationIR.ParseType(parameter.type);
+          if (type == nullptr) return {};
+          auto expression = argumentIR.ParseExpression(arguments[index]);
+          if (expression == nullptr) return {};
+          if (expression->IsConstantExpression() && !argumentIR.IsNarrowingConversion(expression, type))
+          {
+               auto converted = argumentIR.ConvertTo(std::move(expression), type);
+               if (converted == nullptr) return {};
+               const auto evaluated = converted->Value()->TryConstantEvaluate(EvaluationContext{});
+               const auto* value = evaluated ? std::get_if<std::uint64_t>(&evaluated->variant) : nullptr;
+               if (value != nullptr)
+               {
+                    bindings.emplace_back(type, *value);
+                    if (parameter.name != nullptr)
+                         scope->templateConstants.try_emplace(parameter.name->ToString(0), type, *value);
+                    continue;
+               }
+          }
+          DiagnosticSink::Report<diagnostics::TypeError>(
+               *this, "Expected an integral converted constant expression for template argument",
+               arguments[index]->Source());
+          return {};
+     }
+
+     const auto cached = std::ranges::find_if(templateTable->specialisations,
+                                              [&](const auto& entry)
+                                              {
+                                                   return entry.templateId == info.id && entry.arguments == bindings;
+                                              });
+     if (cached != templateTable->specialisations.end())
+     {
+          if (cached->inProgress)
+               DiagnosticSink::Report<diagnostics::TypeError>(*this, "Recursive template instantiation", node.Source());
+          return ResultCopy(cached->result);
+     }
+
+     auto& specialisation = templateTable->specialisations.emplace_back(info.id, std::move(bindings), scope);
+     const auto diagnosticsBefore = DiagnosticSink::Count(*this);
+     specialisation.result = declarationIR.ParseTemplateSpecialisation(declarationAst, *scope);
+     specialisation.inProgress = false;
+
+     if (std::ranges::any_of(DiagnosticSink::List(*this) | std::views::drop(diagnosticsBefore),
+                             [](const auto& diagnostic)
+                             {
+                                  return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                             }))
+     {
+          specialisation.result = {};
+     }
+
+     if (!std::holds_alternative<std::monostate>(specialisation.result))
+     {
+          auto& built = templateTable->built;
+          built.insert(built.end(), std::make_move_iterator(declarationIR._built.begin()),
+                       std::make_move_iterator(declarationIR._built.end()));
+     }
+
+     return ResultCopy(specialisation.result);
+}
+
+ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(const ast::NodePointer& declaration,
+                                                                             const Scope& scope)
+{
+     if (const auto* variable = dynamic_cast<const ast::VariableDeclarationNode*>(declaration.get()))
+     {
+          const auto* type = ParseType(variable->Type());
+          if (type == nullptr || variable->Declarators().size() != 1) return {};
+          const auto& declarator = variable->Declarators().front();
+          if (!declarator.arrayLevels.empty())
+          {
+               DiagnosticSink::Report<diagnostics::TypeError>(
+                    this->GetContext(), "Array variable template instantiation is not supported", variable->Source());
+               return {};
+          }
+          if (declarator.initialiser != nullptr)
+          {
+               auto initialiser = ParseExpression(declarator.initialiser);
+               if (initialiser == nullptr || ConvertTo(std::move(initialiser), type) == nullptr) return {};
+          }
+          return Variable{declarator.name->ToString(0), type, StorageDuration::Static, variable->Source(),
+                          variable->GetFlags().constexprSpecifier == ast::ConstantExpressionSpecifier::Constexpr};
+     }
+
+     ParseNode(declaration);
+     if (const auto* classType = dynamic_cast<const ast::ClassType*>(declaration.get()))
+     {
+          const auto found = scope.classes.find(std::string(classType->Value().View()));
+          if (found != scope.classes.end())
+               return GetTypeContext().Get(
+                    TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = found->second}});
+     }
+     else if (const auto* alias = dynamic_cast<const ast::TypeAliasNode*>(declaration.get()))
+     {
+          if (const auto found = scope.typeAliases.find(alias->AliasName()->ToString(0));
+              found != scope.typeAliases.end())
+               return found->second;
+     }
+     else if (!scope.functions.empty())
+          return scope.functions.front();
      return {};
 }

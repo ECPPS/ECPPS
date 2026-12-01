@@ -26,7 +26,6 @@
 #include "TypeSystem/ArithmeticTypes.h"
 #include "TypeSystem/ClassInfo.h"
 #include "TypeSystem/ClassType.h"
-#include "TypeSystem/CompoundTypes.h"
 #include "TypeSystem/TypeBase.h"
 
 namespace ecpps::ir::detail
@@ -525,6 +524,7 @@ namespace ecpps::ir::detail
 
      bool DeclaresNonType(const ecpps::ir::Scope& scope, const std::string& name)
      {
+          if (scope.templateConstants.contains(name)) return true;
           for (const auto& func : scope.functions)
                if (func->Name() == name) return true;
           if (const auto* fn = dynamic_cast<const ecpps::ir::FunctionScope*>(&scope))

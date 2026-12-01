@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -187,9 +188,12 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
      ecpps::ir::detail::InitialiseBuiltinTypes(context);
      ir.GetContext().contextSequence.push_back(std::make_unique<NamespaceContext>(ir.GetContext().globalScope.get()));
      for (const auto& node : ast) ir.ParseNode(node);
-     auto built = std::move(ir._built);
+     auto& instantiated = context.templateTable->built;
+     ir._built.insert(ir._built.end(), std::make_move_iterator(instantiated.begin()),
+                      std::make_move_iterator(instantiated.end()));
+     instantiated.clear();
      ir.GetContext().contextSequence.pop_back();
-     return built;
+     return std::move(ir._built);
 }
 
 void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)

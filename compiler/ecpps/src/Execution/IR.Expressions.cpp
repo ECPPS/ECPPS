@@ -2923,6 +2923,20 @@ Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expressio
      if (this->_objectInitialisationStack.empty())
           if (auto local = lookupLocal(); local != nullptr) return local;
 
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+     {
+          const auto& constants = context->GetScope().templateConstants;
+          if (const auto it = constants.find(name); it != constants.end())
+          {
+               const auto& [type, value] = it->second;
+               return std::make_unique<PRValue>(
+                    type,
+                    std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                                  IntegralNode(value, expression.Source())},
+                    true);
+          }
+     }
+
      std::string errorMessage = "Unresolved identifier " + name;
 
      auto mainError = std::make_unique<diagnostics::UnresolvedSymbolError>(name, errorMessage, expression.Source());
