@@ -67,6 +67,7 @@ namespace ecpps
           FinalEmit = 1uz << 8uz,
           Time = 1uz << 9uz,
           OptimisedIR = 1uz << 10uz,
+          Templates = 1uz << 11uz,
      };
 
      using VerboseFeatures = std::uint16_t;
@@ -87,7 +88,8 @@ namespace ecpps
                                        static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Emit)) |
                                        static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::FinalEmit)) |
                                        static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Time)) |
-                                       static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::OptimisedIR)));
+                                       static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::OptimisedIR)) |
+                                       static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Templates)));
 
      enum struct StringPooling : std::uint8_t
      {

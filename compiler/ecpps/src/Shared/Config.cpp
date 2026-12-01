@@ -261,6 +261,8 @@ namespace
                feature = VerboseFeature::Emit;
           else if (name == "femit" || name == "final-emit")
                feature = VerboseFeature::FinalEmit;
+          else if (name == "templates")
+               feature = VerboseFeature::Templates;
           else if (name == "time")
                feature = VerboseFeature::Time;
           else if (name == "optir")
@@ -284,6 +286,7 @@ namespace
           case VerboseFeature::PInst: return "pinst";
           case VerboseFeature::Emit: return "emit";
           case VerboseFeature::FinalEmit: return "femit";
+          case VerboseFeature::Templates: return "templates";
           case VerboseFeature::Time: return "time";
           case VerboseFeature::OptimisedIR: return "ir-optimised";
           }
@@ -340,7 +343,8 @@ namespace
 
           const auto feature = *config.firstVerboseFeature;
 
-          if (feature == VerboseFeature::Time || feature == VerboseFeature::FinalEmit)
+          if (feature == VerboseFeature::Time || feature == VerboseFeature::FinalEmit ||
+              feature == VerboseFeature::Templates)
           {
                CommandLineError(index, argument,
                                 std::format("verbose feature '{}' has no dumpable output without linking",
@@ -939,7 +943,8 @@ ecpps::CompilerConfig::CompilerConfig(
                          static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Preprocessor)) |
                          static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Tokens)) |
                          static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::AST)) |
-                         static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::IR)));
+                         static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::IR)) |
+                         static_cast<std::uint32_t>(VerboseFeatureMask(VerboseFeature::Templates)));
 
                     NoteFirstVerboseFeature(*this, VerboseFeature::Preprocessor);
 
@@ -1307,6 +1312,7 @@ void ecpps::CompilerConfig::PrintHelpAndExit(void)
      std::println("        pinst");
      std::println("        emit");
      std::println("        femit");
+     std::println("        templates");
      std::println();
      std::println("      Special values:");
      std::println("        all");
@@ -1320,7 +1326,7 @@ void ecpps::CompilerConfig::PrintHelpAndExit(void)
      std::println("      and stop right after it; nothing is linked.");
      std::println("      Requires /verbose:<feature> and exactly one source file.");
      std::println("      If several features are listed, only the first is written.");
-     std::println("      The 'femit' and 'time' features cannot be dumped.");
+     std::println("      The 'femit', 'templates' and 'time' features cannot be dumped.");
      std::println("      The output file defaults to output.txt.");
      std::println();
      std::println("      Example:");

@@ -366,6 +366,20 @@ namespace
           }
      }
 
+     void PrintTemplates(void)
+     {
+          const auto& templates = ir::GetTypeContext().Templates();
+          std::println("Registered {} templates:", templates.size());
+          for (const auto& info : templates)
+               if (info.syntax != nullptr) std::println("{}", info.syntax->ToString(1));
+     }
+
+     struct SourceAST
+     {
+          ast::ASTContext context;
+          std::vector<ast::NodePointer> nodes;
+     };
+
      [[nodiscard]] FileIterationStatus DoFileIteration(SourceFile& source, CompilerConfig& config,
                                                        std::vector<std::byte>& generatedMachineCode,
                                                        std::vector<std::pair<std::string, std::size_t>>& functions,
@@ -378,7 +392,8 @@ namespace
           {
                if (config.IsVerbose()) std::println("Compiling {}...", source.name);
 
-               ast::ASTContext astContext;
+               auto sourceAST = std::make_shared<SourceAST>();
+               auto& astContext = sourceAST->context;
 
                std::vector<MacroReplacement> macros;
                macros.reserve(16);
@@ -433,7 +448,8 @@ namespace
                if (config.StopsAfter(VerboseFeature::Tokens)) return FinishDump(source, config, outputState);
 
                ast::AST astParser{tokens, source.diagnostics};
-               auto ast = astParser.Parse(astContext);
+               auto& ast = sourceAST->nodes;
+               ast = astParser.Parse(astContext);
 
                if (config.IsVerbose(VerboseFeature::AST))
                {
@@ -446,6 +462,7 @@ namespace
 
                BumpAllocator irAllocator;
                ir::Context context{source.diagnostics, irAllocator};
+               context.astOwner = {sourceAST, &ast};
 
                auto ir = ir::IR::Parse(context, ast);
 
@@ -466,8 +483,8 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::IR)) return FinishDump(source, config, outputState);
 
-               ast.clear();
-               astContext.Release();
+               context.astOwner.reset();
+               sourceAST.reset();
 
                codegen::AssemblyContext asmContext{config};
                codegen::Compile(asmContext, config, source, ir, &target);
@@ -805,6 +822,8 @@ int main(int argc, char* argv[])
                return 0;
           }
 
+          if (config.IsVerbose(VerboseFeature::Templates) || config.IsVerbose(VerboseFeature::FinalEmit))
+               PrintTemplates();
           if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintStringTable(config);
 
           if (config.IsVerbose()) std::println("Linking objects...");

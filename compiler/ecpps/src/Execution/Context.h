@@ -388,11 +388,15 @@ namespace ecpps::ir
           }
           [[nodiscard]] const typeSystem::TemplateInfo& Template(typeSystem::TemplateId id) const
           {
-               return this->_templates.at(id);
+               return this->_templates.at(std::to_underlying(id));
           }
           [[nodiscard]] typeSystem::TemplateInfo& Template(typeSystem::TemplateId id)
           {
-               return this->_templates.at(id);
+               return this->_templates.at(std::to_underlying(id));
+          }
+          [[nodiscard]] const std::deque<typeSystem::TemplateInfo>& Templates(void) const noexcept
+          {
+               return this->_templates;
           }
           void BeginDefinition(typeSystem::ClassId id)
           {
@@ -1080,6 +1084,7 @@ namespace ecpps::ir
           std::reference_wrapper<Diagnostics> diagnostics;
           BumpAllocator* nodeAllocator;
           std::shared_ptr<ClassSideTable> classTable = std::make_shared<ClassSideTable>();
+          std::shared_ptr<const std::vector<ast::NodePointer>> astOwner{};
 
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};

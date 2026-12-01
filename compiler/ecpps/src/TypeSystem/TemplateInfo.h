@@ -1,18 +1,22 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 #include "Shared/Error.h"
-#include "TypeSystem/TypeBase.h"
+
+namespace ecpps::ast
+{
+     class TemplateNode;
+}
 
 namespace ecpps::typeSystem
 {
-     using TemplateId = std::uint32_t;
+     enum struct TemplateId : std::uint32_t;
      constexpr TemplateId InvalidTemplateId = std::numeric_limits<TemplateId>::max();
 
      struct TemplateTypeParameter
      {
-          NonowningTypePointer type;
           std::string name;
      };
      struct TemplateNonTypeParameter
@@ -27,5 +31,6 @@ namespace ecpps::typeSystem
           TemplateId id{InvalidTemplateId};
           Location source{0, 0, 0};
           std::vector<TemplateParameter> parameters{};
+          std::shared_ptr<const ast::TemplateNode> syntax{};
      };
 } // namespace ecpps::typeSystem
