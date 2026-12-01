@@ -66,12 +66,69 @@ namespace
      }
 } // namespace
 
-[[nodiscard]] ecpps::ir::TypeRequest ecpps::ir::IR::TypeASTToRequest(const ast::NodePointer& type)
+ecpps::ir::TypeRequest ecpps::ir::IR::ResolvedTypeToRequest(typeSystem::NonowningTypePointer type, bool isConst,
+                                                            bool isVolatile)
+{
+     if (const auto* qualified = type->CastTo<typeSystem::QualifiedType>())
+     {
+          isConst = isConst || qualified->IsConst();
+          isVolatile = isVolatile || qualified->IsVolatile();
+     }
+     const auto cv = QualifiersFrom(isConst, isVolatile);
+     if (const auto* classType = type->CastTo<typeSystem::ClassType>())
+          return {.kind = TypeKind::Compound, .qualifiers = cv, .data = ClassRequest{.id = classType->Info().id}};
+     if (const auto* pointer = type->CastTo<typeSystem::PointerType>())
+          return {
+               .kind = TypeKind::Compound,
+               .qualifiers = cv,
+               .data = PointerRequest{.elementType = pointer->BaseType()},
+          };
+     if (const auto* reference = type->CastTo<typeSystem::ReferenceType>())
+          return {
+               .kind = TypeKind::Compound,
+               .qualifiers = {},
+               .data = ReferenceRequest{.elementType = reference->BaseType(), .kind = reference->GetKind()},
+          };
+     if (type->CastTo<typeSystem::BooleanType>() != nullptr)
+          return {.kind = TypeKind::Fundamental, .qualifiers = cv, .data = BooleanRequest{}};
+     if (const auto* integer = type->CastTo<typeSystem::IntegralType>())
+          return {
+               .kind = TypeKind::Fundamental,
+               .qualifiers = cv,
+               .data =
+                    StandardSignedIntegerRequest{
+                         .size = integer->Kind(),
+                         .signedness = integer->Sign(),
+                         .isCharWithoutSign = type == typeSystem::g_char.get(),
+                    },
+          };
+     if (type->CastTo<typeSystem::VoidType>() != nullptr)
+          return {.kind = TypeKind::Fundamental, .qualifiers = cv, .data = VoidRequest{}};
+     throw TracedException("Type aliases for this kind of type not yet implemented");
+}
+
+ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTemplateIdNode& templateId,
+                                                            const Scope* lookupScope, bool requireComplete)
+{
+     auto instantiation = this->GetContext().FindAndInstantiate(templateId, lookupScope, requireComplete);
+     if (const auto* target = std::get_if<typeSystem::NonowningTypePointer>(&instantiation);
+         target != nullptr && *target != nullptr)
+          return ResolvedTypeToRequest(*target, templateId.isConst, templateId.isVolatile);
+     if (!std::holds_alternative<std::monostate>(instantiation))
+          DiagnosticSink::Report<diagnostics::TypeError>(this->GetContext(), "Expected a type template",
+                                                         templateId.Source());
+     return ErrorRequest();
+}
+
+[[nodiscard]] ecpps::ir::TypeRequest ecpps::ir::IR::TypeASTToRequest(const ast::NodePointer& type, bool requireComplete)
 {
      auto& typeContext = GetTypeContext();
 
      const ast::Node* base = type.get();
      ecpps::ir::TypeRequest request{};
+
+     if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(base))
+          return TemplateTypeToRequest(*templateId, nullptr, requireComplete);
 
      if (const auto* basicType = dynamic_cast<const ast::BasicType*>(base); basicType != nullptr)
      {
@@ -94,51 +151,7 @@ namespace
                return ErrorRequest();
 
           case TypeNameLookup::Kind::Alias:
-          {
-               const auto* targetType = lookup.alias;
-               if (const auto* classType = targetType->CastTo<typeSystem::ClassType>())
-               {
-                    request.kind = TypeKind::Compound;
-                    request.qualifiers = QualifiersFrom(basicType->IsConst() || classType->IsConst(),
-                                                        basicType->IsVolatile() || classType->IsVolatile());
-                    request.data = ClassRequest{.id = classType->Info().id};
-                    return request;
-               }
-               request.qualifiers = qualifiers;
-
-               if (const auto* intType = targetType->CastTo<typeSystem::IntegralType>())
-               {
-                    request.kind = TypeKind::Fundamental;
-                    StandardSignedIntegerRequest signedRequest{};
-                    signedRequest.signedness = intType->Sign();
-                    signedRequest.size = intType->Kind();
-                    signedRequest.isCharWithoutSign = (intType == typeSystem::g_char.get());
-                    request.data = signedRequest;
-               }
-               else if (const auto* ptrType = targetType->CastTo<typeSystem::PointerType>())
-               {
-                    request.kind = TypeKind::Compound;
-                    request.data = PointerRequest{.elementType = ptrType->BaseType()};
-               }
-               else if (targetType == typeSystem::g_void.get())
-               {
-                    request.kind = TypeKind::Fundamental;
-                    request.data = VoidRequest{};
-               }
-               else
-               {
-                    throw TracedException("Type aliases for this kind of type not yet implemented");
-               }
-
-               if (basicType->IsConst() && basicType->IsVolatile())
-                    request.qualifiers = typeSystem::Qualifiers::ConstVolatile;
-               else if (basicType->IsConst())
-                    request.qualifiers = typeSystem::Qualifiers::Const;
-               else if (basicType->IsVolatile())
-                    request.qualifiers = typeSystem::Qualifiers::Volatile;
-
-               return request;
-          }
+               return ResolvedTypeToRequest(lookup.alias, basicType->IsConst(), basicType->IsVolatile());
           case TypeNameLookup::Kind::NotFound: break;
           }
 
@@ -224,17 +237,20 @@ namespace
      }
      if (const auto* pointerType = dynamic_cast<const ast::PointerType*>(base); pointerType != nullptr)
      {
-          const auto baseTypeRequest = TypeASTToRequest(pointerType->BaseType());
+          const auto baseTypeRequest = TypeASTToRequest(pointerType->BaseType(), false);
           const auto* baseType = typeContext.Get(baseTypeRequest);
+          if (baseType == nullptr) return ErrorRequest();
           request.kind = TypeKind::Compound;
+          request.qualifiers = QualifiersFrom(pointerType->IsConst(), pointerType->IsVolatile());
 
           request.data = PointerRequest{.elementType = baseType};
           return request;
      }
      if (const auto* referenceType = dynamic_cast<const ast::ReferenceType*>(base); referenceType != nullptr)
      {
-          const auto baseTypeRequest = TypeASTToRequest(referenceType->BaseType());
+          const auto baseTypeRequest = TypeASTToRequest(referenceType->BaseType(), false);
           const auto* baseType = typeContext.Get(baseTypeRequest);
+          if (baseType == nullptr) return ErrorRequest();
           request.kind = TypeKind::Compound;
           request.data = ReferenceRequest{
                .elementType = baseType,
@@ -246,22 +262,54 @@ namespace
      }
      if (const auto* qualifiedType = dynamic_cast<const ast::QualifiedType*>(base); qualifiedType != nullptr)
      {
-          if (qualifiedType->Sections().Size() == 0) return TypeASTToRequest(qualifiedType->UnqualifiedType());
+          if (qualifiedType->Sections().Size() == 0)
+               return TypeASTToRequest(qualifiedType->UnqualifiedType(), requireComplete);
 
           Scope* targetScope{};
           std::shared_ptr<ClassContext> optClassCtx = nullptr;
+          const auto classScope = [&](typeSystem::NonowningTypePointer type, Location source) -> Scope*
+          {
+               const auto* classType = type->CastTo<typeSystem::ClassType>();
+               if (classType == nullptr || !RequireComplete(classType, source, "a nested type lookup")) return nullptr;
+               const auto record = this->GetContext().classTable->classes.find(classType->Info().id);
+               if (record == this->GetContext().classTable->classes.end() || record->second.scope == nullptr)
+                    return nullptr;
+               optClassCtx = std::make_shared<ClassContext>(record->second.scope, classType->Info().id);
+               return record->second.scope;
+          };
           for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           {
                auto* scope = &context->GetScope();
+               optClassCtx.reset();
                for (const auto& section : qualifiedType->Sections())
                {
+                    if (scope == nullptr) break;
+                    if (dynamic_cast<const ast::GlobalScopeNode*>(section.node.get()) != nullptr)
+                    {
+                         scope = this->GetContext().globalScope.get();
+                         continue;
+                    }
+                    if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(section.node.get()))
+                    {
+                         const auto* lookupScope = &section == &qualifiedType->Sections()[0] ? nullptr : scope;
+                         const auto* qualifier = typeContext.Get(TemplateTypeToRequest(*templateId, lookupScope, true));
+                         if (qualifier == nullptr) return ErrorRequest();
+                         scope = classScope(qualifier, templateId->Source());
+                         continue;
+                    }
                     const auto* name = dynamic_cast<const ast::BasicType*>(section.node.get());
-                    if (scope == nullptr || name == nullptr)
+                    if (name == nullptr)
                     {
                          scope = nullptr;
                          break;
                     }
                     Scope* nestedScope{};
+                    if (const auto alias = scope->typeAliases.find(std::string{name->Value().View()});
+                        alias != scope->typeAliases.end())
+                    {
+                         scope = classScope(alias->second, section.node->Source());
+                         continue;
+                    }
                     auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
                     if (namespaceScope != nullptr)
                     {
@@ -297,6 +345,10 @@ namespace
                return ErrorRequest(std::move(diagnosticsList));
           }
 
+          if (const auto* templateId =
+                   dynamic_cast<const ast::SimpleTemplateIdNode*>(qualifiedType->UnqualifiedType().get()))
+               return TemplateTypeToRequest(*templateId, targetScope, requireComplete);
+
           auto lookupContext = this->GetContext();
           lookupContext.contextSequence.clear();
           const auto isNamespace = optClassCtx == nullptr;
@@ -304,7 +356,7 @@ namespace
           else
                lookupContext.contextSequence.push_back(optClassCtx);
           IR lookupIr{&lookupContext};
-          return lookupIr.TypeASTToRequest(qualifiedType->UnqualifiedType());
+          return lookupIr.TypeASTToRequest(qualifiedType->UnqualifiedType(), requireComplete);
      }
      if (const auto* classType = dynamic_cast<const ast::ClassType*>(base); classType != nullptr)
      {
@@ -779,6 +831,11 @@ bool ecpps::ir::IR::RequireComplete(const typeSystem::NonowningTypePointer type,
                                     const std::string_view what) const
 {
      if (type == nullptr || type->IsComplete()) return true;
+     if (const auto* classType = type->CastTo<typeSystem::ClassType>())
+     {
+          this->GetContext().CompleteTemplateClass(classType->Info().id);
+          if (type->IsComplete()) return true;
+     }
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                  std::format("Invalid use of incomplete type '{}' in {}", type->Name(), what), source));
