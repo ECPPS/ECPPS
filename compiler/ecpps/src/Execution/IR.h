@@ -222,6 +222,7 @@ namespace ecpps::ir
           void ParseBreakNode(const ast::BreakNode& node);
           void ParseContinueNode(const ast::ContinueNode& node);
           void ParseClassNode(const ast::ClassType& node);
+          void ParseTemplateNode(const ast::TemplateNode& node);
 
           [[nodiscard]] std::vector<std::string> NamespacePathFromContext(void) const;
 
