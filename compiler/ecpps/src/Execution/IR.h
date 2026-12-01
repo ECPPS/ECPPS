@@ -120,8 +120,10 @@ namespace ecpps::ir
           explicit IR(Context* context) : _context(context)
           {
           }
+
           std::vector<NodePointer> _built{};
           Context* _context;
+
           enum struct ObjectInitialisationMode : std::uint_fast8_t
           {
                Default,
@@ -222,6 +224,7 @@ namespace ecpps::ir
           void ParseBreakNode(const ast::BreakNode& node);
           void ParseContinueNode(const ast::ContinueNode& node);
           void ParseClassNode(const ast::ClassType& node);
+          void ParseTemplateNode(const ast::TemplateNode& node);
 
           [[nodiscard]] std::vector<std::string> NamespacePathFromContext(void) const;
 

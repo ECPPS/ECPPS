@@ -290,6 +290,11 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
           ParseClassNode(*classNode);
           return;
      }
+     if (auto* const templateNode = dynamic_cast<ast::TemplateNode*>(node.get()); templateNode != nullptr)
+     {
+          ParseTemplateNode(*templateNode);
+          return;
+     }
 
      auto expression = ParseExpression(node);
      if (expression == nullptr) return;

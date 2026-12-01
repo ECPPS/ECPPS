@@ -2,6 +2,7 @@
 #include <array>
 #include <ranges>
 #include <string>
+#include <utility>
 #include "../TypeSystem/ArithmeticTypes.h"
 #include "Shared/Diagnostics.h"
 #include "TypeSystem/ClassType.h"
@@ -252,8 +253,8 @@ std::string ecpps::abi::Mangling::MangleClassPath(const typeSystem::ClassInfo& i
      }
      std::string className = info.name;
      if (className.empty())
-          className =
-               std::format("<unnamed {} {} at {}:{}>", info.Keyword(), info.id, info.source.line, info.source.position);
+          className = std::format("<unnamed {} {} at {}:{}>", info.Keyword(), std::to_underlying(info.id),
+                                  info.source.line, info.source.position);
      if (info.isLocal && std::ranges::none_of(info.enclosingPath,
                                               [](const auto& segment)
                                               {

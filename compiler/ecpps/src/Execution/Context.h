@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 #include "../Machine/ABI.h"
@@ -27,6 +28,7 @@
 #include "TypeSystem/ClassInfo.h"
 #include "TypeSystem/ClassType.h"
 #include "TypeSystem/CompoundTypes.h"
+#include "TypeSystem/TemplateInfo.h"
 
 namespace ecpps::ir
 {
@@ -367,27 +369,44 @@ namespace ecpps::ir
                if (const auto it = this->_instantiations.find(key); it != this->_instantiations.end())
                     return it->second;
                const auto id = this->DeclareClass(std::move(declaration));
-               this->_classes[id].instantiationKey = key;
+               this->_classes[std::to_underlying(id)].instantiationKey = key;
                this->_instantiations.emplace(std::move(key), id);
                return id;
           }
           [[nodiscard]] const typeSystem::ClassInfo& Class(typeSystem::ClassId id) const
           {
-               return this->_classes.at(id);
+               return this->_classes.at(std::to_underlying(id));
           }
           [[nodiscard]] typeSystem::ClassInfo& Class(typeSystem::ClassId id)
           {
-               return this->_classes.at(id);
+               return this->_classes.at(std::to_underlying(id));
+          }
+          typeSystem::TemplateId DeclareTemplate(typeSystem::TemplateInfo info)
+          {
+               info.id = static_cast<typeSystem::TemplateId>(this->_templates.size());
+               return this->_templates.emplace_back(std::move(info)).id;
+          }
+          [[nodiscard]] const typeSystem::TemplateInfo& Template(typeSystem::TemplateId id) const
+          {
+               return this->_templates.at(std::to_underlying(id));
+          }
+          [[nodiscard]] typeSystem::TemplateInfo& Template(typeSystem::TemplateId id)
+          {
+               return this->_templates.at(std::to_underlying(id));
+          }
+          [[nodiscard]] const std::deque<typeSystem::TemplateInfo>& Templates(void) const noexcept
+          {
+               return this->_templates;
           }
           void BeginDefinition(typeSystem::ClassId id)
           {
-               auto& info = this->_classes.at(id);
+               auto& info = this->_classes.at(std::to_underlying(id));
                runtime_assert(info.state == typeSystem::ClassState::Declared, "Class defined twice");
                info.state = typeSystem::ClassState::Defining;
           }
           void Complete(typeSystem::ClassId id, std::vector<typeSystem::ClassField> fields)
           {
-               auto& info = this->_classes.at(id);
+               auto& info = this->_classes.at(std::to_underlying(id));
                runtime_assert(info.state == typeSystem::ClassState::Defining, "Complete() without BeginDefinition()");
 
                std::vector<abi::MemberLayoutInput> inputs;
@@ -565,11 +584,12 @@ namespace ecpps::ir
                     }
                     if (std::holds_alternative<ClassRequest>(request.data))
                     {
-                         if (this->_classes.size() <= std::get<ClassRequest>(request.data).id)
+                         if (this->_classes.size() <= std::to_underlying(std::get<ClassRequest>(request.data).id))
                          {
                               return nullptr;
                          }
-                         const auto& info = this->_classes.at(std::get<ClassRequest>(request.data).id);
+                         const auto& info =
+                              this->_classes.at(std::to_underlying(std::get<ClassRequest>(request.data).id));
                          return std::make_unique<typeSystem::ClassType>(
                               &info, std::format("{}{}", cv, info.DisplayName()), request.qualifiers);
                     }
@@ -580,6 +600,7 @@ namespace ecpps::ir
 
           std::unordered_map<TypeRequest, Node, TypeRequestHash> _typeDatabase{};
           std::deque<typeSystem::ClassInfo> _classes{}; // stable bointers
+          std::deque<typeSystem::TemplateInfo> _templates{};
           std::unordered_map<std::string, typeSystem::ClassId> _instantiations{};
      };
 
@@ -729,21 +750,6 @@ namespace ecpps::ir
           Constexpr,
           Consteval,
      };
-     struct TemplateParameter
-     {
-          virtual ~TemplateParameter(void) = default;
-          std::string name{};
-     };
-     struct TemplateTypeParameter final : TemplateParameter
-     {
-     };
-     struct TemplateNonTypeParameter final : TemplateParameter
-     {
-          typeSystem::NonowningTypePointer type;
-          explicit TemplateNonTypeParameter(typeSystem::NonowningTypePointer type) : type(type)
-          {
-          }
-     };
      struct Variable final : ir::Entity
      {
           typeSystem::NonowningTypePointer type;
@@ -832,7 +838,7 @@ namespace ecpps::ir
                }
           };
 
-          std::vector<std::unique_ptr<TemplateParameter>> templateParameters{};
+          typeSystem::TemplateId templateId{typeSystem::InvalidTemplateId};
           std::vector<std::string> namespacePath{};
 
           explicit FunctionScope(void) : ir::Entity(ir::EntityKind::Function, std::nullopt)
@@ -1069,12 +1075,16 @@ namespace ecpps::ir
      {
           std::unordered_map<typeSystem::ClassId, ClassIrData> classes{};
      };
+     struct TemplateSideTable
+     {
+     };
 
      struct Context
      {
           std::reference_wrapper<Diagnostics> diagnostics;
           BumpAllocator* nodeAllocator;
           std::shared_ptr<ClassSideTable> classTable = std::make_shared<ClassSideTable>();
+          std::shared_ptr<const std::vector<ast::NodePointer>> astOwner{};
 
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
