@@ -369,9 +369,9 @@ namespace
      void PrintTemplates(void)
      {
           const auto& templates = ir::GetTypeContext().Templates();
-          std::println("Registered {} templates:", templates.size());
+          std::println("Registered \x1b[92m{}\x1b[0m templates:", templates.size());
           for (const auto& info : templates)
-               if (info.syntax != nullptr) std::println("{}", info.syntax->ToString(1));
+               if (info.syntax != nullptr) std::println("\x1b[35m{}\x1b[0m", info.syntax->ToString(1));
      }
 
      struct SourceAST
