@@ -6,14 +6,19 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "Shared/Error.h"
 #include "TypeBase.h"
 
 namespace ecpps::typeSystem
 {
-     using ClassId = std::uint32_t;
+     enum struct ClassId : std::uint32_t;
+     using TemplateId = std::uint32_t;
+
      constexpr ClassId InvalidClassId = std::numeric_limits<ClassId>::max();
+     constexpr TemplateId InvalidTemplateId = std::numeric_limits<TemplateId>::max();
+
      enum struct ScopeKind : std::uint_fast8_t
      {
           Namespace,
@@ -129,7 +134,8 @@ namespace ecpps::typeSystem
                std::string result;
                for (const auto& part : this->enclosingPath)
                     result += part.name + (part.kind == ScopeKind::Function ? "()::" : "::");
-               return result + (this->name.empty() ? std::format("{{unnamed:{}}}", this->id) : this->name);
+               return result +
+                      (this->name.empty() ? std::format("{{unnamed:{}}}", std::to_underlying(this->id)) : this->name);
           }
      };
 

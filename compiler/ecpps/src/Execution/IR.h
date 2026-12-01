@@ -120,8 +120,10 @@ namespace ecpps::ir
           explicit IR(Context* context) : _context(context)
           {
           }
+
           std::vector<NodePointer> _built{};
           Context* _context;
+
           enum struct ObjectInitialisationMode : std::uint_fast8_t
           {
                Default,

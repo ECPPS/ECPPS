@@ -750,7 +750,7 @@ std::vector<ecpps::typeSystem::ScopeSegment> ecpps::ir::IR::EnclosingPathUpTo(co
           {
                path.push_back({
                     .kind = typeSystem::ScopeKind::Class,
-                    .name = cs->name.empty() ? std::format("<unnamed class {}>", cs->id) : cs->name,
+                    .name = cs->name.empty() ? std::format("<unnamed class {}>", std::to_underlying(cs->id)) : cs->name,
                });
           }
           else if (const auto* fn = dynamic_cast<const FunctionScope*>(&scope))

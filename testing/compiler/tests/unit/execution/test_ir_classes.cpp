@@ -1,3 +1,4 @@
+#include "TypeSystem/ClassInfo.h"
 #define CATCH_CONFIG_MAIN
 #include <CodeGeneration/PseudoAssembly.h>
 #include <IRTestHelpers.h>
@@ -59,7 +60,7 @@ TEST_CASE("Mangling encodes special names and local class scopes", "[unit][machi
      CHECK(!specialName.contains("operator->"));
 
      ClassInfo namedClass{};
-     namedClass.id = 1;
+     namedClass.id = ecpps::typeSystem::ClassId{1};
      namedClass.name = "Box";
      namedClass.enclosingPath = {
           {.kind = ScopeKind::Function, .name = "make_box(int)"},
@@ -69,7 +70,7 @@ TEST_CASE("Mangling encodes special names and local class scopes", "[unit][machi
      const auto localClassName = Mangling::MangleClassPath(namedClass);
 
      ClassInfo unnamedClass = namedClass;
-     unnamedClass.id = 2;
+     unnamedClass.id = ecpps::typeSystem::ClassId{2};
      unnamedClass.name.clear();
      const auto unnamedClassName = Mangling::MangleClassPath(unnamedClass);
 

@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 #include "../Machine/ABI.h"
@@ -367,27 +368,27 @@ namespace ecpps::ir
                if (const auto it = this->_instantiations.find(key); it != this->_instantiations.end())
                     return it->second;
                const auto id = this->DeclareClass(std::move(declaration));
-               this->_classes[id].instantiationKey = key;
+               this->_classes[std::to_underlying(id)].instantiationKey = key;
                this->_instantiations.emplace(std::move(key), id);
                return id;
           }
           [[nodiscard]] const typeSystem::ClassInfo& Class(typeSystem::ClassId id) const
           {
-               return this->_classes.at(id);
+               return this->_classes.at(std::to_underlying(id));
           }
           [[nodiscard]] typeSystem::ClassInfo& Class(typeSystem::ClassId id)
           {
-               return this->_classes.at(id);
+               return this->_classes.at(std::to_underlying(id));
           }
           void BeginDefinition(typeSystem::ClassId id)
           {
-               auto& info = this->_classes.at(id);
+               auto& info = this->_classes.at(std::to_underlying(id));
                runtime_assert(info.state == typeSystem::ClassState::Declared, "Class defined twice");
                info.state = typeSystem::ClassState::Defining;
           }
           void Complete(typeSystem::ClassId id, std::vector<typeSystem::ClassField> fields)
           {
-               auto& info = this->_classes.at(id);
+               auto& info = this->_classes.at(std::to_underlying(id));
                runtime_assert(info.state == typeSystem::ClassState::Defining, "Complete() without BeginDefinition()");
 
                std::vector<abi::MemberLayoutInput> inputs;
@@ -565,11 +566,12 @@ namespace ecpps::ir
                     }
                     if (std::holds_alternative<ClassRequest>(request.data))
                     {
-                         if (this->_classes.size() <= std::get<ClassRequest>(request.data).id)
+                         if (this->_classes.size() <= std::to_underlying(std::get<ClassRequest>(request.data).id))
                          {
                               return nullptr;
                          }
-                         const auto& info = this->_classes.at(std::get<ClassRequest>(request.data).id);
+                         const auto& info =
+                              this->_classes.at(std::to_underlying(std::get<ClassRequest>(request.data).id));
                          return std::make_unique<typeSystem::ClassType>(
                               &info, std::format("{}{}", cv, info.DisplayName()), request.qualifiers);
                     }
@@ -1068,6 +1070,9 @@ namespace ecpps::ir
      struct ClassSideTable
      {
           std::unordered_map<typeSystem::ClassId, ClassIrData> classes{};
+     };
+     struct TemplateSideTable
+     {
      };
 
      struct Context
