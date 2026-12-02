@@ -2310,7 +2310,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
-     if (currentToken.type == TokenType::Keyword)
+     if (currentToken.type == TokenType::Keyword) // NOLINT
      {
           /*
            * TODO:
