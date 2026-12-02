@@ -504,7 +504,8 @@ namespace ecpps::ir
           [[nodiscard]] Expression ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const;
           [[nodiscard]] bool IsEligibleForStringLiteralInitialisation(typeSystem::NonowningTypePointer type) const;
 
-          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source) const;
+          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source,
+                                                   bool materialise = false) const;
 
           /// <summary>
           /// Only for integral conversions that are known to be integral conversions. If the conversion is not

@@ -205,8 +205,10 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
      const Location source = valueNode->Source();
      if (auto* const integralNode = dynamic_cast<IntegralNode*>(valueNode))
      {
-          auto result = CreateTemporaryRegister(*functionCtx, source, expression->Type()->Width(),
-                                                expression->Type()->Alignment());
+          const auto* type = expression->Type();
+          const auto width = type->CastTo<typeSystem::BooleanType>() != nullptr ? type->Size() * typeSystem::CharWidth
+                                                                                : type->Width();
+          auto result = CreateTemporaryRegister(*functionCtx, source, width, type->Alignment());
           auto* resultPtr = result.get();
           built.push_back(std::unique_ptr<SSAImmNode, IRDeleter>{
                new (allocator) SSAImmNode(std::move(result), integralNode->Value(), source)});
@@ -441,7 +443,7 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           {
                if (targetSize == fromSize) type = ConversionType::Reinterpret;
                else if (targetSize > fromSize)
-                    type = targetSign ? ConversionType::SignExtendAndReinterpret
+                    type = fromSigned ? ConversionType::SignExtendAndReinterpret
                                       : ConversionType::ZeroExtendAndReinterpret;
                else
                     type = ConversionType::Truncate;
@@ -457,7 +459,9 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           if (ptrConvNode->TargetType() == ptrConvNode->Operand()->Type())
                return LowerExpressionLoaded(std::move(*ptrConvNode).Operand(), built);
 
-          const auto* srcReg = LowerExpression(std::move(*ptrConvNode).Operand(), built);
+          auto operand = std::move(*ptrConvNode).Operand();
+          const auto* srcReg = expression->IsPRValue() ? LowerExpressionLoaded(std::move(operand), built)
+                                                       : LowerExpression(std::move(operand), built);
           if (srcReg == nullptr) return nullptr;
 
           auto result = CreateTemporaryRegister(*functionCtx, source, expression->Type()->Width(),
@@ -802,12 +806,43 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           const auto* rightReg = LowerExpressionLoaded(std::move(*compareNode).Right(), built);
           if (leftReg == nullptr || rightReg == nullptr) return nullptr;
 
-          auto result = CreateTemporaryRegister(*functionCtx, source, expression->Type()->Width(),
-                                                expression->Type()->Alignment());
+          const auto* type = expression->Type();
+          StorageSlot slot{.type = typeSystem::g_char.get(), .source = source};
+          const auto storeBoolean = [&](bool value)
+          {
+               auto immediate =
+                    CreateTemporaryRegister(*functionCtx, source, slot.type->Width(), slot.type->Alignment());
+               const auto* reg = immediate.get();
+               built.push_back(std::unique_ptr<SSAImmNode, IRDeleter>{
+                    new (allocator) SSAImmNode(std::move(immediate), value, source)});
+               StoreStorageSlot(slot, reg, built);
+          };
+          if (compareNode->Materialises())
+          {
+               RegisterPriorityInfo info{.regClass = RegisterClass::LocalVariable};
+               auto storage = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{
+                    new (allocator) SingleAssignRegisterNode(functionCtx->GetNextRegisterIndex(), info,
+                                                             slot.type->Width(), slot.type->Alignment(), source)};
+               slot.reg = storage.get();
+               built.push_back(std::unique_ptr<AllocationNode, IRDeleter>{
+                    new (allocator) AllocationNode(std::move(storage), source)});
+               storeBoolean(false);
+          }
+
+          auto result = CreateTemporaryRegister(*functionCtx, source, type->Width(), type->Alignment());
           auto* resultPtr = result.get();
           built.push_back(std::unique_ptr<SSACompareNode, IRDeleter>{
                new (allocator) SSACompareNode(std::move(result), leftReg, rightReg, predicate, source)});
-          return resultPtr;
+          if (slot.reg == nullptr) return resultPtr;
+
+          const auto trueLabel = MakeLabelName("cast.true");
+          const auto endLabel = MakeLabelName("cast.end");
+          built.push_back(std::unique_ptr<SSABranchNode, IRDeleter>{
+               new (allocator) SSABranchNode(resultPtr, trueLabel, endLabel, source)});
+          built.push_back(std::unique_ptr<SSALabelNode, IRDeleter>{new (allocator) SSALabelNode(trueLabel, source)});
+          storeBoolean(true);
+          built.push_back(std::unique_ptr<SSALabelNode, IRDeleter>{new (allocator) SSALabelNode(endLabel, source)});
+          return LoadStorageSlot(slot, *functionCtx, built);
      }
 
      if ([[maybe_unused]] auto* const thisExpression = dynamic_cast<high::ThisExpressionNode*>(valueNode))

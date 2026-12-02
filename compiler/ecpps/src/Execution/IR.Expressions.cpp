@@ -2122,12 +2122,12 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
                const auto* objectType = object->Type();
                const auto* objectStorage = LowerExpression(std::move(object), this->_built);
                if (objectStorage == nullptr) return nullptr;
-               auto materializedObject = std::make_unique<LValue>(
+               auto materialisedObject = std::make_unique<LValue>(
                     objectType,
                     std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
                          new (*this->GetContext().nodeAllocator) SSARegisterReferenceNode(objectStorage, source)},
                     false);
-               objectPointer = ParseAddressOfExpression(std::move(materializedObject), source);
+               objectPointer = ParseAddressOfExpression(std::move(materialisedObject), source);
           }
           if (objectPointer == nullptr) return nullptr;
           evaluatedArguments.push_back(std::move(objectPointer));
@@ -2849,10 +2849,37 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                                                         const Location& source) const
 {
      if (operand == nullptr || target == nullptr) return std::unexpected(CastFailure::Invalid);
+     const auto* toPointer = target->CastTo<typeSystem::PointerType>();
+     const auto* fromPointer = operand->Type()->CastTo<typeSystem::PointerType>();
+     if (toPointer != nullptr && fromPointer != nullptr)
+     {
+          const auto* to = toPointer->BaseType();
+          const auto* from = fromPointer->BaseType();
+          if ((to->CastTo<typeSystem::VoidType>() != nullptr && IsObject(from)) ||
+              (from->CastTo<typeSystem::VoidType>() != nullptr && IsObject(to)))
+          {
+               while (const auto* array = from->CastTo<typeSystem::ArrayType>()) from = array->ElementType();
+               while (const auto* array = to->CastTo<typeSystem::ArrayType>()) to = array->ElementType();
+               const auto* fromQualified = from->CastTo<typeSystem::QualifiedType>();
+               const auto* toQualified = to->CastTo<typeSystem::QualifiedType>();
+               if (fromQualified != nullptr &&
+                   ((fromQualified->IsConst() && (toQualified == nullptr || !toQualified->IsConst())) ||
+                    (fromQualified->IsVolatile() && (toQualified == nullptr || !toQualified->IsVolatile()))))
+                    return std::unexpected(CastFailure::Invalid);
+               const auto wasConstexpr = operand->IsConstantExpression();
+               return std::make_unique<PRValue>(
+                    target,
+                    std::unique_ptr<high::PointerConversionNode, IRDeleter>{
+                         new (*this->GetContext().nodeAllocator)
+                              high::PointerConversionNode(std::move(operand), target, source)},
+                    wasConstexpr);
+          }
+     }
      const auto* integer = target->CastTo<typeSystem::IntegralType>();
      if (integer == nullptr || operand->Type()->CastTo<typeSystem::IntegralType>() == nullptr)
           return std::unexpected(CastFailure::Unsupported);
-     if (integer->CastTo<typeSystem::BooleanType>() != nullptr) return MakeNonZeroTest(std::move(operand), source);
+     if (integer->CastTo<typeSystem::BooleanType>() != nullptr)
+          return MakeNonZeroTest(std::move(operand), source, true);
      if (integer->IsConst() || integer->IsVolatile())
      {
           auto request = ResolvedTypeToRequest(integer, false, false);
@@ -3050,6 +3077,16 @@ Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expressio
 Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
 {
      if (expression == nullptr) return nullptr;
+
+     if (const auto* boolean = dynamic_cast<const ast::BooleanLiteralNode*>(expression.get()))
+     {
+          const auto* type = GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});
+          return std::make_unique<PRValue>(
+               type,
+               std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                             IntegralNode(boolean->Value(), boolean->Source())},
+               true);
+     }
 
      if (auto* const integerLiteral = dynamic_cast<ast::IntegerLiteralNode*>(expression.get());
          integerLiteral != nullptr)
