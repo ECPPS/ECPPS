@@ -236,6 +236,183 @@ TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-re
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "Template 'missingFunctionTemplate' not found"));
 }
 
+TEST_CASE("IR - Integral static_cast normalises constant values", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     std::string source;
+     std::uint64_t expected{};
+     SECTION("Unsigned narrowing discards high bits")
+     {
+          source = "int cast() { return static_cast<unsigned char>(256); }";
+     }
+     SECTION("Signed narrowing sign-extends the new value")
+     {
+          source = "int cast() { return static_cast<signed char>(255); }";
+          expected = ~std::uint64_t{};
+     }
+     SECTION("Integral conversion to bool checks the entire value")
+     {
+          source = "int cast() { return static_cast<int>(static_cast<bool>(256)); }";
+          expected = 1;
+     }
+     SECTION("True converts to one")
+     {
+          source = "int cast() { return static_cast<int>(true); }";
+          expected = 1;
+     }
+     SECTION("False converts to zero")
+     {
+          source = "int cast() { return static_cast<int>(false); }";
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cast");
+     REQUIRE(procedure != nullptr);
+     const auto& body = procedure->Body();
+     const auto* returnNode = dynamic_cast<const ecpps::ir::SSAReturnNode*>(body.back().get());
+     REQUIRE(returnNode != nullptr);
+     CHECK(std::ranges::any_of(body,
+                               [&](const auto& node)
+                               {
+                                    const auto* immediate = dynamic_cast<const ecpps::ir::SSAImmNode*>(node.get());
+                                    return immediate != nullptr && &immediate->Result() == returnNode->Operand() &&
+                                           immediate->Value() == expected;
+                               }));
+}
+
+TEST_CASE("IR - Integral static_cast widens using the source signedness", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     using enum ecpps::ir::ConversionType;
+     std::string source;
+     auto expected = SignExtendAndReinterpret;
+     SECTION("Signed source and unsigned target")
+     {
+          source = "unsigned long long cast(short value) { return static_cast<unsigned long long>(value); }";
+     }
+     SECTION("Unsigned source and signed target")
+     {
+          source = "long long cast(unsigned short value) { return static_cast<long long>(value); }";
+          expected = ZeroExtendAndReinterpret;
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cast");
+     REQUIRE(procedure != nullptr);
+     CHECK(std::ranges::any_of(procedure->Body(),
+                               [expected](const auto& node)
+                               {
+                                    const auto* conversion = dynamic_cast<const ecpps::ir::SSAConvertNode*>(node.get());
+                                    return conversion != nullptr && conversion->Type() == expected;
+                               }));
+}
+
+TEST_CASE("IR - Unsupported named casts are diagnosed", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     const auto* const name = GENERATE("static_cast", "dynamic_cast", "const_cast", "reinterpret_cast");
+     const auto nodes = ParseTemplateSource(fixture, std::format("void test() {{ {}<void>(1); }}", name));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, std::format("{} from 'int' to 'void' is not supported", name)));
+}
+
+TEST_CASE("IR - Runtime static_cast to bool materialises a value", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     const auto nodes =
+          ParseTemplateSource(fixture, "int cast(int value) { return static_cast<int>(static_cast<bool>(value)); }");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cast");
+     REQUIRE(procedure != nullptr);
+     const auto& body = procedure->Body();
+     const auto branch = std::ranges::find_if(body,
+                                              [](const auto& node)
+                                              {
+                                                   return node->Kind() == ecpps::ir::NodeKind::Branch;
+                                              });
+     REQUIRE(branch != body.end());
+     REQUIRE(branch != body.begin());
+     CHECK((*std::prev(branch))->Kind() == ecpps::ir::NodeKind::Compare);
+     CHECK(std::ranges::any_of(std::ranges::subrange(branch, body.end()),
+                               [](const auto& node)
+                               {
+                                    return node->Kind() == ecpps::ir::NodeKind::Load;
+                               }));
+}
+
+TEST_CASE("IR - Static cast from an object pointer to cv void pointer", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     SECTION("The source pointer is loaded and its pointee qualifiers are preserved")
+     {
+          const auto nodes = ParseTemplateSource(
+               fixture, "const void* cast(const int* value) { return static_cast<const void*>(value); }");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* procedure = FindProcedure(nodes, "cast");
+          REQUIRE(procedure != nullptr);
+          const auto& body = procedure->Body();
+          const auto cast = std::ranges::find_if(body,
+                                                 [](const auto& node)
+                                                 {
+                                                      return node->Kind() == ecpps::ir::NodeKind::PointerConversion;
+                                                 });
+          REQUIRE(cast != body.end());
+          REQUIRE(cast != body.begin());
+          const auto* conversion = dynamic_cast<const ecpps::ir::SSAPointerConvertNode*>(cast->get());
+          REQUIRE(conversion != nullptr);
+          const auto* load = dynamic_cast<const ecpps::ir::SSALoadNode*>(std::prev(cast)->get());
+          REQUIRE(load != nullptr);
+          CHECK(&conversion->Src() == &load->Result());
+     }
+     SECTION("Discarding const on the pointed-to object is invalid")
+     {
+          const auto nodes =
+               ParseTemplateSource(fixture, "void* cast(const int* value) { return static_cast<void*>(value); }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+     }
+}
+
+TEST_CASE("IR - Static cast from cv void pointer to an object pointer", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     SECTION("Converts void pointer to int pointer and loads the pointer value")
+     {
+          const auto nodes =
+               ParseTemplateSource(fixture, "int* cast(void* value) { return static_cast<int*>(value); }");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* procedure = FindProcedure(nodes, "cast");
+          REQUIRE(procedure != nullptr);
+          const auto& body = procedure->Body();
+          const auto cast = std::ranges::find_if(body,
+                                                 [](const auto& node)
+                                                 {
+                                                      return node->Kind() == ecpps::ir::NodeKind::PointerConversion;
+                                                 });
+          REQUIRE(cast != body.end());
+          REQUIRE(cast != body.begin());
+          const auto* conversion = dynamic_cast<const ecpps::ir::SSAPointerConvertNode*>(cast->get());
+          const auto* load = dynamic_cast<const ecpps::ir::SSALoadNode*>(std::prev(cast)->get());
+          REQUIRE(conversion != nullptr);
+          REQUIRE(load != nullptr);
+          CHECK(&conversion->Src() == &load->Result());
+     }
+     SECTION("Allows adding pointee qualifiers")
+     {
+          const auto nodes = ParseTemplateSource(
+               fixture,
+               "const volatile int* cast(const void* value) { return static_cast<const volatile int*>(value); }");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "cast") != nullptr);
+     }
+     SECTION("Rejects dropping a pointee qualifier")
+     {
+          const auto nodes =
+               ParseTemplateSource(fixture, "int* cast(const void* value) { return static_cast<int*>(value); }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+     }
+}
+
 TEST_CASE("IR - Template specialisations are accepted as types", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};

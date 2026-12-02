@@ -2122,12 +2122,12 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
                const auto* objectType = object->Type();
                const auto* objectStorage = LowerExpression(std::move(object), this->_built);
                if (objectStorage == nullptr) return nullptr;
-               auto materializedObject = std::make_unique<LValue>(
+               auto materialisedObject = std::make_unique<LValue>(
                     objectType,
                     std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
                          new (*this->GetContext().nodeAllocator) SSARegisterReferenceNode(objectStorage, source)},
                     false);
-               objectPointer = ParseAddressOfExpression(std::move(materializedObject), source);
+               objectPointer = ParseAddressOfExpression(std::move(materialisedObject), source);
           }
           if (objectPointer == nullptr) return nullptr;
           evaluatedArguments.push_back(std::move(objectPointer));
@@ -2805,6 +2805,113 @@ Expression ecpps::ir::IR::ParseAlignofExpression(const ast::AlignOfNode& express
      return std::make_unique<PRValue>(sizeType, std::move(node), true);
 }
 
+Expression ecpps::ir::IR::ParseCastExpression(const ast::CastNode& expression)
+{
+     if (expression.Type() == nullptr) return nullptr;
+     const auto* target = ParseType(expression.Type());
+     if (target == nullptr) return nullptr;
+     auto operand = ParseExpression(expression.Operand());
+     if (operand == nullptr) return nullptr;
+
+     const auto& source = expression.Source();
+     using enum ast::CastNode::CastType;
+     std::string_view name;
+     CastAttempt attempt = std::unexpected(CastFailure::Invalid);
+     switch (expression.Category())
+     {
+     case StaticCast:
+          name = "static_cast";
+          attempt = TryStaticCast(operand, target, source);
+          break;
+     case DynamicCast:
+          name = "dynamic_cast";
+          attempt = TryDynamicCast(operand, target, source);
+          break;
+     case ConstCast:
+          name = "const_cast";
+          attempt = TryConstCast(operand, target, source);
+          break;
+     case ReinterpretCast:
+          name = "reinterpret_cast";
+          attempt = TryReinterpretCast(operand, target, source);
+          break;
+     }
+     if (attempt) return std::move(*attempt);
+     DiagnosticSink::Report<diagnostics::TypeError>(
+          this->GetContext(),
+          std::format("{} from '{}' to '{}' is {}", name, operand->Type()->Name(), target->Name(),
+                      attempt.error() == CastFailure::Unsupported ? "not supported" : "invalid"),
+          source);
+     return nullptr;
+}
+
+ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                                        const Location& source) const
+{
+     if (operand == nullptr || target == nullptr) return std::unexpected(CastFailure::Invalid);
+     const auto* toPointer = target->CastTo<typeSystem::PointerType>();
+     const auto* fromPointer = operand->Type()->CastTo<typeSystem::PointerType>();
+     if (toPointer != nullptr && fromPointer != nullptr)
+     {
+          const auto* to = toPointer->BaseType();
+          const auto* from = fromPointer->BaseType();
+          if ((to->CastTo<typeSystem::VoidType>() != nullptr && IsObject(from)) ||
+              (from->CastTo<typeSystem::VoidType>() != nullptr && IsObject(to)))
+          {
+               while (const auto* array = from->CastTo<typeSystem::ArrayType>()) from = array->ElementType();
+               while (const auto* array = to->CastTo<typeSystem::ArrayType>()) to = array->ElementType();
+               const auto* fromQualified = from->CastTo<typeSystem::QualifiedType>();
+               const auto* toQualified = to->CastTo<typeSystem::QualifiedType>();
+               if (fromQualified != nullptr &&
+                   ((fromQualified->IsConst() && (toQualified == nullptr || !toQualified->IsConst())) ||
+                    (fromQualified->IsVolatile() && (toQualified == nullptr || !toQualified->IsVolatile()))))
+                    return std::unexpected(CastFailure::Invalid);
+               const auto wasConstexpr = operand->IsConstantExpression();
+               return std::make_unique<PRValue>(
+                    target,
+                    std::unique_ptr<high::PointerConversionNode, IRDeleter>{
+                         new (*this->GetContext().nodeAllocator)
+                              high::PointerConversionNode(std::move(operand), target, source)},
+                    wasConstexpr);
+          }
+     }
+     const auto* integer = target->CastTo<typeSystem::IntegralType>();
+     if (integer == nullptr || operand->Type()->CastTo<typeSystem::IntegralType>() == nullptr)
+          return std::unexpected(CastFailure::Unsupported);
+     if (integer->CastTo<typeSystem::BooleanType>() != nullptr)
+          return MakeNonZeroTest(std::move(operand), source, true);
+     if (integer->IsConst() || integer->IsVolatile())
+     {
+          auto request = ResolvedTypeToRequest(integer, false, false);
+          request.qualifiers = typeSystem::Qualifiers::None;
+          if (integer->CastTo<typeSystem::CharacterType>() != nullptr && !integer->RawName().ends_with("signed char"))
+               std::get<StandardSignedIntegerRequest>(request.data).isCharWithoutSign = true;
+          integer = GetTypeContext().Get(request)->CastTo<typeSystem::IntegralType>();
+     }
+     return ConvertIntegral(std::move(operand), integer);
+}
+
+ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryDynamicCast([[maybe_unused]] Expression& operand,
+                                                         [[maybe_unused]] typeSystem::NonowningTypePointer target,
+                                                         [[maybe_unused]] const Location& source) const
+{
+     return std::unexpected(CastFailure::Unsupported);
+}
+
+ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryConstCast([[maybe_unused]] Expression& operand,
+                                                       [[maybe_unused]] typeSystem::NonowningTypePointer target,
+                                                       [[maybe_unused]] const Location& source) const
+{
+     return std::unexpected(CastFailure::Unsupported);
+}
+
+ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryReinterpretCast([[maybe_unused]] Expression& operand,
+                                                             [[maybe_unused]] typeSystem::NonowningTypePointer target,
+                                                             [[maybe_unused]] const Location& source) const
+{
+     return std::unexpected(CastFailure::Unsupported);
+}
+
 Expression ecpps::ir::IR::ParseThisExpression(const Location& source)
 {
      if (!this->_objectInitialisationStack.empty())
@@ -2971,6 +3078,16 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
 {
      if (expression == nullptr) return nullptr;
 
+     if (const auto* boolean = dynamic_cast<const ast::BooleanLiteralNode*>(expression.get()))
+     {
+          const auto* type = GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});
+          return std::make_unique<PRValue>(
+               type,
+               std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                             IntegralNode(boolean->Value(), boolean->Source())},
+               true);
+     }
+
      if (auto* const integerLiteral = dynamic_cast<ast::IntegerLiteralNode*>(expression.get());
          integerLiteral != nullptr)
           return std::make_unique<PRValue>(typeSystem::g_int.get(),
@@ -3007,6 +3124,8 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
           return this->ParseSizeofExpression(*sizeofNode);
      if (auto* const alignofNode = dynamic_cast<ast::AlignOfNode*>(expression.get()); alignofNode != nullptr)
           return this->ParseAlignofExpression(*alignofNode);
+     if (auto* const castNode = dynamic_cast<ast::CastNode*>(expression.get()); castNode != nullptr)
+          return this->ParseCastExpression(*castNode);
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

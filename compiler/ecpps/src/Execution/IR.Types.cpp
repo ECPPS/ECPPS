@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -612,6 +613,19 @@ Expression ecpps::ir::IR::ConvertIntegral(Expression expression, const typeSyste
 
      if (auto* const integralNode = dynamic_cast<IntegralNode*>(expression->Value().get()); integralNode != nullptr)
      {
+          const auto normalise = [](std::uint64_t value, const typeSystem::IntegralType& integer)
+          {
+               const auto width = integer.Width();
+               if (width == 0 || width >= std::numeric_limits<std::uint64_t>::digits) return value;
+               const auto mask = (std::uint64_t{1} << width) - 1;
+               value &= mask;
+               if (integer.Sign() == typeSystem::Signedness::Signed && (value & (std::uint64_t{1} << (width - 1))) != 0)
+                    value |= ~mask;
+               return value;
+          };
+          auto value = integralNode->Value();
+          if (const auto* from = expressionType->CastTo<typeSystem::IntegralType>()) value = normalise(value, *from);
+          integralNode->Value(normalise(value, *type));
           return std::make_unique<PRValue>(type, std::move(std::move(*expression).Value()),
                                            expression->IsConstantExpression());
      }
@@ -624,7 +638,7 @@ Expression ecpps::ir::IR::ConvertIntegral(Expression expression, const typeSyste
      return nullptr;
 }
 
-Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& source) const
+Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& source, bool materialise) const
 {
      auto& allocator = *this->GetContext().nodeAllocator;
      const auto* operandType = operand->Type();
@@ -633,11 +647,18 @@ Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& so
      TypeRequest boolRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}};
      const auto* boolType = GetTypeContext().Get(boolRequest);
 
+     if (materialise)
+          if (const auto* integer = dynamic_cast<const IntegralNode*>(operand->Value().get()))
+               return std::make_unique<PRValue>(boolType,
+                                                std::unique_ptr<IntegralNode, IRDeleter>{
+                                                     new (allocator) IntegralNode(integer->Value() != 0, source)},
+                                                wasConstexpr);
+
      auto zero = std::make_unique<PRValue>(
           operandType, std::unique_ptr<IntegralNode, IRDeleter>{new (allocator) IntegralNode(0, source)}, true);
 
      auto compare = std::unique_ptr<high::CompareNode, IRDeleter>{new (allocator) high::CompareNode(
-          std::move(operand), std::move(zero), ComparisonPredicate::NotEqual, source)};
+          std::move(operand), std::move(zero), ComparisonPredicate::NotEqual, source, materialise)};
 
      return std::make_unique<PRValue>(boolType, std::move(compare), wasConstexpr);
 }

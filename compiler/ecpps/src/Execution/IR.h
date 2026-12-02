@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
@@ -272,6 +273,21 @@ namespace ecpps::ir
           Expression ParseIdExpression(const ast::IdentifierNode& expression);
           Expression ParseSizeofExpression(const ast::SizeOfNode& expression);
           Expression ParseAlignofExpression(const ast::AlignOfNode& expression);
+          Expression ParseCastExpression(const ast::CastNode& expression);
+          enum struct CastFailure : std::uint8_t
+          {
+               Unsupported,
+               Invalid,
+          };
+          using CastAttempt = std::expected<Expression, CastFailure>;
+          CastAttempt TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                    const Location& source) const;
+          CastAttempt TryDynamicCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                     const Location& source) const;
+          CastAttempt TryConstCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                   const Location& source) const;
+          CastAttempt TryReinterpretCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                         const Location& source) const;
           Expression ParseExpression(const ast::NodePointer& expression);
 
           // initialisers
@@ -488,7 +504,8 @@ namespace ecpps::ir
           [[nodiscard]] Expression ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const;
           [[nodiscard]] bool IsEligibleForStringLiteralInitialisation(typeSystem::NonowningTypePointer type) const;
 
-          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source) const;
+          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source,
+                                                   bool materialise = false) const;
 
           /// <summary>
           /// Only for integral conversions that are known to be integral conversions. If the conversion is not
