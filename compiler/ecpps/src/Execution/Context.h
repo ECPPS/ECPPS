@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1112,11 +1113,20 @@ namespace ecpps::ir
           std::deque<ContextPointer> contextSequence{};
 
           using Instantiation = TemplateSideTable::Instantiation;
+          enum struct InstantiationMode : bool
+          {
+               DeclarationOnly = false,
+               Definition = true,
+          };
           [[nodiscard]] Instantiation FindAndInstantiate(const ast::SimpleTemplateIdNode& node,
                                                          const Scope* lookupScope = nullptr,
                                                          bool requireComplete = true);
           [[nodiscard]] Instantiation TryInstantiate(const ast::SimpleTemplateIdNode& node,
-                                                     const typeSystem::TemplateInfo& info, bool requireComplete = true);
+                                                     const typeSystem::TemplateInfo& info, bool requireComplete = true,
+                                                     InstantiationMode mode = InstantiationMode::Definition);
+          [[nodiscard]] Instantiation TryInstantiate(const typeSystem::TemplateInfo& info,
+                                                     std::span<const TemplateSideTable::Argument> arguments,
+                                                     InstantiationMode mode);
           void CompleteTemplateClass(typeSystem::ClassId id);
 
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)

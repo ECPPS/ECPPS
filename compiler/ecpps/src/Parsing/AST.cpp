@@ -485,7 +485,7 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
      return ParseFunctionDefinition(context);
 }
 
-NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context)
+NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool isMember)
 {
      auto source = Peek().location;
 
@@ -499,7 +499,7 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context)
           if (name != nullptr) this->_templateTypeParameters.push_back(name->Value());
      }
      // TODO: concept-definition
-     auto declaration = ParseDeclaration(context);
+     auto declaration = isMember ? ParseMemberDeclaration(context) : ParseDeclaration(context);
      this->_templateTypeParameters.resize(templateParameterCount);
 
      return std::unique_ptr<TemplateNode, ecpps::ast::ASTDeleter>(
@@ -814,6 +814,7 @@ NodePointer ecpps::ast::AST::ParseMemberSpecification(ASTContext& context)
      if (Peek().type == TokenType::Keyword)
      {
           const auto& keyword = Peek().AsKeyword();
+          if (keyword == "template") return ParseTemplateDeclaration(context, true);
           if ((keyword == "public" || keyword == "private" || keyword == "protected") &&
               Peek(1).type == TokenType::Colon)
           {

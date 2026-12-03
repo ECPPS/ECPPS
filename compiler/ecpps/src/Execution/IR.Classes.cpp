@@ -124,13 +124,15 @@ namespace
      }
 
      [[nodiscard]] ecpps::ir::overloadDiagnostics::Candidate ConstructorCandidateDiagnostic(
-          const ecpps::ir::ClassConstructor& constructor, const bool accessible)
+          const ecpps::ir::ClassConstructor& constructor, const bool accessible, const bool wasImplicitlyDeclared)
      {
           ecpps::ir::overloadDiagnostics::Candidate candidate{
                .signature = ecpps::ir::detail::FormatFunctionSignature(constructor.function),
                .source = constructor.function->source,
                .isDeleted = constructor.bodyKind == ecpps::ast::FunctionBodyKind::Deleted,
+               .wasImplicitlyDeclared = wasImplicitlyDeclared,
           };
+
           if (!accessible) candidate.access = ConstructorAccessName(constructor.access);
           return candidate;
      }
@@ -238,8 +240,8 @@ ecpps::typeSystem::ClassId ecpps::ir::IR::DefineClass(const ast::ClassDefNode& n
 
      types.Complete(id, std::move(fields));
 
-     DeclareImplicitCopyMoveConstructors(id);
-     MarkDefaultedCopyMoveConstructorsDeleted(id);
+     DeclareImplicitConstructors(id);
+     MarkDefaultedConstructorsDeleted(id);
 
      for (const auto& initialiser : deferredInitialisers)
           StoreDefaultMemberInitialiser(initialiser.classId, initialiser.fieldIndex, *initialiser.declarator,
@@ -257,7 +259,7 @@ ecpps::typeSystem::ClassId ecpps::ir::IR::DefineClass(const ast::ClassDefNode& n
      return id;
 }
 
-void ecpps::ir::IR::DeclareImplicitCopyMoveConstructors(const typeSystem::ClassId id)
+void ecpps::ir::IR::DeclareImplicitConstructors(const typeSystem::ClassId id)
 {
      auto& info = GetTypeContext().Class(id);
      auto& classRecord = this->GetContext().classTable->classes[id];
@@ -293,29 +295,19 @@ void ecpps::ir::IR::DeclareImplicitCopyMoveConstructors(const typeSystem::ClassI
      const auto* classType =
           GetTypeContext().Get(TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = id}});
 
-     for (std::size_t index = 0; index < 2; index++)
+     for (std::size_t index = 0; index < 3; index++)
      {
           const bool isCopyConstructor = index == 0;
+          const bool isMoveConstructor = index == 1;
+          const bool isDefaultConstructor = index == 2;
+          if (isDefaultConstructor && info.Has(ClassProperty::UserDeclaredConstructors)) continue;
           if (isCopyConstructor && info.Has(ClassProperty::UserDeclaredCopyConstructor)) continue;
-          if (!isCopyConstructor &&
+          if (isMoveConstructor &&
               (info.Has(ClassProperty::UserDeclaredCopyConstructor) ||
                info.Has(ClassProperty::UserDeclaredMoveConstructor) ||
                info.Has(ClassProperty::UserDeclaredCopyAssignment) ||
                info.Has(ClassProperty::UserDeclaredMoveAssignment) || info.Has(ClassProperty::UserDeclaredDestructor)))
                continue;
-
-          const auto* parameterBase = isCopyConstructor && copyParameterIsConst
-                                           ? AddQualifiers(classType, typeSystem::Qualifiers::Const)
-                                           : classType;
-          const auto* parameterType = GetTypeContext().Get(TypeRequest{
-               .kind = TypeKind::Compound,
-               .data =
-                    ReferenceRequest{
-                         .elementType = parameterBase,
-                         .kind = isCopyConstructor ? typeSystem::ReferenceType::Kind::LValue
-                                                   : typeSystem::ReferenceType::Kind::RValue,
-                    },
-          });
 
           ClassConstructor constructor{};
           constructor.access = typeSystem::Access::Public;
@@ -323,9 +315,24 @@ void ecpps::ir::IR::DeclareImplicitCopyMoveConstructors(const typeSystem::ClassI
                                       ? ast::FunctionBodyKind::Deleted
                                       : ast::FunctionBodyKind::Defaulted;
           constructor.isCopyConstructor = isCopyConstructor;
-          constructor.isMoveConstructor = !isCopyConstructor;
+          constructor.isMoveConstructor = isMoveConstructor;
           constructor.isImplicitlyDeclared = true;
-          constructor.parameters.push_back({.name = "source", .type = parameterType, .isVariadic = false});
+          if (!isDefaultConstructor)
+          {
+               const auto* parameterBase = isCopyConstructor && copyParameterIsConst
+                                                ? AddQualifiers(classType, typeSystem::Qualifiers::Const)
+                                                : classType;
+               const auto* parameterType = GetTypeContext().Get(TypeRequest{
+                    .kind = TypeKind::Compound,
+                    .data =
+                         ReferenceRequest{
+                              .elementType = parameterBase,
+                              .kind = isCopyConstructor ? typeSystem::ReferenceType::Kind::LValue
+                                                        : typeSystem::ReferenceType::Kind::RValue,
+                         },
+               });
+               constructor.parameters.push_back({.name = "source", .type = parameterType, .isVariadic = false});
+          }
 
           auto function = std::make_shared<FunctionScope>();
           function->SetName(info.name);
@@ -357,6 +364,43 @@ void ecpps::ir::IR::ParseClassMember(const ast::NodePointer& member, const typeS
      if (const auto* spec = dynamic_cast<const ast::AccessSpecifierNode*>(member.get()))
      {
           access = ToAccess(spec->Value());
+          return;
+     }
+     if (const auto* templated = dynamic_cast<const ast::TemplateNode*>(member.get()))
+     {
+          const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(templated->Declaration().get());
+          if (declaration == nullptr || declaration->Declarators().size() != 1 ||
+              !declaration->Declarators().front().IsFunction())
+          {
+               DiagnosticSink::Report<diagnostics::TypeError>(
+                    this->GetContext(), "Expected a member function template declaration", templated->Source());
+               return;
+          }
+
+          const ast::Declarator* declarator = &declaration->Declarators().front();
+
+          while (declarator->nested != nullptr) declarator = declarator->nested.get();
+
+          if (declarator->declaredIdExpression == nullptr) return;
+
+          const auto name = declarator->declaredIdExpression->ToString(0);
+          auto& info = GetTypeContext().Class(id);
+
+          if (declaration->Specifiers().functionSpecifier.isVirtual || name == "~" + info.name)
+          {
+               DiagnosticSink::Report<diagnostics::TypeError>(
+                    this->GetContext(), "A member function template cannot be virtual or a destructor",
+                    templated->Source());
+               return;
+          }
+
+          auto& scope = this->GetContext().contextSequence.back()->GetScope<ClassScope>();
+          scope.memberAccess[name] = access;
+          if (name == info.name && declaration->Specifiers().definingTypeSpecifier == nullptr)
+               info.Set(ClassProperty::UserDeclaredConstructors);
+
+          ParseTemplateNode(*templated);
+
           return;
      }
      if (const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(member.get()))
@@ -438,7 +482,8 @@ void ecpps::ir::IR::ParseNestedClass(const ast::ClassType& nested, const typeSys
 void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& node, const typeSystem::ClassId id,
                                            const typeSystem::Access access, std::vector<typeSystem::ClassField>& fields,
                                            std::vector<DeferredMemberInitialiser>& deferredInitialisers,
-                                           std::vector<DeferredFunctionBody>& deferredFunctionBodies)
+                                           std::vector<DeferredFunctionBody>& deferredFunctionBodies,
+                                           ClassConstructor* templateConstructor)
 {
      const auto& specifiers = node.Specifiers();
      auto& classScope = this->GetContext().contextSequence.back()->GetScope<ClassScope>();
@@ -632,8 +677,13 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                constructor.parameters.clear();
 
           auto& classInfo = GetTypeContext().Class(id);
-          classInfo.Set(ClassProperty::UserDeclaredConstructors);
-          if (constructor.parameters.size() == 1)
+          if (templateConstructor == nullptr) classInfo.Set(ClassProperty::UserDeclaredConstructors);
+          else if (constructor.parameters.size() == 1)
+               if (const auto* parameterClass = constructor.parameters.front().type->CastTo<typeSystem::ClassType>();
+                   parameterClass != nullptr && parameterClass->Info().id == id)
+                    return;
+
+          if (templateConstructor == nullptr && constructor.parameters.size() == 1)
                if (const auto* reference = constructor.parameters.front().type->CastTo<typeSystem::ReferenceType>())
                     if (const auto* parameterClass = reference->BaseType()->CastTo<typeSystem::ClassType>();
                         parameterClass != nullptr && parameterClass->Info().id == id)
@@ -656,6 +706,7 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                     }
           auto& constructors = this->GetContext().classTable->classes[id].constructors;
           const bool duplicate =
+               templateConstructor == nullptr &&
                std::ranges::any_of(constructors,
                                    [&](const ClassConstructor& existing)
                                    {
@@ -697,6 +748,12 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
           function->isDefaulted = declarator.functionBody == ast::FunctionBodyKind::Defaulted;
           function->isMemberFunctionDefined = declarator.functionBody != ast::FunctionBodyKind::None;
           constructor.function = std::shared_ptr<FunctionScope>(std::move(function));
+
+          if (templateConstructor != nullptr)
+          {
+               *templateConstructor = std::move(constructor);
+               return;
+          }
 
           if (declarator.functionBody == ast::FunctionBodyKind::Block ||
               declarator.functionBody == ast::FunctionBodyKind::Defaulted)
@@ -941,7 +998,7 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                if (parameters.size() == 1 && parameters.front().type == typeSystem::g_void.get()) parameters.clear();
                bool isCopyAssignment = false;
                bool isMoveAssignment = false;
-               if (name == "operator=" && parameters.size() == 1)
+               if (templateConstructor == nullptr && name == "operator=" && parameters.size() == 1)
                     if (const auto* reference = parameters.front().type->CastTo<typeSystem::ReferenceType>())
                          if (const auto* parameterClass = reference->BaseType()->CastTo<typeSystem::ClassType>();
                              parameterClass != nullptr && parameterClass->Info().id == id)
@@ -1570,18 +1627,18 @@ bool ecpps::ir::IR::DefaultMemberInitialiserValidator::ValidateConstructor(
           {
                diagnosticCandidates.reserve(bestCandidates.size());
                for (const auto* candidate : bestCandidates)
-                    diagnosticCandidates.push_back(
-                         ConstructorCandidateDiagnostic(*candidate, candidate->access == typeSystem::Access::Public ||
-                                                                         classType->Info().id == _ownerId));
+                    diagnosticCandidates.push_back(ConstructorCandidateDiagnostic(
+                         *candidate,
+                         candidate->access == typeSystem::Access::Public || classType->Info().id == _ownerId,
+                         candidate->isImplicitlyDeclared));
           }
           else
           {
                diagnosticCandidates.reserve(classRecord->second.constructors.size());
                for (const auto& candidate : classRecord->second.constructors)
-                    if (!candidate.isImplicitlyDeclared)
-                         diagnosticCandidates.push_back(ConstructorCandidateDiagnostic(
-                              candidate,
-                              candidate.access == typeSystem::Access::Public || classType->Info().id == _ownerId));
+                    diagnosticCandidates.push_back(ConstructorCandidateDiagnostic(
+                         candidate, candidate.access == typeSystem::Access::Public || classType->Info().id == _ownerId,
+                         candidate.isImplicitlyDeclared));
           }
           auto diagnostic = ambiguous ? ecpps::ir::overloadDiagnostics::AmbiguousConstructor(
                                              classType->Info().DisplayName(), at, diagnosticCandidates)
@@ -1612,14 +1669,16 @@ bool ecpps::ir::IR::DefaultMemberInitialiserValidator::ValidateConstructor(
      {
           DiagnosticSink::Report(_ir.GetContext(), ecpps::ir::overloadDiagnostics::SelectedConstructorFailure(
                                                         "Selected constructor is not accessible", at,
-                                                        ConstructorCandidateDiagnostic(*selected, false)));
+                                                        ConstructorCandidateDiagnostic(
+                                                             *selected, false, selected->isImplicitlyDeclared)));
           return false;
      }
      if (selected->bodyKind == ast::FunctionBodyKind::Deleted)
      {
-          DiagnosticSink::Report(_ir.GetContext(), ecpps::ir::overloadDiagnostics::SelectedConstructorFailure(
-                                                        "The selected constructor is deleted or unavailable", at,
-                                                        ConstructorCandidateDiagnostic(*selected, true)));
+          DiagnosticSink::Report(_ir.GetContext(),
+                                 ecpps::ir::overloadDiagnostics::SelectedConstructorFailure(
+                                      "The selected constructor is deleted or unavailable", at,
+                                      ConstructorCandidateDiagnostic(*selected, true, selected->isImplicitlyDeclared)));
           return false;
      }
      return true;

@@ -1475,15 +1475,18 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           return ParseMemberOperatorCall(name, std::move(object), std::move(arguments), node.Source());
      }
 
-     const auto* memberName = dynamic_cast<const ast::IdentifierNode*>(memberAccess.Right().get());
+     const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(memberAccess.Right().get());
+     const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(memberAccess.Right().get());
      const auto report = [&](std::string message, const Location& source) -> Expression
      {
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                                           std::move(message), source));
           return nullptr;
      };
-     if (memberName == nullptr)
+     if (identifier == nullptr && templateId == nullptr)
           return report("Expected a member function name after the member access operator", memberAccess.Source());
+     const auto memberName = templateId != nullptr ? templateId->Value() : identifier->Value();
+     const auto memberSource = memberAccess.Right()->Source();
 
      auto receiver = ParseExpression(memberAccess.Left());
      if (receiver == nullptr) return nullptr;
@@ -1525,7 +1528,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      const auto classRecord = this->GetContext().classTable->classes.find(classType->Info().id);
      if (classRecord == this->GetContext().classTable->classes.end() || classRecord->second.scope == nullptr)
           return report(std::format("Member functions of '{}' are unavailable", classType->Info().DisplayName()),
-                        memberName->Source());
+                        memberSource);
 
      std::vector<Expression> arguments = node.Arguments() |
                                          std::views::transform(
@@ -1541,11 +1544,42 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                              }))
           return nullptr;
 
-     const auto& memberFunctions = classRecord->second.scope->functions;
+     const auto* classScope = classRecord->second.scope;
+     const auto& memberFunctions = classScope->functions;
      std::vector<std::shared_ptr<FunctionScope>> sameNameCandidates{};
-     for (const auto& function : memberFunctions)
-          if (function->Name() == memberName->Value() && function->memberClassInfo != nullptr)
-               sameNameCandidates.push_back(function);
+     if (templateId == nullptr)
+     {
+          for (const auto& function : memberFunctions)
+               if (function->Name() == memberName && function->memberClassInfo != nullptr)
+                    sameNameCandidates.push_back(function);
+     }
+     else
+     {
+          Context probe = this->GetContext();
+          Diagnostics probeDiagnostics;
+          probe.diagnostics = std::ref(probeDiagnostics);
+          const auto& templates = GetTypeContext().Templates();
+          for (const auto& info : templates)
+          {
+               const auto definition = probe.templateTable->definitionScopes.find(info.id);
+               if (info.syntax == nullptr || definition == probe.templateTable->definitionScopes.end() ||
+                   definition->second.empty() || &definition->second.back()->GetScope() != classScope)
+                    continue;
+
+               const auto* member = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
+               if (member == nullptr || member->Declarators().size() != 1) continue;
+
+               const auto* name = detail::DeclaratorIdentifier(member->Declarators().front());
+               if (name == nullptr || name->Value() != memberName) continue;
+
+               const auto result =
+                    probe.TryInstantiate(*templateId, info, true, Context::InstantiationMode::DeclarationOnly);
+
+               if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+                   function != nullptr && *function != nullptr)
+                    sameNameCandidates.push_back(*function);
+          }
+     }
 
      const auto receiverFailuresFor = [&](const std::shared_ptr<FunctionScope>& function)
      {
@@ -1635,7 +1669,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                     failureInfo == nullptr ? calculatedFailureInfo.parameterFailures : failureInfo->parameterFailures;
                for (const auto& [argumentIndex, failure] : parameterFailures)
                {
-                    Location failureSource = memberName->Source();
+                    Location failureSource = memberSource;
                     if (std::cmp_not_equal(argumentIndex, -1) && argumentIndex > 0 &&
                         argumentIndex <= node.Arguments().Size())
                          failureSource = node.Arguments()[argumentIndex - 1]->Source();
@@ -1680,9 +1714,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
      using FunctionCandidate = CompareByPriority::Candidate;
      std::priority_queue<FunctionCandidate, std::vector<FunctionCandidate>, CompareByPriority> candidates{};
-     for (const auto& candidate : classRecord->second.scope->functions)
+     for (const auto& candidate : sameNameCandidates)
      {
-          if (candidate->Name() != memberName->Value() || candidate->memberClassInfo == nullptr) continue;
           std::size_t objectQualificationPenalty{};
           const auto receiverFailures = receiverFailuresFor(candidate);
           if (!candidate->isStatic)
@@ -1703,13 +1736,13 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      const auto collectSimilarMembers = [&]
      {
           std::vector<OverloadSimilarName> suggestions{};
-          const std::size_t maximumDistance = std::max<std::size_t>(3, memberName->Value().length() / 3);
+          const std::size_t maximumDistance = std::max<std::size_t>(3, memberName.length() / 3);
 
           for (const auto& function : memberFunctions)
           {
-               if (function->Name() == memberName->Value() || function->memberClassInfo == nullptr) continue;
+               if (function->Name() == memberName || function->memberClassInfo == nullptr) continue;
                const auto functionName = function->Name().value_or("__unknown");
-               const auto distance = LevenshteinDistance(memberName->Value().View(), functionName, maximumDistance);
+               const auto distance = LevenshteinDistance(memberName.View(), functionName, maximumDistance);
                if (distance == 0 || distance > maximumDistance) continue;
 
                auto suggestion = std::ranges::find(suggestions, functionName, &OverloadSimilarName::name);
@@ -1733,8 +1766,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
           for (const auto& field : classType->Info().fields)
           {
-               if (field.name.empty() || field.name == memberName->Value()) continue;
-               const auto distance = LevenshteinDistance(memberName->Value().View(), field.name, maximumDistance);
+               if (field.name.empty() || field.name == memberName) continue;
+               const auto distance = LevenshteinDistance(memberName.View(), field.name, maximumDistance);
                if (distance == 0 || distance > maximumDistance) continue;
 
                auto suggestion = std::ranges::find(suggestions, field.name, &OverloadSimilarName::name);
@@ -1768,14 +1801,13 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           auto similarMembers = collectSimilarMembers();
           if (sameNameCandidates.empty())
           {
-               const auto dataMember = std::ranges::find(classType->Info().fields, memberName->Value().View(),
-                                                         &typeSystem::ClassField::name);
+               const auto dataMember =
+                    std::ranges::find(classType->Info().fields, memberName.View(), &typeSystem::ClassField::name);
                std::optional<Location> dataMemberSource{};
                if (dataMember != classType->Info().fields.end()) dataMemberSource = dataMember->source;
-               DiagnosticSink::Report(this->GetContext(),
-                                      ecpps::ir::overloadDiagnostics::MissingMember(
-                                           classType->Info().DisplayName(), memberName->Value().Copy(),
-                                           memberName->Source(), dataMemberSource, similarMembers));
+               DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::MissingMember(
+                                                               classType->Info().DisplayName(), memberName.Copy(),
+                                                               memberSource, dataMemberSource, similarMembers));
           }
           else
           {
@@ -1785,9 +1817,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                     candidateDiagnostics.push_back(makeCandidateDiagnostic(candidate, true, true, nullptr));
                DiagnosticSink::Report(this->GetContext(),
                                       ecpps::ir::overloadDiagnostics::NoMatchingOverload(
-                                           classType->Info().DisplayName() + "::" + memberName->Value().Copy(),
-                                           memberName->Source(), candidateDiagnostics, similarMembers,
-                                           SimilarNamesKind::Members));
+                                           classType->Info().DisplayName() + "::" + memberName.Copy(), memberSource,
+                                           candidateDiagnostics, similarMembers, SimilarNamesKind::Members));
           }
           return nullptr;
      }
@@ -1808,10 +1839,9 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           candidateDiagnostics.reserve(tiedBestCandidates.size());
           for (const auto& tiedCandidate : tiedBestCandidates)
                candidateDiagnostics.push_back(makeCandidateDiagnostic(tiedCandidate, false, false, nullptr));
-          DiagnosticSink::Report(this->GetContext(),
-                                 ecpps::ir::overloadDiagnostics::AmbiguousOverload(
-                                      classType->Info().DisplayName() + "::" + memberName->Value().Copy(),
-                                      memberName->Source(), candidateDiagnostics));
+          DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::AmbiguousOverload(
+                                                          classType->Info().DisplayName() + "::" + memberName.Copy(),
+                                                          memberSource, candidateDiagnostics));
           return nullptr;
      }
 
@@ -1821,13 +1851,22 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      {
           auto candidateDiagnostic = makeCandidateDiagnostic(candidate, false, false, nullptr);
           DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::SelectedOverloadFailure(
-                                                          candidateDiagnostic.signature, memberName->Source(),
-                                                          !isAccessible, candidate->isDeleted, candidateDiagnostic));
+                                                          candidateDiagnostic.signature, memberSource, !isAccessible,
+                                                          candidate->isDeleted, candidateDiagnostic));
           return nullptr;
      }
      if (!RequireComplete(candidate->returnType, node.Source(), "a member function call")) return nullptr;
      for (const auto& parameter : candidate->parameters)
           if (!RequireComplete(parameter.type, node.Source(), "a member function call")) return nullptr;
+
+     if (templateId != nullptr)
+     {
+          const auto& info = GetTypeContext().Template(candidate->templateId);
+          const auto result =
+               this->GetContext().TryInstantiate(*templateId, info, true, Context::InstantiationMode::Definition);
+
+          if (std::holds_alternative<std::monostate>(result)) return nullptr;
+     }
 
      std::vector<Expression> evaluatedArguments{};
      evaluatedArguments.reserve(arguments.size() + static_cast<std::size_t>(!candidate->isStatic));

@@ -521,6 +521,129 @@ TEST_CASE("IR - Invalid template uses are diagnosed", "[unit][ir][overload-resol
      CHECK(HasTypeErrorContaining(fixture.diagnostics, expected));
 }
 
+TEST_CASE("IR - Member templates are registered in class scope", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          class C {
+               template<class T> T hidden(T value) { return value; }
+          public:
+               template<class T> C(T value) {}
+          };
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto id = fixture.context.globalScope->classes.at("C");
+     const auto& scope = *fixture.context.classTable->classes.at(id).scope;
+     CHECK(scope.memberAccess.at("hidden") == ecpps::typeSystem::Access::Private);
+     CHECK(scope.memberAccess.at("C") == ecpps::typeSystem::Access::Public);
+     CHECK(fixture.context.templateTable->definitionScopes.size() == 2);
+     for (const auto& contexts : fixture.context.templateTable->definitionScopes | std::views::values)
+          CHECK(&contexts.back()->GetScope() == &scope);
+     CHECK(FindProcedure(nodes, "hidden") == nullptr);
+}
+
+TEST_CASE("IR - Member template declarations and definitions reuse a specialisation", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.astAllocator};
+     std::string source;
+     SECTION("Member function")
+     {
+          source = "struct C { template<class T> T get(T value) { return value; } };";
+     }
+     SECTION("Constructor")
+     {
+          source = "struct C { template<class T> C(T value) {} };";
+     }
+     const auto tokens = preprocessor.Parse(source, macros, "");
+     const auto ast = std::make_shared<std::vector<ecpps::ast::NodePointer>>(
+          ecpps::ast::AST{ecpps::Tokeniser::Tokenise(tokens, fixture.astAllocator), fixture.diagnostics}.Parse(
+               fixture.astAllocator));
+     fixture.context.astOwner = ast;
+     const auto nodes = fixture.Parse(*ast);
+     auto& types = ecpps::ir::GetTypeContext();
+     const auto id = fixture.context.templateTable->definitionScopes.begin()->first;
+     const auto& info = types.Template(id);
+     const auto classId = fixture.context.globalScope->classes.at("C");
+     const auto& constructors = fixture.context.classTable->classes.at(classId).constructors;
+     const auto constructorCount = constructors.size();
+     const std::array arguments{ecpps::ir::TemplateSideTable::Argument{ecpps::typeSystem::g_int.get(), std::nullopt}};
+     using enum ecpps::ir::Context::InstantiationMode;
+     const auto declaration = fixture.context.TryInstantiate(info, arguments, DeclarationOnly);
+     const auto bodiesAfterProbe = fixture.context.templateTable->built.size();
+     const auto definition = fixture.context.TryInstantiate(info, arguments, Definition);
+     const auto repeated = fixture.context.TryInstantiate(info, arguments, Definition);
+     types.Template(id).syntax.reset();
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(bodiesAfterProbe == 0);
+     const auto& function = std::get<std::shared_ptr<ecpps::ir::FunctionScope>>(declaration);
+     REQUIRE(function != nullptr);
+     CHECK(function->templateId == id);
+     CHECK(std::get<std::shared_ptr<ecpps::ir::FunctionScope>>(definition) == function);
+     CHECK(std::get<std::shared_ptr<ecpps::ir::FunctionScope>>(repeated) == function);
+     CHECK(fixture.context.templateTable->built.size() == 1);
+     CHECK(constructors.size() == constructorCount);
+}
+
+TEST_CASE("IR - A member call accepts explicit template arguments", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat {
+               int purr() { return 1; }
+               template<class T> T purr() { return 7; }
+          };
+          int main() { Cat meow; return meow.purr<int>(); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "purr");
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+}
+
+TEST_CASE("IR - Constructor diagnostics include undeduced templates", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat { template<class T> Cat(T value) {} };
+          int main() { Cat meow; }
+     )");
+     REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "No constructor of 'Cat' matches"));
+     CHECK(std::ranges::any_of(fixture.diagnostics.diagnosticsList,
+                               [](const auto& diagnostic)
+                               {
+                                    return ContainsMessage(*diagnostic,
+                                                           "Candidate: template <typename T> Cat(T value)");
+                               }));
+}
+
+TEST_CASE("IR - Diagnose the implicitly deleted default constructor of the enclosing class",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          struct D { D() = delete; };
+          struct Meow { D d; };
+          int main() { Meow m; }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(diagnostic.Message() == "The selected constructor is deleted");
+     REQUIRE(diagnostic.SubDiagnostics().size() == 1);
+     CHECK(ContainsMessage(diagnostic, "Candidate: Meow::Meow()"));
+     CHECK(ContainsMessage(diagnostic, "This candidate is deleted"));
+     CHECK(ContainsMessage(diagnostic, "This candidate was implicitly declared"));
+}
+
 TEST_CASE("IR - Template instantiation binds explicit arguments", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};

@@ -1112,7 +1112,7 @@ namespace ecpps::ast
           NodePointer ParseBlockDeclaration(ASTContext& context);
           NodePointer ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile);
           NodePointer ParseNameDeclaration(ASTContext& context);
-          NodePointer ParseTemplateDeclaration(ASTContext& context);
+          NodePointer ParseTemplateDeclaration(ASTContext& context, bool isMember = false);
           NodePointer ParseFunctionDefinition(ASTContext& context);
           NodePointer ParseMemberSpecification(ASTContext& context);
           NodePointer ParseMemberDeclaration(ASTContext& context);

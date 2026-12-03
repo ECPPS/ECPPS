@@ -25,6 +25,9 @@ namespace
           if (candidate.isDeleted)
                note->SubDiagnostics().push_back(std::make_unique<ecpps::diagnostics::Information>(
                     "note", "This candidate is deleted", candidate.source));
+          if (candidate.wasImplicitlyDeclared)
+               note->SubDiagnostics().push_back(std::make_unique<ecpps::diagnostics::Information>(
+                    "note", "This candidate was implicitly declared", candidate.source));
           return note;
      }
 
@@ -179,7 +182,9 @@ std::unique_ptr<ecpps::diagnostics::TypeError> ecpps::ir::overloadDiagnostics::S
      std::string className, const Location source, const bool inaccessible, const bool isDeleted,
      const Candidate& candidate)
 {
-     std::string message = std::format("Destructor for '{}' is ", className);
+     std::string message =
+          std::format("{} for '{}' is ",
+                      candidate.wasImplicitlyDeclared ? "Implicit declared destructor" : "Destructor", className);
      if (inaccessible && isDeleted) message += "inaccessible and deleted";
      else if (inaccessible)
           message += "inaccessible";

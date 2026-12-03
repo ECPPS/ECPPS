@@ -51,6 +51,7 @@ namespace
                .signature = ecpps::ir::detail::FormatFunctionSignature(constructor.function),
                .source = constructor.function->source,
                .isDeleted = constructor.bodyKind == ecpps::ast::FunctionBodyKind::Deleted,
+               .wasImplicitlyDeclared = constructor.isImplicitlyDeclared,
           };
           if (!accessible) candidate.access = ConstructorAccessName(constructor.access);
           return candidate;
@@ -1083,7 +1084,7 @@ bool ecpps::ir::IR::CanAccess(const typeSystem::ClassId id, const typeSystem::Ac
                                 });
 }
 
-void ecpps::ir::IR::MarkDefaultedCopyMoveConstructorsDeleted(const typeSystem::ClassId id)
+void ecpps::ir::IR::MarkDefaultedConstructorsDeleted(const typeSystem::ClassId id)
 {
      auto classRecord = this->GetContext().classTable->classes.find(id);
      if (classRecord == this->GetContext().classTable->classes.end()) return;
@@ -1092,9 +1093,58 @@ void ecpps::ir::IR::MarkDefaultedCopyMoveConstructorsDeleted(const typeSystem::C
 
      for (auto& constructor : classRecord->second.constructors)
      {
-          if (constructor.bodyKind != ast::FunctionBodyKind::Defaulted ||
-              (!constructor.isCopyConstructor && !constructor.isMoveConstructor))
+          if (constructor.bodyKind != ast::FunctionBodyKind::Defaulted) continue;
+          if (constructor.isImplicitlyDeclared && constructor.parameters.empty())
+          {
+               for (const auto& field : ownerInfo.fields)
+               {
+                    if (field.isAnonymousUnion) continue;
+
+                    const auto* memberType = field.type;
+                    while (const auto* array = memberType->CastTo<typeSystem::ArrayType>())
+                         memberType = array->ElementType();
+                    const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
+                    const auto* qualified = memberType->CastTo<typeSystem::QualifiedType>();
+
+                    bool isUnusable =
+                         !field.hasDefaultInitialiser &&
+                         (memberType->CastTo<typeSystem::ReferenceType>() != nullptr ||
+                          (qualified != nullptr && qualified->IsConst() && !IsConstDefaultConstructible(memberType)));
+
+                    if (memberClass != nullptr)
+                    {
+                         const auto memberId = memberClass->Info().id;
+                         const auto memberRecord = this->GetContext().classTable->classes.find(memberId);
+                         if (memberRecord != this->GetContext().classTable->classes.end())
+                         {
+                              const auto& data = memberRecord->second;
+                              if (!field.hasDefaultInitialiser)
+                              {
+                                   const auto candidate = std::ranges::find_if(data.constructors,
+                                                                               [](const ClassConstructor& entry)
+                                                                               {
+                                                                                    return entry.parameters.empty();
+                                                                               });
+                                   isUnusable = isUnusable || candidate == data.constructors.end() ||
+                                                candidate->bodyKind == ast::FunctionBodyKind::Deleted ||
+                                                !CanAccess(memberId, candidate->access);
+                              }
+                              isUnusable =
+                                   isUnusable ||
+                                   (data.destructor != nullptr &&
+                                    (data.destructor->isDeleted || !CanAccess(memberId, data.destructorAccess)));
+                         }
+                    }
+                    if (!isUnusable) continue;
+
+                    constructor.bodyKind = ast::FunctionBodyKind::Deleted;
+                    constructor.function->isDeleted = true;
+
+                    break;
+               }
                continue;
+          }
+          if (!constructor.isCopyConstructor && !constructor.isMoveConstructor) continue;
           const auto* parameter = constructor.parameters.empty()
                                        ? nullptr
                                        : constructor.parameters.front().type->CastTo<typeSystem::ReferenceType>();
@@ -1772,8 +1822,23 @@ void ecpps::ir::IR::InitialiseClassAtAddress(typeSystem::NonowningTypePointer ty
      }
 
      const auto classIr = this->GetContext().classTable->classes.find(classType->Info().id);
-     if (classType->Info().Has(ClassProperty::UserDeclaredConstructors) &&
-         classIr != this->GetContext().classTable->classes.end() && !classIr->second.constructors.empty())
+     const auto* list =
+          initialiser != nullptr ? dynamic_cast<const ast::InitialiserListNode*>(initialiser->get()) : nullptr;
+
+     const bool usesDefaultConstructor =
+          mode == ObjectInitialisationMode::Default || mode == ObjectInitialisationMode::Value ||
+          (!IsAggregateClass(type) &&
+           (mode == ObjectInitialisationMode::EmptyList || (list != nullptr && list->Initialisers().empty())));
+
+     if (classIr != this->GetContext().classTable->classes.end() && !classIr->second.constructors.empty() &&
+         (classType->Info().Has(ClassProperty::UserDeclaredConstructors) ||
+          (usesDefaultConstructor && std::ranges::any_of(classIr->second.constructors,
+                                                         [](const ClassConstructor& constructor)
+                                                         {
+                                                              return constructor.parameters.empty() &&
+                                                                     constructor.bodyKind ==
+                                                                          ast::FunctionBodyKind::Deleted;
+                                                         }))))
      {
           InitialiseClassWithConstructors(type, address, initialiser, initialisationType, mode, source, classType);
           return;
@@ -1914,7 +1979,7 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
                                                                                     const bool allowExplicit)
 {
      const auto classIr = this->GetContext().classTable->classes.find(info.id);
-     if (classIr == this->GetContext().classTable->classes.end() || classIr->second.constructors.empty())
+     if (classIr == this->GetContext().classTable->classes.end())
      {
           DiagnosticSink::Report(this->GetContext(),
                                  ecpps::ir::overloadDiagnostics::NoMatchingConstructor(info.DisplayName(), source));
@@ -1971,9 +2036,49 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           {
                diagnosticCandidates.reserve(classIr->second.constructors.size());
                for (const auto& candidate : classIr->second.constructors)
-                    if (!candidate.isImplicitlyDeclared)
-                         diagnosticCandidates.push_back(
-                              ConstructorCandidateDiagnostic(candidate, this->CanAccess(info.id, candidate.access)));
+                    diagnosticCandidates.push_back(
+                         ConstructorCandidateDiagnostic(candidate, this->CanAccess(info.id, candidate.access)));
+               const auto& definitions = this->GetContext().templateTable->definitionScopes;
+               for (const auto& templated : GetTypeContext().Templates())
+               {
+                    if (templated.syntax == nullptr) continue;
+                    const auto definition = definitions.find(templated.id);
+                    if (definition == definitions.end() || definition->second.empty() ||
+                        &definition->second.back()->GetScope() != classIr->second.scope)
+                         continue;
+
+                    const auto* declaration =
+                         dynamic_cast<const ast::MemberDeclarationNode*>(templated.syntax->Declaration().get());
+
+                    if (declaration == nullptr || declaration->Specifiers().definingTypeSpecifier != nullptr ||
+                        declaration->Declarators().size() != 1)
+                         continue;
+
+                    const auto& member = declaration->Declarators().front();
+                    const auto* name = detail::DeclaratorIdentifier(member);
+
+                    if (name == nullptr || name->Value().View() != info.name) continue;
+                    auto signature = templated.syntax->ToString(0);
+
+                    if (const auto newline = signature.find('\n'); newline != std::string::npos)
+                         signature[newline] = ' ';
+
+                    const auto body = signature.find(" {");
+                    if (body != std::string::npos) signature.resize(body);
+
+                    ecpps::ir::overloadDiagnostics::Candidate candidate{
+                         .signature = std::move(signature),
+                         .source = templated.source,
+                         .isDeleted = member.functionBody == ast::FunctionBodyKind::Deleted,
+                    };
+
+                    const auto& accesses = classIr->second.scope->memberAccess;
+                    if (const auto access = accesses.find(info.name);
+                        access != accesses.end() && !CanAccess(info.id, access->second))
+                         candidate.access = ConstructorAccessName(access->second);
+
+                    diagnosticCandidates.push_back(std::move(candidate));
+               }
           }
           auto diagnostic = ambiguous ? ecpps::ir::overloadDiagnostics::AmbiguousConstructor(info.DisplayName(), source,
                                                                                              diagnosticCandidates)
@@ -2414,6 +2519,7 @@ void ecpps::ir::IR::InitialiseDesignatedAggregate(typeSystem::NonowningTypePoint
           if (explicitInitialisers[index] != nullptr)
           {
                const auto* value = explicitInitialisers[index]->get();
+               if (value == nullptr) continue;
                const auto memberInitType = dynamic_cast<const ast::InitialiserListNode*>(value) != nullptr
                                                 ? ast::InitialisationType::BracedInitialiser
                                                 : ast::InitialisationType::Default;

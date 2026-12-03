@@ -2821,7 +2821,7 @@ TEST_CASE("IR - Out-of-class defaulted constructors emit regular procedures", "[
      CHECK(fixture.diagnostics.diagnosticsList.empty());
 }
 
-TEST_CASE("IR - No matching constructor diagnostics list declared candidates", "[unit][ir][classes][constructors]")
+TEST_CASE("IR - No matching constructor diagnostics include implicit candidates", "[unit][ir][classes][constructors]")
 {
      Fixture fixture{};
      std::vector<ecpps::ast::NodePointer> ast{};
@@ -2835,7 +2835,10 @@ TEST_CASE("IR - No matching constructor diagnostics list declared candidates", "
      REQUIRE((fixture.diagnostics.diagnosticsList.size() == 1));
      const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
      CHECK((diagnostic.Message() == "No constructor of 'NoMatchCtorForIR' matches these arguments"));
-     REQUIRE((diagnostic.SubDiagnostics().size() == 1));
+     const auto classId = fixture.context.globalScope->classes.at("NoMatchCtorForIR");
+     const auto& constructors = fixture.context.classTable->classes.at(classId).constructors;
+     REQUIRE(constructors.size() > 1);
+     CHECK(diagnostic.SubDiagnostics().size() == constructors.size());
      CHECK((diagnostic.SubDiagnostics().front()->Message().contains(
           "Candidate: NoMatchCtorForIR::NoMatchCtorForIR(int valueParam)")));
 }

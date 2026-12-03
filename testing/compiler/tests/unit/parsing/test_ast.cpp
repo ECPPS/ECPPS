@@ -3,6 +3,7 @@
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <Parsing/ASTs/Type.h>
+#include <Parsing/Preprocessor.h>
 #include <catch_amalgamated.hpp>
 
 namespace
@@ -625,6 +626,36 @@ TEST_CASE("AST - Out-of-class defaulted constructors preserve their body kind", 
      CHECK((function->Body().Size() == 0));
      CHECK(function->ToString(0).ends_with("= default;"));
      CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("AST - In-class function templates wrap member declarations", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(R"(
+          struct C {
+               template<class T> C(T) {}
+               template<class T> T get(T value) { return value; }
+               template<class T> T declared(T value);
+               template<class T> T operator+(T value) { return value; }
+               template<class T> operator T();
+          };
+     )",
+                                            macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 1);
+     const auto* classDefinition = dynamic_cast<const ecpps::ast::ClassDefNode*>(nodes.front().get());
+     REQUIRE(classDefinition != nullptr);
+     REQUIRE(classDefinition->MemberSpecifiers().size() == 5);
+     for (const auto& member : classDefinition->MemberSpecifiers())
+     {
+          const auto* templated = dynamic_cast<const ecpps::ast::TemplateNode*>(member.get());
+          REQUIRE(templated != nullptr);
+          CHECK(templated->Head().parameters.size() == 1);
+          CHECK(dynamic_cast<const ecpps::ast::MemberDeclarationNode*>(templated->Declaration().get()) != nullptr);
+     }
 }
 
 TEST_CASE("AST - Function calls with constant template arguments parse", "[unit][parsing][ast]")
