@@ -27,7 +27,7 @@ namespace
                     "note", "This candidate is deleted", candidate.source));
           if (candidate.wasImplicitlyDeclared)
                note->SubDiagnostics().push_back(std::make_unique<ecpps::diagnostics::Information>(
-                    "note", "This candidate was declared implicitly", candidate.source));
+                    "note", "This candidate was implicitly declared", candidate.source));
           return note;
      }
 
