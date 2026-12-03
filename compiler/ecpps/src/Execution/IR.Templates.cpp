@@ -144,7 +144,7 @@ static ecpps::ir::Context::Instantiation ResultCopy(const ecpps::ir::Context::In
 
 ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::SimpleTemplateIdNode& node,
                                                                      const typeSystem::TemplateInfo& info,
-                                                                     bool requireComplete)
+                                                                     bool requireComplete, InstantiationMode mode)
 {
      if (info.syntax == nullptr || info.syntax->Declaration() == nullptr) return {};
 
@@ -207,6 +207,9 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
           return {};
      }
 
+     if (dynamic_cast<const ast::MemberDeclarationNode*>(declarationAst.get()) != nullptr)
+          return TryInstantiate(info, bindings, mode);
+
      const auto cached = std::ranges::find_if(templateTable->specialisations,
                                               [&](const auto& entry)
                                               {
@@ -249,6 +252,137 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
      }
 
      return ResultCopy(specialisation.result);
+}
+
+ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
+     const typeSystem::TemplateInfo& info, std::span<const TemplateSideTable::Argument> arguments,
+     InstantiationMode mode)
+{
+     if (info.syntax == nullptr || info.syntax->Head().parameters.size() != arguments.size()) return {};
+
+     const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
+     const auto definition = templateTable->definitionScopes.find(info.id);
+
+     if (declaration == nullptr || declaration->Declarators().size() != 1 ||
+         definition == templateTable->definitionScopes.end() || definition->second.empty())
+          return {};
+
+     const auto& definitionContexts = definition->second;
+     const auto* owner = dynamic_cast<const ClassContext*>(definitionContexts.back().get());
+     if (owner == nullptr) return {};
+
+     auto& ownerScope = definitionContexts.back()->GetScope<ClassScope>();
+     const auto& member = declaration->Declarators().front();
+     const ast::Declarator* declarator = &member;
+     while (declarator->nested != nullptr) declarator = declarator->nested.get();
+     if (declarator->declaredIdExpression == nullptr) return {};
+
+     const auto access = ownerScope.memberAccess.find(declarator->declaredIdExpression->ToString(0));
+     if (access == ownerScope.memberAccess.end()) return {};
+
+     const auto cached = std::ranges::find_if(templateTable->specialisations,
+                                              [&](const auto& entry)
+                                              {
+                                                   return entry.templateId == info.id &&
+                                                          std::ranges::equal(entry.arguments, arguments);
+                                              });
+
+     auto* specialisation = cached != templateTable->specialisations.end() ? &*cached : nullptr;
+     if (specialisation == nullptr)
+     {
+          auto scope = std::make_shared<NamespaceScope>(std::format(
+               "__ecpps_template_{}_{}", std::to_underlying(info.id), templateTable->specialisations.size()));
+          scope->parentScope = &ownerScope;
+          const auto& parameters = info.syntax->Head().parameters;
+
+          for (const auto [parameter, argument] : std::views::zip(parameters, arguments))
+          {
+               const auto& [type, value] = argument;
+
+               if (type == nullptr ||
+                   value.has_value() == std::holds_alternative<ast::TemplateTypeParameter>(parameter))
+                    return {};
+
+               const auto& name = std::visit(
+                    [](const auto& parameterSyntax) -> const ast::NodePointer&
+                    {
+                         return parameterSyntax.name;
+                    },
+                    parameter);
+
+               if (name == nullptr) continue;
+
+               if (value) scope->templateConstants.try_emplace(name->ToString(0), type, *value);
+               else
+                    scope->typeAliases.emplace(name->ToString(0), type);
+          }
+
+          specialisation = &templateTable->specialisations.emplace_back(
+               info.id, std::vector<TemplateSideTable::Argument>{arguments.begin(), arguments.end()}, scope);
+
+          Diagnostics probeDiagnostics;
+          Context probe = *this;
+          probe.diagnostics = std::ref(probeDiagnostics);
+          probe.contextSequence = definitionContexts;
+          probe.contextSequence.push_back(std::make_shared<NamespaceContext>(scope.get()));
+
+          ClassScope candidateScope;
+          candidateScope.id = owner->classId;
+          candidateScope.parentScope = &ownerScope;
+          probe.contextSequence.push_back(std::make_shared<ClassContext>(&candidateScope, owner->classId));
+
+          IR ir{&probe};
+          std::vector<typeSystem::ClassField> fields;
+          std::vector<IR::DeferredMemberInitialiser> initialisers;
+          std::vector<IR::DeferredFunctionBody> bodies;
+          ClassConstructor constructor;
+
+          ir.ParseMemberDeclaration(*declaration, owner->classId, access->second, fields, initialisers, bodies,
+                                    &constructor);
+          specialisation->inProgress = false;
+
+          if (std::ranges::any_of(probeDiagnostics.diagnosticsList,
+                                  [](const auto& diagnostic)
+                                  {
+                                       return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                  }))
+               return {};
+          auto function = constructor.function;
+
+          if (function == nullptr && !candidateScope.functions.empty()) function = candidateScope.functions.front();
+
+          if (function == nullptr) return {};
+
+          function->parentScope = &ownerScope;
+          function->templateId = info.id;
+          function->isMemberFunctionDefined = false;
+          specialisation->result = std::move(function);
+     }
+
+     if (specialisation->inProgress) return {};
+
+     const auto* result = std::get_if<std::shared_ptr<FunctionScope>>(&specialisation->result);
+     if (result == nullptr) return {};
+
+     auto function = *result;
+     if (mode == InstantiationMode::Definition && !function->isMemberFunctionDefined &&
+         member.functionBody == ast::FunctionBodyKind::Block)
+     {
+          function->isMemberFunctionDefined = true;
+          Context instantiation = *this;
+          instantiation.contextSequence = definitionContexts;
+          instantiation.contextSequence.push_back(std::make_shared<NamespaceContext>(specialisation->scope.get()));
+          IR ir{&instantiation};
+          if (function->Name() == GetTypeContext().Class(owner->classId).name)
+               ir.EmitConstructorBody(function, owner->classId, member.location,
+                                      std::span<const ast::NodePointer>{member.body});
+          else
+               ir.EmitMemberFunctionBody(member, function, owner->classId);
+          auto& built = templateTable->built;
+          built.insert(built.end(), std::make_move_iterator(ir._built.begin()),
+                       std::make_move_iterator(ir._built.end()));
+     }
+     return function;
 }
 
 void ecpps::ir::Context::CompleteTemplateClass(typeSystem::ClassId id)

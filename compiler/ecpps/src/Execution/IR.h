@@ -457,8 +457,8 @@ namespace ecpps::ir
                                 std::vector<typeSystem::ClassField>& fields,
                                 std::vector<DeferredMemberInitialiser>& deferredInitialisers,
                                 std::vector<DeferredFunctionBody>& deferredFunctionBodies);
-          void DeclareImplicitCopyMoveConstructors(typeSystem::ClassId id);
-          void MarkDefaultedCopyMoveConstructorsDeleted(typeSystem::ClassId id);
+          void DeclareImplicitConstructors(typeSystem::ClassId id);
+          void MarkDefaultedConstructorsDeleted(typeSystem::ClassId id);
           [[nodiscard]] DeclaratorTypeResult ResolveDeclaratorType(
                const ast::Declarator& declarator, typeSystem::NonowningTypePointer base, const std::string& name,
                bool allowUnboundedOutermost, std::optional<std::size_t> ignoredFunctionSuffix = std::nullopt);
@@ -466,7 +466,8 @@ namespace ecpps::ir
           void ParseMemberDeclaration(const ast::MemberDeclarationNode& node, typeSystem::ClassId id,
                                       typeSystem::Access access, std::vector<typeSystem::ClassField>& fields,
                                       std::vector<DeferredMemberInitialiser>& deferredInitialisers,
-                                      std::vector<DeferredFunctionBody>& deferredFunctionBodies);
+                                      std::vector<DeferredFunctionBody>& deferredFunctionBodies,
+                                      ClassConstructor* templateConstructor = nullptr);
           void EmitMemberFunctionBody(const ast::MemberDeclarator& declarator,
                                       const std::shared_ptr<FunctionScope>& function, typeSystem::ClassId id);
           void EmitConstructorBody(const std::shared_ptr<FunctionScope>& function, typeSystem::ClassId id,

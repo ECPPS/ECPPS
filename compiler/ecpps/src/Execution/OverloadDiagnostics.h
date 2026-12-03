@@ -24,6 +24,7 @@ namespace ecpps::ir::overloadDiagnostics
           std::vector<CandidateDetail> details{};
           std::optional<std::string> access{};
           bool isDeleted{};
+          bool wasImplicitlyDeclared{};
      };
 
      struct SimilarName
