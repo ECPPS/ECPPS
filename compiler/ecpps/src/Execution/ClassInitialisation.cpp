@@ -1986,13 +1986,14 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           return std::nullopt;
      }
 
-     std::vector<std::shared_ptr<ClassConstructor>> templateCandidates{};
+     const auto& templateInfos = GetTypeContext().Templates();
+     std::vector<ClassConstructor> templateCandidates{};
      std::vector<const ClassConstructor*> candidates{};
      candidates.reserve(classIr->second.constructors.size());
      for (const auto& candidate : classIr->second.constructors) candidates.push_back(&candidate);
 
      const auto& templateDefinitions = this->GetContext().templateTable->definitionScopes;
-     for (const auto& templated : GetTypeContext().Templates())
+     for (const auto& templated : templateInfos)
      {
           if (templated.syntax == nullptr) continue;
           const auto definition = templateDefinitions.find(templated.id);
@@ -2028,30 +2029,21 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
           if (function == nullptr || *function == nullptr) continue;
 
-          auto candidate = std::make_shared<ClassConstructor>();
-          candidate->parameters = (*function)->parameters;
-          candidate->function = *function;
-          candidate->access = (*function)->memberAccess;
-          candidate->bodyKind = member.functionBody;
-          candidate->isExplicit = (*function)->isExplicit;
-          candidates.push_back(candidate.get());
-          templateCandidates.push_back(std::move(candidate));
+          templateCandidates.push_back(ClassConstructor{
+               .parameters = (*function)->parameters,
+               .function = *function,
+               .access = (*function)->memberAccess,
+               .bodyKind = member.functionBody,
+               .isExplicit = (*function)->isExplicit,
+          });
      }
+     candidates.reserve(candidates.size() + templateCandidates.size());
+     for (const auto& candidate : templateCandidates) candidates.push_back(&candidate);
 
      const ClassConstructor* selected = nullptr;
-     std::shared_ptr<ClassConstructor> selectedTemplate{};
      std::vector<const ClassConstructor*> bestCandidates{};
      std::size_t bestScore = std::numeric_limits<std::size_t>::max();
      bool ambiguous = false;
-     const auto ownerOf = [&](const ClassConstructor* candidate)
-     {
-          const auto found = std::ranges::find_if(templateCandidates,
-                                                  [candidate](const auto& owner)
-                                                  {
-                                                       return owner.get() == candidate;
-                                                  });
-          return found == templateCandidates.end() ? std::shared_ptr<ClassConstructor>{} : *found;
-     };
      for (const auto* candidate : candidates)
      {
           if (IsIgnoredDeletedMoveConstructor(*candidate)) continue;
@@ -2073,7 +2065,6 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           if (score < bestScore)
           {
                selected = candidate;
-               selectedTemplate = ownerOf(candidate);
                bestScore = score;
                ambiguous = false;
                bestCandidates.assign(1, candidate);
@@ -2087,7 +2078,6 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
                if (selectedIsTemplate && !candidateIsTemplate)
                {
                     selected = candidate;
-                    selectedTemplate.reset();
                     ambiguous = false;
                     bestCandidates.assign(1, candidate);
                }
@@ -2167,8 +2157,14 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           return std::nullopt;
      }
      ConstructorSelection selection;
-     selection.constructor = selected;
-     selection.ownedConstructor = std::move(selectedTemplate);
+     const auto selectedTemplate = std::ranges::find_if(templateCandidates,
+                                                        [selected](const auto& candidate)
+                                                        {
+                                                             return &candidate == selected;
+                                                        });
+     if (selectedTemplate != templateCandidates.end())
+          selection.ownedConstructor = std::make_unique<ClassConstructor>(std::move(*selectedTemplate));
+     selection.constructor = selection.ownedConstructor != nullptr ? selection.ownedConstructor.get() : selected;
      selection.arguments = std::move(arguments);
      return selection;
 }

@@ -271,23 +271,23 @@ static bool IsBetterFunctionCandidate(const CompareByPriority::Candidate& left,
      return leftIsTemplate && IsMoreSpecializedFunctionTemplate(left.function, right.function);
 }
 
-static std::shared_ptr<ecpps::ir::FunctionScope> SelectBestFunctionCandidate(
+static const CompareByPriority::Candidate* SelectBestFunctionCandidate(
      const std::vector<CompareByPriority::Candidate>& candidates)
 {
-     const CompareByPriority::Candidate* selected{};
-     for (const auto& candidate : candidates)
-     {
-          if (!std::ranges::all_of(candidates,
-                                   [&](const auto& other)
-                                   {
-                                        return candidate.function == other.function ||
-                                               IsBetterFunctionCandidate(candidate, other);
-                                   }))
-               continue;
-          if (selected != nullptr && selected->function != candidate.function) return nullptr;
-          selected = &candidate;
-     }
-     return selected != nullptr ? selected->function : nullptr;
+     if (candidates.empty()) return nullptr;
+
+     const CompareByPriority::Candidate* best = &candidates.front();
+     for (const auto& candidate : candidates | std::views::drop(1))
+          if (IsBetterFunctionCandidate(candidate, *best)) best = &candidate;
+
+     return std::ranges::all_of(candidates,
+                                [&](const auto& candidate)
+                                {
+                                     return best == &candidate || best->function == candidate.function ||
+                                            IsBetterFunctionCandidate(*best, candidate);
+                                })
+                 ? best
+                 : nullptr;
 }
 
 template <std::ranges::input_range Range, typename Ranker> auto SelectUniqueBest(const Range& candidates, Ranker ranker)
@@ -2104,8 +2104,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           return nullptr;
      }
 
-     const auto candidate = SelectBestFunctionCandidate(candidates);
-     if (candidate == nullptr)
+     const auto* bestCandidate = SelectBestFunctionCandidate(candidates);
+     if (bestCandidate == nullptr)
      {
           std::vector<OverloadCandidateDiagnostic> candidateDiagnostics{};
           candidateDiagnostics.reserve(candidates.size());
@@ -2117,6 +2117,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           return nullptr;
      }
 
+     const auto& candidate = bestCandidate->function;
      const bool isAccessible = this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess);
      if (!isAccessible || candidate->isDeleted)
      {
@@ -2379,8 +2380,8 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
           return nullptr;
      }
 
-     const auto candidate = SelectBestFunctionCandidate(candidates);
-     if (candidate == nullptr)
+     const auto* bestCandidate = SelectBestFunctionCandidate(candidates);
+     if (bestCandidate == nullptr)
      {
           candidateDiagnostics.clear();
           for (const auto& viable : candidates)
@@ -2394,6 +2395,7 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
           return nullptr;
      }
 
+     const auto& candidate = bestCandidate->function;
      const bool isAccessible = this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess);
      if (!isAccessible || candidate->isDeleted)
      {
@@ -2794,8 +2796,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
 
           if (candidates.empty()) continue;
 
-          const auto candidate = SelectBestFunctionCandidate(candidates);
-          if (candidate == nullptr)
+          const auto* bestCandidate = SelectBestFunctionCandidate(candidates);
+          if (bestCandidate == nullptr)
           {
                const auto& selectedFunction = candidates.front().function;
                const std::string displayName = selectedFunction->memberClassInfo != nullptr
@@ -2806,6 +2808,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                return nullptr;
           }
 
+          const auto& candidate = bestCandidate->function;
           if (candidate->memberClassInfo != nullptr &&
               !this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess))
           {

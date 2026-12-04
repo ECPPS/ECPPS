@@ -165,7 +165,7 @@ namespace ecpps::ir
           struct ConstructorSelection
           {
                const ClassConstructor* constructor{};
-               std::shared_ptr<ClassConstructor> ownedConstructor{};
+               std::unique_ptr<ClassConstructor> ownedConstructor{};
                std::vector<Expression> arguments{};
           };
           class DefaultMemberInitialiserValidator
