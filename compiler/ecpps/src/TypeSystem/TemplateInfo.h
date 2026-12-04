@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <variant>
@@ -14,14 +16,16 @@ namespace ecpps::ast
 namespace ecpps::typeSystem
 {
      enum struct TemplateId : std::uint32_t;
-     constexpr TemplateId InvalidTemplateId = std::numeric_limits<TemplateId>::max();
+     constexpr TemplateId InvalidTemplateId = static_cast<TemplateId>(std::numeric_limits<std::uint32_t>::max());
 
      struct TemplateTypeParameter
      {
           std::string name;
+          bool isVariadic = false;
      };
      struct TemplateNonTypeParameter
      {
+          bool isVariadic = false;
      };
      using TemplateParameter = std::variant<TemplateNonTypeParameter,
                                             TemplateTypeParameter>; // TODO: [C++ed8] type-tt-parameter,

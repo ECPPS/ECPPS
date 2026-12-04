@@ -413,6 +413,68 @@ TEST_CASE("IR - Static cast from cv void pointer to an object pointer", "[unit][
      }
 }
 
+TEST_CASE("IR - Deduced pointer template supports member access and built-in address-of",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename T> int chromosomes(T* object_ptr) {
+               return static_cast<T*>(object_ptr)->meow();
+          }
+          struct X { int meow(); };
+          int main() { X p; return chromosomes(&p); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "chromosomes");
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "X*");
+
+     const auto* chromosomes = FindProcedure(nodes, "chromosomes");
+     REQUIRE(chromosomes != nullptr);
+     CHECK_FALSE(chromosomes->Body().empty());
+     CHECK(std::ranges::any_of(chromosomes->Body(),
+                               [](const auto& node)
+                               {
+                                    return node->Kind() == ecpps::ir::NodeKind::Call;
+                               }));
+}
+
+TEST_CASE("IR - Deduced pointer template accepts an identity static_cast", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename T> T read(T* object_ptr) {
+               return *static_cast<T*>(object_ptr);
+          }
+          int main() { int value = 7; return read(&value); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "read");
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "int*");
+
+     const auto* read = FindProcedure(nodes, "read");
+     REQUIRE(read != nullptr);
+     CHECK(std::ranges::any_of(read->Body(),
+                               [](const auto& node)
+                               {
+                                    return node->Kind() == ecpps::ir::NodeKind::Load;
+                               }));
+}
+
 TEST_CASE("IR - Template specialisations are accepted as types", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
@@ -569,7 +631,9 @@ TEST_CASE("IR - Member template declarations and definitions reuse a specialisat
      const auto classId = fixture.context.globalScope->classes.at("C");
      const auto& constructors = fixture.context.classTable->classes.at(classId).constructors;
      const auto constructorCount = constructors.size();
-     const std::array arguments{ecpps::ir::TemplateSideTable::Argument{ecpps::typeSystem::g_int.get(), std::nullopt}};
+     const std::array arguments{
+          ecpps::ir::TemplateSideTable::Argument{.first = ecpps::typeSystem::g_int.get(), .second = std::nullopt},
+     };
      using enum ecpps::ir::Context::InstantiationMode;
      const auto declaration = fixture.context.TryInstantiate(info, arguments, DeclarationOnly);
      const auto bodiesAfterProbe = fixture.context.templateTable->built.size();
@@ -606,6 +670,373 @@ TEST_CASE("IR - A member call accepts explicit template arguments", "[unit][ir][
      REQUIRE(call != nullptr);
      CHECK(call->Function().Name() == "purr");
      CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+}
+
+TEST_CASE("IR - Function template arguments are deduced from call arguments", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> T&& pass(T&& value);
+          template<class T> const T& observe(const T& value) { return value; }
+          void lvalue_call() { int value = 3; pass(value); }
+          void rvalue_call() { pass(4); }
+          void const_reference_call() { const int value = 5; observe(value); observe(value); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* lvalueProcedure = FindProcedure(nodes, "lvalue_call");
+     const auto* rvalueProcedure = FindProcedure(nodes, "rvalue_call");
+     const auto* constReferenceProcedure = FindProcedure(nodes, "const_reference_call");
+     REQUIRE(lvalueProcedure != nullptr);
+     REQUIRE(rvalueProcedure != nullptr);
+     REQUIRE(constReferenceProcedure != nullptr);
+     const auto* lvalueCall = FindCall(*lvalueProcedure);
+     const auto* rvalueCall = FindCall(*rvalueProcedure);
+     const auto* constReferenceCall = FindCall(*constReferenceProcedure);
+     REQUIRE(lvalueCall != nullptr);
+     REQUIRE(rvalueCall != nullptr);
+     REQUIRE(constReferenceCall != nullptr);
+     CHECK(lvalueCall->Function().parameters.front().type->RawName() == "int&");
+     CHECK(rvalueCall->Function().parameters.front().type->RawName() == "int&&");
+     CHECK(constReferenceCall->Function().parameters.front().type->RawName() == "const int&");
+     CHECK(constReferenceCall->Function().isMemberFunctionDefined);
+     CHECK(fixture.context.templateTable->specialisations.size() == 3);
+     const auto* observeDefinition = FindProcedure(nodes, "observe");
+     REQUIRE(observeDefinition != nullptr);
+     CHECK_FALSE(observeDefinition->Body().empty());
+
+     const auto deducedLvalue = std::ranges::find_if(
+          fixture.context.templateTable->specialisations,
+          [&](const auto& entry)
+          {
+               const auto* function = std::get_if<std::shared_ptr<ecpps::ir::FunctionScope>>(&entry.result);
+               return function != nullptr && function->get() == std::addressof(lvalueCall->Function());
+          });
+     REQUIRE(deducedLvalue != fixture.context.templateTable->specialisations.end());
+     REQUIRE(deducedLvalue->arguments.size() == 1);
+     CHECK(deducedLvalue->arguments.front().first->RawName() == "int&");
+}
+
+TEST_CASE("IR - A deduced function template instantiates its arithmetic body", "[unit][ir][overload-resolution]")
+{
+     CHECK(ecpps::typeSystem::InvalidTemplateId != static_cast<ecpps::typeSystem::TemplateId>(0));
+     CHECK(ecpps::typeSystem::InvalidClassId != static_cast<ecpps::typeSystem::ClassId>(0));
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename T> T add(T a, T b) { return a + b; }
+          int main() { (add)(1, 2); return 0; }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "add");
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     CHECK(call->Function().returnType->RawName() == "int");
+     CHECK(call->Function().isMemberFunctionDefined);
+
+     const auto* addDefinition = FindProcedure(nodes, "add");
+     REQUIRE(addDefinition != nullptr);
+     CHECK_FALSE(addDefinition->Body().empty());
+     REQUIRE(fixture.context.templateTable->specialisations.size() == 1);
+     const auto& specialisation = fixture.context.templateTable->specialisations.front();
+     REQUIRE(specialisation.arguments.size() == 1);
+     CHECK(specialisation.arguments.front().first->RawName() == "int");
+}
+
+TEST_CASE("IR - Function template deduction preserves function default arguments", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> T choose(T value, T fallback = 7) { return fallback; }
+          int main() { return choose(1); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "choose");
+     REQUIRE(call->Arguments().size() == 2);
+     CHECK(call->Function().parameters.size() == 2);
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+}
+
+TEST_CASE("IR - Function template deduction applies cv and array adjustments", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> void by_value(const T value) {}
+          template<class T> void by_pointer(T* value) {}
+          template<class T> void by_reference(T& value) {}
+          void value_call() { const int value = 1; by_value(value); }
+          void pointer_cv_call() { const int value = 1; by_pointer(&value); }
+          void array_call() { int values[3]; by_pointer(values); }
+          void reference_cv_call() { const int value = 1; by_reference(value); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* valueProcedure = FindProcedure(nodes, "value_call");
+     const auto* pointerCvProcedure = FindProcedure(nodes, "pointer_cv_call");
+     const auto* arrayProcedure = FindProcedure(nodes, "array_call");
+     const auto* referenceCvProcedure = FindProcedure(nodes, "reference_cv_call");
+     REQUIRE(valueProcedure != nullptr);
+     REQUIRE(pointerCvProcedure != nullptr);
+     REQUIRE(arrayProcedure != nullptr);
+     REQUIRE(referenceCvProcedure != nullptr);
+     const auto* valueCall = FindCall(*valueProcedure);
+     const auto* pointerCvCall = FindCall(*pointerCvProcedure);
+     const auto* arrayCall = FindCall(*arrayProcedure);
+     const auto* referenceCvCall = FindCall(*referenceCvProcedure);
+     REQUIRE(valueCall != nullptr);
+     REQUIRE(pointerCvCall != nullptr);
+     REQUIRE(arrayCall != nullptr);
+     REQUIRE(referenceCvCall != nullptr);
+     CHECK(valueCall->Function().parameters.front().type->RawName() == "const int");
+     CHECK(pointerCvCall->Function().parameters.front().type->RawName() == "const int*");
+     CHECK(arrayCall->Function().parameters.front().type->RawName() == "int*");
+     CHECK(referenceCvCall->Function().parameters.front().type->RawName() == "const int&");
+     CHECK(fixture.context.templateTable->specialisations.size() == 4);
+}
+
+TEST_CASE("IR - A non-template function wins an equal-rank template overload", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> int select(T value) { return 1; }
+          int select(int value) { return 2; }
+          int call() { return select(1); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().templateId == ecpps::typeSystem::InvalidTemplateId);
+}
+
+TEST_CASE("IR - Better conversion sequences are considered before the non-template tie-breaker",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> int choose(T first, long second) { return 1; }
+          int choose(long first, int second) { return 2; }
+          int call() { return choose(1, 1); }
+     )");
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "ambiguous"));
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     CHECK(FindCall(*procedure) == nullptr);
+}
+
+TEST_CASE("IR - Function template partial ordering prefers a pointer pattern", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> int select(T value) { return 1; }
+          template<class T> int select(T* value) { return 2; }
+          int call() { int value = 0; return select(&value); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     const auto specialisation =
+          std::ranges::find_if(fixture.context.templateTable->specialisations,
+                               [&](const auto& entry)
+                               {
+                                    const auto* function =
+                                         std::get_if<std::shared_ptr<ecpps::ir::FunctionScope>>(&entry.result);
+                                    return function != nullptr && function->get() == std::addressof(call->Function());
+                               });
+     REQUIRE(specialisation != fixture.context.templateTable->specialisations.end());
+     REQUIRE(specialisation->arguments.size() == 1);
+     CHECK(specialisation->arguments.front().first->RawName() == "int");
+}
+
+TEST_CASE("IR - Function template deduction rejects missing and conflicting argument types",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> void same(T left, T right) {}
+          template<class T> void defaulted(T value = 0) {}
+          template<class T> T return_only();
+          void conflicting_call() { same(1, true); }
+          void defaulted_call() { defaulted(); }
+          void return_only_call() { return_only(); }
+     )");
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "No matching overload for call to 'same'"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "No matching overload for call to 'defaulted'"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "No matching overload for call to 'return_only'"));
+     const auto* conflictingProcedure = FindProcedure(nodes, "conflicting_call");
+     const auto* defaultedProcedure = FindProcedure(nodes, "defaulted_call");
+     const auto* returnOnlyProcedure = FindProcedure(nodes, "return_only_call");
+     REQUIRE(conflictingProcedure != nullptr);
+     REQUIRE(defaultedProcedure != nullptr);
+     REQUIRE(returnOnlyProcedure != nullptr);
+     CHECK(FindCall(*conflictingProcedure) == nullptr);
+     CHECK(FindCall(*defaultedProcedure) == nullptr);
+     CHECK(FindCall(*returnOnlyProcedure) == nullptr);
+}
+
+TEST_CASE("IR - Equally specialized function templates remain ambiguous", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> int pick(T first, int second) { return 1; }
+          template<class T> int pick(int first, T second) { return 2; }
+          int call() { return pick(1, 1); }
+     )");
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "ambiguous"));
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     CHECK(FindCall(*procedure) == nullptr);
+}
+
+TEST_CASE("IR - A braced call argument is a non-deduced context for a plain type parameter",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> void consume(T value) {}
+          void call() { consume({1, 2}); }
+     )");
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "No matching overload for call to 'consume'"));
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     CHECK(FindCall(*procedure) == nullptr);
+}
+
+TEST_CASE("IR - List initialisation deduces a constructor template", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct X { template<typename T> X(T) {} };
+          int main() { X x = {1}; return 0; }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "X");
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     CHECK(call->Arguments().size() == 2);
+     const auto* constructor = FindProcedure(nodes, "X");
+     REQUIRE(constructor != nullptr);
+     CHECK_FALSE(constructor->Body().empty());
+}
+
+TEST_CASE("IR - Function template parameter packs deduce and expand", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename... Ts> void collect(Ts... values) {}
+          void call_sequence() { collect(1, true, 3); }
+          void call_empty() { collect(); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* sequenceProcedure = FindProcedure(nodes, "call_sequence");
+     const auto* emptyProcedure = FindProcedure(nodes, "call_empty");
+     REQUIRE(sequenceProcedure != nullptr);
+     REQUIRE(emptyProcedure != nullptr);
+     const auto* sequenceCall = FindCall(*sequenceProcedure);
+     const auto* emptyCall = FindCall(*emptyProcedure);
+     REQUIRE(sequenceCall != nullptr);
+     REQUIRE(emptyCall != nullptr);
+     REQUIRE(sequenceCall->Function().parameters.size() == 3);
+     CHECK(sequenceCall->Function().parameters[0].type->RawName() == "int");
+     CHECK(sequenceCall->Function().parameters[1].type->RawName() == "bool");
+     CHECK(sequenceCall->Function().parameters[2].type->RawName() == "int");
+     CHECK(emptyCall->Function().parameters.empty());
+     REQUIRE(fixture.context.templateTable->specialisations.size() == 2);
+     CHECK(std::ranges::count_if(fixture.context.templateTable->specialisations,
+                                 [](const auto& specialisation)
+                                 {
+                                      return specialisation.arguments.size() == 1 &&
+                                             specialisation.arguments.front().isPack &&
+                                             specialisation.arguments.front().pack.size() == 3;
+                                 }) == 1);
+     CHECK(std::ranges::count_if(fixture.context.templateTable->specialisations,
+                                 [](const auto& specialisation)
+                                 {
+                                      return specialisation.arguments.size() == 1 &&
+                                             specialisation.arguments.front().isPack &&
+                                             specialisation.arguments.front().pack.empty();
+                                 }) == 1);
+}
+
+TEST_CASE("IR - A function template parameter pack used only outside the parameter list is not deduced",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename... Ts> void unused() {}
+          void call() { unused(); }
+     )");
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "No matching overload for call to 'unused'"));
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     CHECK(FindCall(*procedure) == nullptr);
+}
+
+TEST_CASE("IR - Member function templates deduce arguments from calls", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat { template<class T> T purr(T value) { return value; } };
+          int call() { Cat cat; return cat.purr(7) + cat.purr(8); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().templateId != ecpps::typeSystem::InvalidTemplateId);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "int");
+     CHECK(call->Function().isMemberFunctionDefined);
+     CHECK(fixture.context.templateTable->specialisations.size() == 1);
+     const auto* purrDefinition = FindProcedure(nodes, "purr");
+     REQUIRE(purrDefinition != nullptr);
+     CHECK_FALSE(purrDefinition->Body().empty());
+}
+
+TEST_CASE("IR - Function call deduction does not deduce from a qualified type", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> struct Identity { using type = T; };
+          template<class T> T select(T value, typename Identity<T>::type other) { return value; }
+          int call() { return select(1, 2); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().parameters.size() == 2);
+     CHECK(call->Function().parameters.front().type->RawName() == "int");
+     CHECK(call->Function().parameters.back().type->RawName() == "int");
 }
 
 TEST_CASE("IR - Constructor diagnostics include undeduced templates", "[unit][ir][overload-resolution]")

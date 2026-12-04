@@ -17,6 +17,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -59,6 +60,235 @@ using OverloadCandidateDiagnostic = ecpps::ir::overloadDiagnostics::Candidate;
 using OverloadCandidateDetail = ecpps::ir::overloadDiagnostics::CandidateDetail;
 using OverloadSimilarName = ecpps::ir::overloadDiagnostics::SimilarName;
 using ecpps::ir::overloadDiagnostics::SimilarNamesKind;
+
+static std::string_view FunctionTemplateName(const ecpps::ast::TemplateNode& node)
+{
+     const ecpps::ast::Node* name = nullptr;
+     if (const auto* definition = dynamic_cast<const ecpps::ast::FunctionDefinitionNode*>(node.Declaration().get()))
+          name = definition->Signature().name.get();
+     else if (const auto* declaration =
+                   dynamic_cast<const ecpps::ast::FunctionDeclarationNode*>(node.Declaration().get()))
+          name = declaration->Signature().name.get();
+     else if (const auto* member = dynamic_cast<const ecpps::ast::MemberDeclarationNode*>(node.Declaration().get());
+              member != nullptr && member->Declarators().size() == 1)
+          name = ecpps::ir::detail::DeclaratorIdentifier(member->Declarators().front());
+
+     const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(name);
+     return identifier != nullptr ? identifier->Value().View() : std::string_view{};
+}
+
+static const std::vector<ecpps::ast::FunctionParameter>* FunctionTemplateParameters(
+     const ecpps::ast::TemplateNode& node)
+{
+     if (const auto* definition = dynamic_cast<const ecpps::ast::FunctionDefinitionNode*>(node.Declaration().get()))
+          return &definition->Signature().parameters.parameters;
+     if (const auto* declaration = dynamic_cast<const ecpps::ast::FunctionDeclarationNode*>(node.Declaration().get()))
+          return &declaration->Signature().parameters.parameters;
+     const auto* member = dynamic_cast<const ecpps::ast::MemberDeclarationNode*>(node.Declaration().get());
+     if (member == nullptr || member->Declarators().size() != 1) return nullptr;
+     for (const ecpps::ast::Declarator* declarator = &member->Declarators().front(); declarator != nullptr;
+          declarator = declarator->nested.get())
+          for (const auto& suffix : declarator->suffixes)
+               if (const auto* function = std::get_if<ecpps::ast::ParametersAndQualifiers>(&suffix))
+                    return &function->parameters;
+     return nullptr;
+}
+
+struct TemplateParameterNames
+{
+     std::unordered_set<std::string> types{};
+     std::unordered_set<std::string> values{};
+};
+
+static TemplateParameterNames FunctionTemplateParameterNames(const ecpps::ast::TemplateNode& node)
+{
+     TemplateParameterNames names{};
+     for (const auto& parameter : node.Head().parameters)
+          std::visit(
+               [&names](const auto& value)
+               {
+                    if (value.name == nullptr) return;
+                    const auto name = value.name->ToString(0);
+                    if constexpr (std::is_same_v<std::decay_t<decltype(value)>, ecpps::ast::TemplateTypeParameter>)
+                         names.types.insert(name);
+                    else
+                         names.values.insert(name);
+               },
+               parameter);
+     return names;
+}
+
+static std::pair<bool, bool> TypeQualifiers(const ecpps::ast::Node& node)
+{
+     if (const auto* basic = dynamic_cast<const ecpps::ast::BasicType*>(&node))
+          return {basic->IsConst(), basic->IsVolatile()};
+     if (const auto* classType = dynamic_cast<const ecpps::ast::ClassType*>(&node))
+          return {classType->IsConst(), classType->IsVolatile()};
+     if (const auto* pointer = dynamic_cast<const ecpps::ast::PointerType*>(&node))
+          return {pointer->IsConst(), pointer->IsVolatile()};
+     if (const auto* templateId = dynamic_cast<const ecpps::ast::SimpleTemplateIdNode*>(&node))
+          return {templateId->isConst, templateId->isVolatile};
+     return {false, false};
+}
+
+static bool IsTemplateTypeArgument(const ecpps::ast::Node& argument)
+{
+     using namespace ecpps::ast;
+     return dynamic_cast<const BasicType*>(&argument) != nullptr ||
+            dynamic_cast<const ClassType*>(&argument) != nullptr ||
+            dynamic_cast<const PointerType*>(&argument) != nullptr ||
+            dynamic_cast<const ReferenceType*>(&argument) != nullptr ||
+            dynamic_cast<const QualifiedType*>(&argument) != nullptr ||
+            dynamic_cast<const SimpleTemplateIdNode*>(&argument) != nullptr;
+}
+
+static bool DeducePartialOrderingType(const ecpps::ast::Node& pattern, const ecpps::ast::Node& argument,
+                                      const TemplateParameterNames& parameters, const bool topLevel = false)
+{
+     const auto [patternConst, patternVolatile] = TypeQualifiers(pattern);
+     const auto [argumentConst, argumentVolatile] = TypeQualifiers(argument);
+     const bool requiresConst = !topLevel && patternConst;
+     const bool requiresVolatile = !topLevel && patternVolatile;
+     if ((requiresConst && !argumentConst) || (requiresVolatile && !argumentVolatile)) return false;
+
+     if (const auto* basic = dynamic_cast<const ecpps::ast::BasicType*>(&pattern))
+     {
+          if (parameters.types.contains(std::string{basic->Value().View()})) return true;
+          const auto* actual = dynamic_cast<const ecpps::ast::BasicType*>(&argument);
+          return actual != nullptr && basic->Value() == actual->Value() &&
+                 (topLevel || std::pair{patternConst, patternVolatile} == std::pair{argumentConst, argumentVolatile});
+     }
+     if (const auto* classType = dynamic_cast<const ecpps::ast::ClassType*>(&pattern))
+     {
+          if (parameters.types.contains(std::string{classType->Value().View()})) return true;
+          const auto* actual = dynamic_cast<const ecpps::ast::ClassType*>(&argument);
+          return actual != nullptr && classType->Value() == actual->Value() &&
+                 (topLevel || std::pair{patternConst, patternVolatile} == std::pair{argumentConst, argumentVolatile});
+     }
+     if (const auto* pointer = dynamic_cast<const ecpps::ast::PointerType*>(&pattern))
+     {
+          const auto* actual = dynamic_cast<const ecpps::ast::PointerType*>(&argument);
+          return actual != nullptr &&
+                 (topLevel || std::pair{patternConst, patternVolatile} == std::pair{argumentConst, argumentVolatile}) &&
+                 DeducePartialOrderingType(*pointer->BaseType(), *actual->BaseType(), parameters);
+     }
+     if (const auto* reference = dynamic_cast<const ecpps::ast::ReferenceType*>(&pattern))
+     {
+          const auto* actual = dynamic_cast<const ecpps::ast::ReferenceType*>(&argument);
+          return actual != nullptr && reference->GetKind() == actual->GetKind() &&
+                 DeducePartialOrderingType(*reference->BaseType(), *actual->BaseType(), parameters);
+     }
+     if (const auto* templateId = dynamic_cast<const ecpps::ast::SimpleTemplateIdNode*>(&pattern))
+     {
+          const auto* actual = dynamic_cast<const ecpps::ast::SimpleTemplateIdNode*>(&argument);
+          if (actual == nullptr || templateId->Value() != actual->Value() ||
+              templateId->Arguments().size() != actual->Arguments().size() ||
+              (!topLevel && std::pair{patternConst, patternVolatile} != std::pair{argumentConst, argumentVolatile}))
+               return false;
+          for (const auto index : std::views::iota(0uz, templateId->Arguments().size()))
+          {
+               const auto& patternArgument = templateId->Arguments()[index];
+               const auto& actualArgument = actual->Arguments()[index];
+               if (patternArgument == nullptr || actualArgument == nullptr) return false;
+               if (const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(patternArgument.get());
+                   identifier != nullptr && parameters.values.contains(std::string{identifier->Value().View()}))
+                    continue;
+               if (IsTemplateTypeArgument(*patternArgument) &&
+                   !DeducePartialOrderingType(*patternArgument, *actualArgument, parameters))
+                    return false;
+               if (!IsTemplateTypeArgument(*patternArgument) &&
+                   patternArgument->ToString(0) != actualArgument->ToString(0))
+                    return false;
+          }
+          return true;
+     }
+     if (dynamic_cast<const ecpps::ast::QualifiedType*>(&pattern) != nullptr)
+          return pattern.ToString(0) == argument.ToString(0);
+     return pattern.ToString(0) == argument.ToString(0);
+}
+
+static bool FunctionTemplateAccepts(const ecpps::ast::TemplateNode& patternTemplate,
+                                    const ecpps::ast::TemplateNode& argumentTemplate)
+{
+     const auto* patternParameters = FunctionTemplateParameters(patternTemplate);
+     const auto* argumentParameters = FunctionTemplateParameters(argumentTemplate);
+     if (patternParameters == nullptr || argumentParameters == nullptr ||
+         patternParameters->size() != argumentParameters->size())
+          return false;
+     if (std::ranges::any_of(*patternParameters, &ecpps::ast::FunctionParameter::isParameterPack) ||
+         std::ranges::any_of(*argumentParameters, &ecpps::ast::FunctionParameter::isParameterPack))
+          return false;
+
+     const auto names = FunctionTemplateParameterNames(patternTemplate);
+     return std::ranges::all_of(std::views::iota(0uz, patternParameters->size()),
+                                [&](const auto index)
+                                {
+                                     const auto& pattern = (*patternParameters)[index].type;
+                                     const auto& argument = (*argumentParameters)[index].type;
+                                     return pattern != nullptr && argument != nullptr &&
+                                            DeducePartialOrderingType(*pattern, *argument, names, true);
+                                });
+}
+
+static bool IsMoreSpecializedFunctionTemplate(const std::shared_ptr<ecpps::ir::FunctionScope>& left,
+                                              const std::shared_ptr<ecpps::ir::FunctionScope>& right)
+{
+     if (left == nullptr || right == nullptr || left->templateId == ecpps::typeSystem::InvalidTemplateId ||
+         right->templateId == ecpps::typeSystem::InvalidTemplateId || left->templateId == right->templateId)
+          return false;
+     const auto& leftInfo = ecpps::ir::GetTypeContext().Template(left->templateId);
+     const auto& rightInfo = ecpps::ir::GetTypeContext().Template(right->templateId);
+     if (leftInfo.syntax == nullptr || rightInfo.syntax == nullptr) return false;
+     const bool leftAcceptsRight = FunctionTemplateAccepts(*leftInfo.syntax, *rightInfo.syntax);
+     const bool rightAcceptsLeft = FunctionTemplateAccepts(*rightInfo.syntax, *leftInfo.syntax);
+     return rightAcceptsLeft && !leftAcceptsRight;
+}
+
+static bool IsBetterFunctionCandidate(const CompareByPriority::Candidate& left,
+                                      const CompareByPriority::Candidate& right)
+{
+     if (left.argumentCosts.size() != right.argumentCosts.size()) return left.argumentScore > right.argumentScore;
+
+     const auto argumentIndices = std::views::iota(0uz, left.argumentCosts.size());
+     if (std::ranges::any_of(argumentIndices,
+                             [&](const auto index)
+                             {
+                                  return left.argumentCosts[index] > right.argumentCosts[index];
+                             }))
+          return false;
+     if (std::ranges::any_of(argumentIndices,
+                             [&](const auto index)
+                             {
+                                  return left.argumentCosts[index] < right.argumentCosts[index];
+                             }))
+          return true;
+     if (left.objectQualificationPenalty != right.objectQualificationPenalty)
+          return left.objectQualificationPenalty < right.objectQualificationPenalty;
+
+     const bool leftIsTemplate = left.function->templateId != ecpps::typeSystem::InvalidTemplateId;
+     const bool rightIsTemplate = right.function->templateId != ecpps::typeSystem::InvalidTemplateId;
+     if (leftIsTemplate != rightIsTemplate) return !leftIsTemplate;
+     return leftIsTemplate && IsMoreSpecializedFunctionTemplate(left.function, right.function);
+}
+
+static std::shared_ptr<ecpps::ir::FunctionScope> SelectBestFunctionCandidate(
+     const std::vector<CompareByPriority::Candidate>& candidates)
+{
+     const CompareByPriority::Candidate* selected{};
+     for (const auto& candidate : candidates)
+     {
+          if (!std::ranges::all_of(candidates,
+                                   [&](const auto& other)
+                                   {
+                                        return candidate.function == other.function ||
+                                               IsBetterFunctionCandidate(candidate, other);
+                                   }))
+               continue;
+          if (selected != nullptr && selected->function != candidate.function) return nullptr;
+          selected = &candidate;
+     }
+     return selected != nullptr ? selected->function : nullptr;
+}
 
 template <std::ranges::input_range Range, typename Ranker> auto SelectUniqueBest(const Range& candidates, Ranker ranker)
 {
@@ -1075,7 +1305,22 @@ Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& nod
      auto operand = ParseExpression(node.Operand());
      if (operand == nullptr) return nullptr;
 
-     if (typeSystem::IsClass(operand->Type()))
+     bool hasMemberOperator = typeSystem::IsClass(operand->Type());
+     if (hasMemberOperator && operator_ == ast::Operator::Ampersand)
+     {
+          const auto* classType = operand->Type()->CastTo<typeSystem::ClassType>();
+          const auto classRecord = classType != nullptr
+                                        ? this->GetContext().classTable->classes.find(classType->Info().id)
+                                        : this->GetContext().classTable->classes.end();
+          hasMemberOperator = classRecord != this->GetContext().classTable->classes.end() &&
+                              classRecord->second.scope != nullptr &&
+                              std::ranges::any_of(classRecord->second.scope->functions,
+                                                  [](const auto& function)
+                                                  {
+                                                       return function->Name() == "operator&";
+                                                  });
+     }
+     if (hasMemberOperator)
      {
           std::vector<Expression> arguments{};
           if ((operator_ == ast::Operator::Increment || operator_ == ast::Operator::Decrement) &&
@@ -1552,6 +1797,40 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           for (const auto& function : memberFunctions)
                if (function->Name() == memberName && function->memberClassInfo != nullptr)
                     sameNameCandidates.push_back(function);
+
+          Context probe = this->GetContext();
+          Diagnostics probeDiagnostics;
+          probe.diagnostics = std::ref(probeDiagnostics);
+          for (const auto& info : GetTypeContext().Templates())
+          {
+               const auto definition = probe.templateTable->definitionScopes.find(info.id);
+               if (info.syntax == nullptr || definition == probe.templateTable->definitionScopes.end() ||
+                   definition->second.empty() || &definition->second.back()->GetScope() != classScope)
+                    continue;
+
+               const auto* member = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
+               if (member == nullptr || member->Declarators().size() != 1) continue;
+               const auto* name = detail::DeclaratorIdentifier(member->Declarators().front());
+               if (name == nullptr || name->ToString(0) != memberName.View()) continue;
+
+               const std::vector<ast::FunctionParameter>* parameters = nullptr;
+               for (const ast::Declarator* declarator = &member->Declarators().front(); declarator != nullptr;
+                    declarator = declarator->nested.get())
+                    for (const auto& suffix : declarator->suffixes)
+                         if (const auto* function = std::get_if<ast::ParametersAndQualifiers>(&suffix))
+                         {
+                              parameters = &function->parameters;
+                              break;
+                         }
+               if (parameters == nullptr) continue;
+
+               const auto deduced = this->DeduceFunctionTemplateArguments(info, *parameters, arguments);
+               if (!deduced.has_value()) continue;
+               const auto result = probe.TryInstantiate(info, *deduced, Context::InstantiationMode::DeclarationOnly);
+               if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+                   function != nullptr && *function != nullptr)
+                    sameNameCandidates.push_back(*function);
+          }
      }
      else
      {
@@ -1713,7 +1992,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      };
 
      using FunctionCandidate = CompareByPriority::Candidate;
-     std::priority_queue<FunctionCandidate, std::vector<FunctionCandidate>, CompareByPriority> candidates{};
+     std::vector<FunctionCandidate> candidates{};
      for (const auto& candidate : sameNameCandidates)
      {
           std::size_t objectQualificationPenalty{};
@@ -1724,11 +2003,13 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                if (!classType->IsConst() && candidate->memberFunctionInfo.isConst) objectQualificationPenalty++;
                if (!classType->IsVolatile() && candidate->memberFunctionInfo.isVolatile) objectQualificationPenalty++;
           }
-          const auto match = MatchFunction(candidate, arguments);
+          std::vector<std::size_t> argumentCosts{};
+          const auto match = MatchFunction(candidate, arguments, &argumentCosts);
           if (!match) continue;
-          candidates.push({
+          candidates.push_back({
                .argumentScore = match,
                .objectQualificationPenalty = objectQualificationPenalty,
+               .argumentCosts = std::move(argumentCosts),
                .function = candidate,
           });
      }
@@ -1823,29 +2104,19 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           return nullptr;
      }
 
-     auto rankedCandidates = candidates;
-     const auto selectedCandidate = rankedCandidates.top();
-     rankedCandidates.pop();
-     std::vector<std::shared_ptr<FunctionScope>> tiedBestCandidates{selectedCandidate.function};
-     while (!rankedCandidates.empty() && rankedCandidates.top().argumentScore == selectedCandidate.argumentScore &&
-            rankedCandidates.top().objectQualificationPenalty == selectedCandidate.objectQualificationPenalty)
-     {
-          tiedBestCandidates.push_back(rankedCandidates.top().function);
-          rankedCandidates.pop();
-     }
-     if (tiedBestCandidates.size() > 1)
+     const auto candidate = SelectBestFunctionCandidate(candidates);
+     if (candidate == nullptr)
      {
           std::vector<OverloadCandidateDiagnostic> candidateDiagnostics{};
-          candidateDiagnostics.reserve(tiedBestCandidates.size());
-          for (const auto& tiedCandidate : tiedBestCandidates)
-               candidateDiagnostics.push_back(makeCandidateDiagnostic(tiedCandidate, false, false, nullptr));
+          candidateDiagnostics.reserve(candidates.size());
+          for (const auto& viable : candidates)
+               candidateDiagnostics.push_back(makeCandidateDiagnostic(viable.function, false, false, nullptr));
           DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::AmbiguousOverload(
                                                           classType->Info().DisplayName() + "::" + memberName.Copy(),
                                                           memberSource, candidateDiagnostics));
           return nullptr;
      }
 
-     const auto& candidate = candidates.top().function;
      const bool isAccessible = this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess);
      if (!isAccessible || candidate->isDeleted)
      {
@@ -1859,13 +2130,32 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      for (const auto& parameter : candidate->parameters)
           if (!RequireComplete(parameter.type, node.Source(), "a member function call")) return nullptr;
 
-     if (templateId != nullptr)
+     if (candidate->templateId != typeSystem::InvalidTemplateId)
      {
           const auto& info = GetTypeContext().Template(candidate->templateId);
-          const auto result =
-               this->GetContext().TryInstantiate(*templateId, info, true, Context::InstantiationMode::Definition);
-
-          if (std::holds_alternative<std::monostate>(result)) return nullptr;
+          if (templateId != nullptr)
+          {
+               const auto result =
+                    this->GetContext().TryInstantiate(*templateId, info, true, Context::InstantiationMode::Definition);
+               if (std::holds_alternative<std::monostate>(result)) return nullptr;
+          }
+          else
+          {
+               const auto specialisation =
+                    std::ranges::find_if(this->GetContext().templateTable->specialisations,
+                                         [&](const auto& entry)
+                                         {
+                                              const auto* function =
+                                                   std::get_if<std::shared_ptr<FunctionScope>>(&entry.result);
+                                              return entry.templateId == candidate->templateId && function != nullptr &&
+                                                     *function == candidate;
+                                         });
+               if (specialisation == this->GetContext().templateTable->specialisations.end()) return nullptr;
+               const auto result = this->GetContext().TryInstantiate(GetTypeContext().Template(candidate->templateId),
+                                                                     specialisation->arguments,
+                                                                     Context::InstantiationMode::Definition);
+               if (std::holds_alternative<std::monostate>(result)) return nullptr;
+          }
      }
 
      std::vector<Expression> evaluatedArguments{};
@@ -1911,7 +2201,7 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
 
      const bool receiverIsLvalue = object->IsLValue();
      using FunctionCandidate = CompareByPriority::Candidate;
-     std::priority_queue<FunctionCandidate, std::vector<FunctionCandidate>, CompareByPriority> candidates{};
+     std::vector<FunctionCandidate> candidates{};
      std::vector<std::shared_ptr<FunctionScope>> sameNameCandidates{};
      const auto receiverFailuresFor = [&](const std::shared_ptr<FunctionScope>& candidate)
      {
@@ -2060,11 +2350,13 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
                if (!classType->IsConst() && candidate->memberFunctionInfo.isConst) objectQualificationPenalty++;
                if (!classType->IsVolatile() && candidate->memberFunctionInfo.isVolatile) objectQualificationPenalty++;
           }
-          const auto score = MatchFunction(candidate, arguments);
+          std::vector<std::size_t> argumentCosts{};
+          const auto score = MatchFunction(candidate, arguments, &argumentCosts);
           if (score != MatchingScore::NotMatching)
-               candidates.push({
+               candidates.push_back({
                     .argumentScore = score,
                     .objectQualificationPenalty = objectQualificationPenalty,
+                    .argumentCosts = std::move(argumentCosts),
                     .function = candidate,
                });
      }
@@ -2087,23 +2379,14 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
           return nullptr;
      }
 
-     auto rankedCandidates = candidates;
-     const auto selectedCandidate = rankedCandidates.top();
-     rankedCandidates.pop();
-     std::vector<std::shared_ptr<FunctionScope>> tiedBestCandidates{selectedCandidate.function};
-     while (!rankedCandidates.empty() && rankedCandidates.top().argumentScore == selectedCandidate.argumentScore &&
-            rankedCandidates.top().objectQualificationPenalty == selectedCandidate.objectQualificationPenalty)
-     {
-          tiedBestCandidates.push_back(rankedCandidates.top().function);
-          rankedCandidates.pop();
-     }
-     if (tiedBestCandidates.size() > 1)
+     const auto candidate = SelectBestFunctionCandidate(candidates);
+     if (candidate == nullptr)
      {
           candidateDiagnostics.clear();
-          for (const auto& candidate : tiedBestCandidates)
+          for (const auto& viable : candidates)
                candidateDiagnostics.push_back(OverloadCandidateDiagnostic{
-                    .signature = FormatFunctionSignature(candidate),
-                    .source = candidate->source,
+                    .signature = FormatFunctionSignature(viable.function),
+                    .source = viable.function->source,
                });
           DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::AmbiguousOverload(
                                                           classType->Info().DisplayName() + "::" + std::string{name},
@@ -2111,7 +2394,6 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
           return nullptr;
      }
 
-     const auto& candidate = selectedCandidate.function;
      const bool isAccessible = this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess);
      if (!isAccessible || candidate->isDeleted)
      {
@@ -2360,7 +2642,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
      const std::string name{templateId != nullptr ? templateId->Value().View() : identifierFunction->Value().View()};
      const auto calleeSource = templateId != nullptr ? templateId->Source() : identifierFunction->Source();
      using FunctionCandidate = CompareByPriority::Candidate;
-     std::priority_queue<FunctionCandidate, std::vector<FunctionCandidate>, CompareByPriority> candidates{};
+     std::vector<FunctionCandidate> candidates{};
 
      bool didMatchName = false;
      for (const auto& context : (isFromGlobalNamespace ? std::deque{this->GetContext().contextSequence.front()}
@@ -2412,20 +2694,52 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                scope = currentScope;
           }
 
-          std::vector<Expression> arguments = node.Arguments() |
-                                              std::views::transform(
-                                                   [this](const ast::NodePointer& argument)
-                                                   {
-                                                        return this->ParseExpression(argument);
-                                                   }) |
-                                              ecpps::detail::ToVector;
+          std::vector<Expression> arguments =
+               node.Arguments() |
+               std::views::transform(
+                    [this](const ast::NodePointer& argument)
+                    {
+                         if (dynamic_cast<const ast::InitialiserListNode*>(argument.get()) != nullptr)
+                              return Expression{};
+                         return this->ParseExpression(argument);
+                    }) |
+               ecpps::detail::ToVector;
 
-          const auto functions =
-               instantiatedFunction != nullptr ? std::span{&instantiatedFunction, 1uz} : std::span{scope->functions};
+          std::vector<std::shared_ptr<FunctionScope>> functions{};
+          if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
+          else
+          {
+               for (const auto& function : scope->functions)
+                    if (function->Name() == name)
+                    {
+                         didMatchName = true;
+                         functions.push_back(function);
+                    }
+
+               Context probe = this->GetContext();
+               Diagnostics probeDiagnostics;
+               probe.diagnostics = std::ref(probeDiagnostics);
+               for (const auto& info : GetTypeContext().Templates())
+               {
+                    const auto definition = probe.templateTable->definitionScopes.find(info.id);
+                    if (info.syntax == nullptr || FunctionTemplateName(*info.syntax) != name ||
+                        definition == probe.templateTable->definitionScopes.end() || definition->second.empty() ||
+                        &definition->second.back()->GetScope() != scope)
+                         continue;
+                    didMatchName = true;
+                    const auto* parameters = FunctionTemplateParameters(*info.syntax);
+                    if (parameters == nullptr) continue;
+                    const auto deduced = this->DeduceFunctionTemplateArguments(info, *parameters, arguments);
+                    if (!deduced.has_value()) continue;
+                    const auto result =
+                         probe.TryInstantiate(info, *deduced, Context::InstantiationMode::DeclarationOnly);
+                    if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+                        function != nullptr && *function != nullptr)
+                         functions.push_back(*function);
+               }
+          }
           for (const auto& candidate : functions)
           {
-               if (instantiatedFunction == nullptr && candidate->Name() != name) continue;
-
                std::size_t objectQualificationPenalty{};
                if ((candidate->memberClassInfo != nullptr) && (!candidate->isStatic))
 
@@ -2467,25 +2781,23 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                          objectQualificationPenalty++;
                }
 
-               didMatchName = true;
-               const auto match = ecpps::ir::IR::MatchFunction(candidate, arguments);
+               std::vector<std::size_t> argumentCosts{};
+               const auto match = ecpps::ir::IR::MatchFunction(candidate, arguments, &argumentCosts);
                if (!match) continue;
-               candidates.push({
+               candidates.push_back({
                     .argumentScore = match,
                     .objectQualificationPenalty = objectQualificationPenalty,
+                    .argumentCosts = std::move(argumentCosts),
                     .function = candidate,
                });
           }
 
           if (candidates.empty()) continue;
 
-          auto rankedCandidates = candidates;
-          const auto selectedCandidate = rankedCandidates.top();
-          rankedCandidates.pop();
-          if (!rankedCandidates.empty() && rankedCandidates.top().argumentScore == selectedCandidate.argumentScore &&
-              rankedCandidates.top().objectQualificationPenalty == selectedCandidate.objectQualificationPenalty)
+          const auto candidate = SelectBestFunctionCandidate(candidates);
+          if (candidate == nullptr)
           {
-               const auto& selectedFunction = selectedCandidate.function;
+               const auto& selectedFunction = candidates.front().function;
                const std::string displayName = selectedFunction->memberClassInfo != nullptr
                                                     ? selectedFunction->memberClassInfo->DisplayName() + "::" + name
                                                     : name;
@@ -2493,7 +2805,6 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                       ecpps::ir::overloadDiagnostics::AmbiguousOverload(displayName, calleeSource));
                return nullptr;
           }
-          const auto& candidate = candidates.top().function;
 
           if (candidate->memberClassInfo != nullptr &&
               !this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess))
@@ -2512,6 +2823,24 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                return nullptr;
           }
 
+          if (candidate->templateId != typeSystem::InvalidTemplateId && instantiatedFunction == nullptr)
+          {
+               const auto specialisation =
+                    std::ranges::find_if(this->GetContext().templateTable->specialisations,
+                                         [&](const auto& entry)
+                                         {
+                                              const auto* function =
+                                                   std::get_if<std::shared_ptr<FunctionScope>>(&entry.result);
+                                              return entry.templateId == candidate->templateId && function != nullptr &&
+                                                     *function == candidate;
+                                         });
+               if (specialisation == this->GetContext().templateTable->specialisations.end()) return nullptr;
+               const auto result = this->GetContext().TryInstantiate(GetTypeContext().Template(candidate->templateId),
+                                                                     specialisation->arguments,
+                                                                     Context::InstantiationMode::Definition);
+               if (std::holds_alternative<std::monostate>(result)) return nullptr;
+          }
+
           for (const auto& param : candidate->parameters)
                if (!RequireComplete(param.type, node.Source(), "a function call")) return nullptr;
           if (candidate->returnType != nullptr && !typeSystem::g_void->CommonWith(candidate->returnType) &&
@@ -2520,7 +2849,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
 
           std::vector<Expression> evaluatedArguments{};
           evaluatedArguments.reserve(
-               arguments.size() +
+               candidate->parameters.size() +
                static_cast<std::size_t>(candidate->memberClassInfo != nullptr && !candidate->isStatic));
           if (candidate->memberClassInfo != nullptr && !candidate->isStatic)
           {
@@ -2565,8 +2894,21 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           for (std::size_t index = 0; index < candidate->parameters.size(); index++)
           {
                const auto& parameter = candidate->parameters[index];
-               evaluatedArguments.push_back(PrepareByValueArgument(std::move(arguments[index]), parameter.type,
-                                                                   node.Arguments()[index]->Source()));
+               Expression argument{};
+               Location argumentSource = node.Source();
+               if (index < arguments.size())
+               {
+                    argument = std::move(arguments[index]);
+                    argumentSource = node.Arguments()[index]->Source();
+               }
+               else if (parameter.defaultArgument != nullptr && *parameter.defaultArgument != nullptr)
+               {
+                    argument = ParseExpression(*parameter.defaultArgument);
+                    argumentSource = (*parameter.defaultArgument)->Source();
+               }
+               if (argument == nullptr) return nullptr;
+               evaluatedArguments.push_back(
+                    PrepareByValueArgument(std::move(argument), parameter.type, argumentSource));
           }
 
           auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{
@@ -2576,13 +2918,15 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           return std::make_unique<PRValue>(candidate->returnType, std::move(call), false);
      }
 
-     std::vector<Expression> argumentsForAnalysis = node.Arguments() |
-                                                    std::views::transform(
-                                                         [this](const ast::NodePointer& argument)
-                                                         {
-                                                              return this->ParseExpression(argument);
-                                                         }) |
-                                                    ecpps::detail::ToVector;
+     std::vector<Expression> argumentsForAnalysis =
+          node.Arguments() |
+          std::views::transform(
+               [this](const ast::NodePointer& argument)
+               {
+                    if (dynamic_cast<const ast::InitialiserListNode*>(argument.get()) != nullptr) return Expression{};
+                    return this->ParseExpression(argument);
+               }) |
+          ecpps::detail::ToVector;
 
      auto exactMatches = instantiatedFunction != nullptr
                               ? std::vector{instantiatedFunction}
@@ -2683,6 +3027,12 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           DiagnosticSink::Report(this->GetContext(), ecpps::ir::overloadDiagnostics::NoMatchingOverload(
                                                           displayName, calleeSource, candidateDiagnostics, similarNames,
                                                           SimilarNamesKind::Functions));
+     }
+     else if (didMatchName)
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 ecpps::ir::overloadDiagnostics::NoMatchingOverload(
+                                      name, calleeSource, {}, similarNames, SimilarNamesKind::Functions));
      }
      else
      {
@@ -2894,6 +3244,17 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
      {
           const auto* to = toPointer->BaseType();
           const auto* from = fromPointer->BaseType();
+          if (to->CastTo<typeSystem::VoidType>() == nullptr && from->CastTo<typeSystem::VoidType>() == nullptr &&
+              fromPointer->CompareTo(target).IsValid())
+          {
+               const auto wasConstexpr = operand->IsConstantExpression();
+               return std::make_unique<PRValue>(
+                    target,
+                    std::unique_ptr<high::PointerConversionNode, IRDeleter>{
+                         new (*this->GetContext().nodeAllocator)
+                              high::PointerConversionNode(std::move(operand), target, source)},
+                    wasConstexpr);
+          }
           if ((to->CastTo<typeSystem::VoidType>() != nullptr && IsObject(from)) ||
               (from->CastTo<typeSystem::VoidType>() != nullptr && IsObject(to)))
           {
@@ -3174,8 +3535,14 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
 }
 
 ecpps::ir::MatchingScore ecpps::ir::IR::MatchFunction(const std::shared_ptr<FunctionScope>& function,
-                                                      const std::vector<Expression>& arguments)
+                                                      const std::vector<Expression>& arguments,
+                                                      std::vector<std::size_t>* argumentCosts)
 {
+     if (argumentCosts != nullptr)
+     {
+          argumentCosts->clear();
+          argumentCosts->reserve(arguments.size());
+     }
      const auto fixedArgumentCount = std::min(arguments.size(), function->parameters.size());
      if (arguments.size() < function->parameters.size())
           for (std::size_t index = arguments.size(); index < function->parameters.size(); index++)
@@ -3188,17 +3555,20 @@ ecpps::ir::MatchingScore ecpps::ir::IR::MatchFunction(const std::shared_ptr<Func
      {
           const auto& argument = arguments[index];
           const auto& parameter = function->parameters[index];
-          if (argument == nullptr) continue;
+          if (argument == nullptr) return MatchingScore::NotMatching;
           const auto cost = ConstructorArgumentCost(parameter.type, argument);
           if (!cost.has_value() || *cost > std::numeric_limits<std::size_t>::max() - totalCost)
                return MatchingScore::NotMatching;
           totalCost += *cost;
+          if (argumentCosts != nullptr) argumentCosts->push_back(*cost);
      }
      if (arguments.size() > fixedArgumentCount)
      {
           const auto ellipsisCost = std::numeric_limits<std::size_t>::max() / 2;
           if (ellipsisCost > std::numeric_limits<std::size_t>::max() - totalCost) return MatchingScore::NotMatching;
           totalCost += ellipsisCost;
+          if (argumentCosts != nullptr)
+               argumentCosts->insert(argumentCosts->end(), arguments.size() - fixedArgumentCount, ellipsisCost);
      }
 
      if (totalCost >= std::to_underlying(MatchingScore::MaxScore)) return MatchingScore::NotMatching;

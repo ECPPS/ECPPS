@@ -620,8 +620,11 @@ namespace ecpps::ir
                types{};
           std::vector<std::shared_ptr<FunctionScope>> functions{};
           std::unordered_map<std::string, typeSystem::NonowningTypePointer> typeAliases{};
+          std::unordered_map<std::string, std::vector<typeSystem::NonowningTypePointer>> typeAliasPacks{};
           std::unordered_map<std::string, std::pair<typeSystem::NonowningTypePointer, std::uint64_t>>
                templateConstants{};
+          std::unordered_map<std::string, std::vector<std::pair<typeSystem::NonowningTypePointer, std::uint64_t>>>
+               templateConstantPacks{};
           std::unordered_map<std::string, typeSystem::ClassId> classes{};
           std::vector<std::unique_ptr<ClassScope>> classScopes{};
      };
@@ -807,6 +810,7 @@ namespace ecpps::ir
                typeSystem::NonowningTypePointer type{};
                bool isVariadic = false;
                bool hasDefaultArgument = false;
+               std::shared_ptr<const ast::NodePointer> defaultArgument{};
           };
           std::vector<Parameter> parameters{};
 
@@ -1084,7 +1088,14 @@ namespace ecpps::ir
      {
           using Instantiation =
                std::variant<std::monostate, std::shared_ptr<FunctionScope>, typeSystem::NonowningTypePointer, Variable>;
-          using Argument = std::pair<typeSystem::NonowningTypePointer, std::optional<std::uint64_t>>;
+          struct Argument
+          {
+               typeSystem::NonowningTypePointer first{};
+               std::optional<std::uint64_t> second{};
+               std::vector<Argument> pack{};
+               bool isPack = false;
+               bool operator==(const Argument&) const = default;
+          };
 
           struct Specialisation
           {

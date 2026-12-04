@@ -5,6 +5,7 @@
 #include <iterator>
 #include <ranges>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 #include "Constexpr.h"
@@ -16,6 +17,8 @@
 #include "Parsing/ASTs/Type.h"
 #include "Parsing/Tokeniser.h"
 #include "Shared/RangeCompat.h"
+#include "TypeSystem/ClassType.h"
+#include "TypeSystem/CompoundTypes.h"
 #include "TypeSystem/TemplateInfo.h"
 
 using IRNodePointer = ecpps::ir::NodePointer;
@@ -36,12 +39,14 @@ void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
                               {
                                    return typeSystem::TemplateTypeParameter{
                                         .name = typeParam.name == nullptr ? "" : typeParam.name->ToString(0),
+                                        .isVariadic = typeParam.isVariadic,
                                    };
                               },
-                              []([[maybe_unused]] const ast::FunctionParameter& typeParam)
-                                   -> typeSystem::TemplateParameter
+                              [](const ast::FunctionParameter& typeParam) -> typeSystem::TemplateParameter
                               {
-                                   return typeSystem::TemplateNonTypeParameter{}; // TODO: meow
+                                   return typeSystem::TemplateNonTypeParameter{
+                                        .isVariadic = typeParam.isParameterPack,
+                                   }; // TODO: meow
                               },
                          },
                          param);
@@ -83,6 +88,338 @@ bool ecpps::ir::Context::IsTypeArgument(const ecpps::ast::Node& argument)
             dynamic_cast<const ReferenceType*>(&argument) != nullptr ||
             dynamic_cast<const QualifiedType*>(&argument) != nullptr ||
             dynamic_cast<const SimpleTemplateIdNode*>(&argument) != nullptr;
+}
+
+std::optional<std::vector<ecpps::ir::TemplateSideTable::Argument>> ecpps::ir::IR::DeduceFunctionTemplateArguments(
+     const typeSystem::TemplateInfo& info, const std::span<const ast::FunctionParameter> parameters,
+     const std::span<const Expression> arguments)
+{
+     if (info.syntax == nullptr) return std::nullopt;
+
+     const auto& templateParameters = info.syntax->Head().parameters;
+     std::unordered_map<std::string, std::size_t> typeParameterIndices{};
+     std::unordered_map<std::string, std::size_t> valueParameterIndices{};
+     for (std::size_t index = 0; index < templateParameters.size(); index++)
+     {
+          const auto& parameter = templateParameters[index];
+          const auto& name = std::visit(
+               [](const auto& syntax) -> const ast::NodePointer&
+               {
+                    return syntax.name;
+               },
+               parameter);
+          if (name == nullptr) continue;
+          const auto spelling = name->ToString(0);
+          if (std::holds_alternative<ast::TemplateTypeParameter>(parameter))
+               typeParameterIndices.emplace(spelling, index);
+          else
+               valueParameterIndices.emplace(spelling, index);
+     }
+
+     std::vector<std::optional<TemplateSideTable::Argument>> deduced(templateParameters.size());
+     const auto isVariadicTemplateParameter = [&](const std::size_t index)
+     {
+          return std::visit(
+               OverloadedVisitor{
+                    [](const ast::TemplateTypeParameter& parameter)
+                    {
+                         return parameter.isVariadic;
+                    },
+                    [](const ast::FunctionParameter& parameter)
+                    {
+                         return parameter.isParameterPack;
+                    },
+               },
+               templateParameters[index]);
+     };
+     const auto bindType = [&](const std::size_t index, typeSystem::NonowningTypePointer type,
+                               const std::optional<std::size_t> packElementIndex = std::nullopt)
+     {
+          if (type == nullptr) return false;
+          const TemplateSideTable::Argument argument{.first = type, .second = std::nullopt};
+          if (isVariadicTemplateParameter(index))
+          {
+               if (!packElementIndex.has_value()) return false;
+               if (!deduced[index].has_value()) deduced[index] = TemplateSideTable::Argument{.isPack = true};
+               auto& pack = deduced[index]->pack;
+               if (*packElementIndex == pack.size()) pack.push_back(argument);
+               else if (*packElementIndex >= pack.size() ||
+                        !typeSystem::TypePointerEqual{}(pack[*packElementIndex].first, type))
+                    return false;
+               return true;
+          }
+          if (!deduced[index].has_value())
+          {
+               deduced[index] = argument;
+               return true;
+          }
+          return !deduced[index]->second.has_value() &&
+                 typeSystem::TypePointerEqual{}(deduced[index]->first, argument.first);
+     };
+     const auto bindValue = [&](const std::size_t index, const TemplateSideTable::Argument& argument,
+                                const std::optional<std::size_t> packElementIndex = std::nullopt)
+     {
+          if (argument.first == nullptr || !argument.second.has_value()) return false;
+          if (isVariadicTemplateParameter(index))
+          {
+               if (!packElementIndex.has_value()) return false;
+               if (!deduced[index].has_value()) deduced[index] = TemplateSideTable::Argument{.isPack = true};
+               auto& pack = deduced[index]->pack;
+               if (*packElementIndex == pack.size()) pack.push_back(argument);
+               else if (*packElementIndex >= pack.size() || pack[*packElementIndex] != argument)
+                    return false;
+               return true;
+          }
+          if (!deduced[index].has_value())
+          {
+               deduced[index] = argument;
+               return true;
+          }
+          return deduced[index]->second == argument.second &&
+                 typeSystem::TypePointerEqual{}(deduced[index]->first, argument.first);
+     };
+     const auto containsDeducedParameter = [&](const auto& self, const ast::Node& pattern) -> bool
+     {
+          if (const auto* basic = dynamic_cast<const ast::BasicType*>(&pattern))
+               return typeParameterIndices.contains(std::string{basic->Value().View()});
+          if (const auto* classType = dynamic_cast<const ast::ClassType*>(&pattern))
+               return typeParameterIndices.contains(std::string{classType->Value().View()});
+          if (const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(&pattern))
+               return valueParameterIndices.contains(std::string{identifier->Value().View()});
+          if (dynamic_cast<const ast::QualifiedType*>(&pattern) != nullptr) return false;
+          if (const auto* pointer = dynamic_cast<const ast::PointerType*>(&pattern))
+               return self(self, *pointer->BaseType());
+          if (const auto* reference = dynamic_cast<const ast::ReferenceType*>(&pattern))
+               return self(self, *reference->BaseType());
+          if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(&pattern))
+               return std::ranges::any_of(templateId->Arguments(),
+                                          [&](const auto& argument)
+                                          {
+                                               return argument != nullptr && self(self, *argument);
+                                          });
+          return false;
+     };
+     const auto isTypeArgument = [](const ast::Node& argument)
+     {
+          return dynamic_cast<const ast::BasicType*>(&argument) != nullptr ||
+                 dynamic_cast<const ast::ClassType*>(&argument) != nullptr ||
+                 dynamic_cast<const ast::PointerType*>(&argument) != nullptr ||
+                 dynamic_cast<const ast::ReferenceType*>(&argument) != nullptr ||
+                 dynamic_cast<const ast::QualifiedType*>(&argument) != nullptr ||
+                 dynamic_cast<const ast::SimpleTemplateIdNode*>(&argument) != nullptr;
+     };
+     const auto markDeducedPack = [&](const auto& self, const ast::Node& pattern) -> void
+     {
+          const auto mark =
+               [&](const std::unordered_map<std::string, std::size_t>& indices, const std::string_view name)
+          {
+               const auto found = indices.find(std::string{name});
+               if (found != indices.end() && isVariadicTemplateParameter(found->second) &&
+                   !deduced[found->second].has_value())
+                    deduced[found->second] = TemplateSideTable::Argument{.isPack = true};
+          };
+          if (const auto* basic = dynamic_cast<const ast::BasicType*>(&pattern))
+               mark(typeParameterIndices, basic->Value().View());
+          else if (const auto* classType = dynamic_cast<const ast::ClassType*>(&pattern))
+               mark(typeParameterIndices, classType->Value().View());
+          else if (const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(&pattern))
+               mark(valueParameterIndices, identifier->Value().View());
+          else if (const auto* pointer = dynamic_cast<const ast::PointerType*>(&pattern))
+               self(self, *pointer->BaseType());
+          else if (const auto* reference = dynamic_cast<const ast::ReferenceType*>(&pattern))
+               self(self, *reference->BaseType());
+          else if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(&pattern))
+               for (const auto& argument : templateId->Arguments())
+                    if (argument != nullptr) self(self, *argument);
+     };
+     const auto adjustCv = [&](typeSystem::NonowningTypePointer type, const bool patternConst,
+                               const bool patternVolatile, const bool discardAll)
+     {
+          const auto* qualified = type != nullptr ? type->CastTo<typeSystem::QualifiedType>() : nullptr;
+          if (qualified == nullptr) return type;
+          const bool isConst = !discardAll && qualified->IsConst() && !patternConst;
+          const bool isVolatile = !discardAll && qualified->IsVolatile() && !patternVolatile;
+          auto request = ResolvedTypeToRequest(type, false, false);
+          request.qualifiers =
+               isConst ? (isVolatile ? typeSystem::Qualifiers::ConstVolatile : typeSystem::Qualifiers::Const)
+                       : (isVolatile ? typeSystem::Qualifiers::Volatile : typeSystem::Qualifiers::None);
+          return GetTypeContext().Get(request);
+     };
+     const auto findClassSpecialisation =
+          [&](const typeSystem::ClassType& classType) -> const TemplateSideTable::Specialisation*
+     {
+          const auto& specialisations = this->GetContext().templateTable->specialisations;
+          const auto found = std::ranges::find_if(
+               specialisations,
+               [&](const auto& specialisation)
+               {
+                    const auto* type = std::get_if<typeSystem::NonowningTypePointer>(&specialisation.result);
+                    const auto* instance =
+                         type != nullptr ? (*type)->template CastTo<typeSystem::ClassType>() : nullptr;
+                    return instance != nullptr && instance->Info().id == classType.Info().id;
+               });
+          return found == specialisations.end() ? nullptr : &*found;
+     };
+
+     const auto matchType = [&](const auto& self, const ast::Node& pattern, typeSystem::NonowningTypePointer actual,
+                                const bool topLevel, const std::size_t argumentIndex,
+                                const std::optional<std::size_t> packElementIndex) -> bool
+     {
+          if (!containsDeducedParameter(containsDeducedParameter, pattern)) return true;
+          if (actual == nullptr) return false;
+
+          if (const auto* reference = dynamic_cast<const ast::ReferenceType*>(&pattern))
+          {
+               if (reference->GetKind() == ast::ReferenceType::Kind::RValue && argumentIndex < arguments.size() &&
+                   arguments[argumentIndex]->IsLValue())
+               {
+                    const auto* parameter = dynamic_cast<const ast::BasicType*>(reference->BaseType().get());
+                    if (parameter != nullptr && !parameter->IsConst() && !parameter->IsVolatile() &&
+                        typeParameterIndices.contains(std::string{parameter->Value().View()}))
+                    {
+                         actual = GetTypeContext().Get(TypeRequest{
+                              .kind = TypeKind::Compound,
+                              .data =
+                                   ReferenceRequest{
+                                        .elementType = actual,
+                                        .kind = typeSystem::ReferenceType::Kind::LValue,
+                                   },
+                         });
+                    }
+               }
+               return self(self, *reference->BaseType(), actual, false, argumentIndex, packElementIndex);
+          }
+          if (const auto* basic = dynamic_cast<const ast::BasicType*>(&pattern))
+          {
+               const auto found = typeParameterIndices.find(std::string{basic->Value().View()});
+               if (found == typeParameterIndices.end()) return true;
+               const auto* adjusted = adjustCv(actual, topLevel ? false : basic->IsConst(),
+                                               topLevel ? false : basic->IsVolatile(), topLevel);
+               return bindType(found->second, adjusted, packElementIndex);
+          }
+          if (const auto* classPattern = dynamic_cast<const ast::ClassType*>(&pattern))
+          {
+               const auto found = typeParameterIndices.find(std::string{classPattern->Value().View()});
+               if (found == typeParameterIndices.end()) return true;
+               const auto* adjusted = adjustCv(actual, topLevel ? false : classPattern->IsConst(),
+                                               topLevel ? false : classPattern->IsVolatile(), topLevel);
+               return bindType(found->second, adjusted, packElementIndex);
+          }
+          if (const auto* pointer = dynamic_cast<const ast::PointerType*>(&pattern))
+          {
+               const auto* actualPointer = actual->CastTo<typeSystem::PointerType>();
+               return actualPointer != nullptr && self(self, *pointer->BaseType(), actualPointer->BaseType(), false,
+                                                       argumentIndex, packElementIndex);
+          }
+          if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(&pattern))
+          {
+               const auto* actualClass = actual->CastTo<typeSystem::ClassType>();
+               if (actualClass == nullptr) return false;
+               const auto* actualSpecialisation = findClassSpecialisation(*actualClass);
+               if (actualSpecialisation == nullptr) return false;
+               const auto templateInfo = std::ranges::find_if(
+                    GetTypeContext().Templates(),
+                    [&](const auto& candidate)
+                    {
+                         if (candidate.id != actualSpecialisation->templateId || candidate.syntax == nullptr)
+                              return false;
+                         const auto* classDeclaration =
+                              dynamic_cast<const ast::ClassType*>(candidate.syntax->Declaration().get());
+                         return classDeclaration != nullptr && classDeclaration->Value() == templateId->Value();
+                    });
+               if (templateInfo == GetTypeContext().Templates().end() ||
+                   templateId->Arguments().size() != actualSpecialisation->arguments.size())
+                    return false;
+               for (const auto index : std::views::iota(0uz, templateId->Arguments().size()))
+               {
+                    const auto& argumentPattern = templateId->Arguments()[index];
+                    const auto& argument = actualSpecialisation->arguments[index];
+                    if (argumentPattern == nullptr) return false;
+                    if (const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(argumentPattern.get()))
+                    {
+                         const auto found = valueParameterIndices.find(std::string{identifier->Value().View()});
+                         if (found != valueParameterIndices.end() &&
+                             !bindValue(found->second, argument,
+                                        isVariadicTemplateParameter(found->second) ? std::optional<std::size_t>{index}
+                                                                                   : packElementIndex))
+                              return false;
+                    }
+                    else if (isTypeArgument(*argumentPattern) &&
+                             (!argument.second.has_value() &&
+                              !self(self, *argumentPattern, argument.first, false, argumentIndex,
+                                    packElementIndex.has_value() ? packElementIndex
+                                                                 : std::optional<std::size_t>{index})))
+                         return false;
+               }
+               return true;
+          }
+          return true;
+     };
+
+     std::size_t argumentIndex{};
+     for (const auto parameterIndex : std::views::iota(0uz, parameters.size()))
+     {
+          const auto& parameter = parameters[parameterIndex];
+          if (parameter.type == nullptr) return std::nullopt;
+          if (parameter.isParameterPack)
+          {
+               if (parameterIndex + 1 != parameters.size()) return std::nullopt;
+               markDeducedPack(markDeducedPack, *parameter.type);
+               const auto packStart = argumentIndex;
+               while (argumentIndex < arguments.size())
+               {
+                    if (arguments[argumentIndex] == nullptr) return std::nullopt;
+                    const auto* actual = arguments[argumentIndex]->Type();
+                    const bool parameterIsReference =
+                         dynamic_cast<const ast::ReferenceType*>(parameter.type.get()) != nullptr;
+                    if (!parameterIsReference)
+                    {
+                         if (const auto* array = actual->CastTo<typeSystem::ArrayType>())
+                              actual = GetTypeContext().Get(TypeRequest{
+                                   .kind = TypeKind::Compound,
+                                   .data = PointerRequest{.elementType = array->ElementType()},
+                              });
+                         actual = adjustCv(actual, false, false, true);
+                    }
+                    const auto packIndex = argumentIndex - packStart;
+                    if (!matchType(matchType, *parameter.type, actual, !parameterIsReference, argumentIndex, packIndex))
+                         return std::nullopt;
+                    ++argumentIndex;
+               }
+               continue;
+          }
+
+          if (argumentIndex >= arguments.size())
+          {
+               if (parameter.defaultInitialiser != nullptr) continue;
+               return std::nullopt;
+          }
+          if (arguments[argumentIndex] == nullptr) return std::nullopt;
+          const auto* actual = arguments[argumentIndex]->Type();
+          const bool parameterIsReference = dynamic_cast<const ast::ReferenceType*>(parameter.type.get()) != nullptr;
+          if (!parameterIsReference)
+          {
+               if (const auto* array = actual->CastTo<typeSystem::ArrayType>())
+                    actual = GetTypeContext().Get(TypeRequest{
+                         .kind = TypeKind::Compound,
+                         .data = PointerRequest{.elementType = array->ElementType()},
+                    });
+               actual = adjustCv(actual, false, false, true);
+          }
+          if (!matchType(matchType, *parameter.type, actual, !parameterIsReference, argumentIndex, std::nullopt))
+               return std::nullopt;
+          ++argumentIndex;
+     }
+     if (argumentIndex != arguments.size()) return std::nullopt;
+
+     std::vector<TemplateSideTable::Argument> result{};
+     result.reserve(deduced.size());
+     for (const auto& argument : deduced)
+     {
+          if (!argument.has_value()) return std::nullopt;
+          result.push_back(*argument);
+     }
+     return result;
 }
 
 ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const ast::SimpleTemplateIdNode& node,
@@ -260,11 +597,149 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
 {
      if (info.syntax == nullptr || info.syntax->Head().parameters.size() != arguments.size()) return {};
 
+     const auto bindArguments = [&](NamespaceScope& scope)
+     {
+          for (const auto [parameter, argument] : std::views::zip(info.syntax->Head().parameters, arguments))
+          {
+               const bool isTypeParameter = std::holds_alternative<ast::TemplateTypeParameter>(parameter);
+               const bool isVariadic = std::visit(
+                    OverloadedVisitor{
+                         [](const ast::TemplateTypeParameter& typeParameter)
+                         {
+                              return typeParameter.isVariadic;
+                         },
+                         [](const ast::FunctionParameter& valueParameter)
+                         {
+                              return valueParameter.isParameterPack;
+                         },
+                    },
+                    parameter);
+               if (argument.isPack != isVariadic) return false;
+
+               const auto& name = std::visit(
+                    [](const auto& parameterSyntax) -> const ast::NodePointer&
+                    {
+                         return parameterSyntax.name;
+                    },
+                    parameter);
+               if (name == nullptr) continue;
+               const auto nameString = name->ToString(0);
+
+               if (argument.isPack)
+               {
+                    if (isTypeParameter)
+                    {
+                         std::vector<typeSystem::NonowningTypePointer> pack{};
+                         pack.reserve(argument.pack.size());
+                         for (const auto& element : argument.pack)
+                         {
+                              if (element.first == nullptr || element.second.has_value() || element.isPack)
+                                   return false;
+                              pack.push_back(element.first);
+                         }
+                         scope.typeAliasPacks.emplace(nameString, std::move(pack));
+                    }
+                    else
+                    {
+                         std::vector<std::pair<typeSystem::NonowningTypePointer, std::uint64_t>> pack{};
+                         pack.reserve(argument.pack.size());
+                         for (const auto& element : argument.pack)
+                         {
+                              if (element.first == nullptr || !element.second.has_value() || element.isPack)
+                                   return false;
+                              pack.emplace_back(element.first, *element.second);
+                         }
+                         scope.templateConstantPacks.emplace(nameString, std::move(pack));
+                    }
+                    continue;
+               }
+
+               if (argument.first == nullptr || argument.second.has_value() == isTypeParameter) return false;
+               if (argument.second.has_value())
+                    scope.templateConstants.try_emplace(nameString, argument.first, *argument.second);
+               else
+                    scope.typeAliases.emplace(nameString, argument.first);
+          }
+          return true;
+     };
+
      const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
      const auto definition = templateTable->definitionScopes.find(info.id);
 
-     if (declaration == nullptr || declaration->Declarators().size() != 1 ||
-         definition == templateTable->definitionScopes.end() || definition->second.empty())
+     if (declaration == nullptr)
+     {
+          const auto* functionDefinition =
+               dynamic_cast<const ast::FunctionDefinitionNode*>(info.syntax->Declaration().get());
+          const auto* functionDeclaration =
+               dynamic_cast<const ast::FunctionDeclarationNode*>(info.syntax->Declaration().get());
+          if ((functionDefinition == nullptr && functionDeclaration == nullptr) ||
+              definition == templateTable->definitionScopes.end() || definition->second.empty())
+               return {};
+
+          const auto cached = std::ranges::find_if(templateTable->specialisations,
+                                                   [&](const auto& entry)
+                                                   {
+                                                        return entry.templateId == info.id &&
+                                                               std::ranges::equal(entry.arguments, arguments);
+                                                   });
+          auto* specialisation = cached != templateTable->specialisations.end() ? &*cached : nullptr;
+          if (specialisation == nullptr)
+          {
+               auto scope = std::make_shared<NamespaceScope>(std::format(
+                    "__ecpps_template_{}_{}", std::to_underlying(info.id), templateTable->specialisations.size()));
+               scope->parentScope = &definition->second.back()->GetScope();
+               if (!bindArguments(*scope)) return {};
+
+               specialisation = &templateTable->specialisations.emplace_back(
+                    info.id, std::vector<TemplateSideTable::Argument>{arguments.begin(), arguments.end()}, scope);
+               Diagnostics probeDiagnostics;
+               Context probe = *this;
+               probe.diagnostics =
+                    std::ref(mode == InstantiationMode::DeclarationOnly ? probeDiagnostics : this->diagnostics.get());
+               probe.contextSequence = definition->second;
+               probe.contextSequence.push_back(std::make_shared<NamespaceContext>(scope.get()));
+               IR declarationIR{&probe};
+               specialisation->result = declarationIR.ParseTemplateSpecialisation(
+                    info.syntax->Declaration(), *scope, true, mode == InstantiationMode::DeclarationOnly);
+               specialisation->inProgress = false;
+               if (std::ranges::any_of(probeDiagnostics.diagnosticsList,
+                                       [](const auto& diagnostic)
+                                       {
+                                            return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                       }))
+                    specialisation->result = {};
+               if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&specialisation->result);
+                   function != nullptr && *function != nullptr)
+                    (*function)->templateId = info.id;
+               if (mode == InstantiationMode::Definition &&
+                   !std::holds_alternative<std::monostate>(specialisation->result))
+               {
+                    auto& built = templateTable->built;
+                    built.insert(built.end(), std::make_move_iterator(declarationIR._built.begin()),
+                                 std::make_move_iterator(declarationIR._built.end()));
+               }
+          }
+
+          if (specialisation->inProgress) return {};
+          if (mode == InstantiationMode::Definition && functionDefinition != nullptr)
+               if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&specialisation->result);
+                   function != nullptr && *function != nullptr && !(*function)->isMemberFunctionDefined)
+               {
+                    Context instantiation = *this;
+                    instantiation.contextSequence = definition->second;
+                    instantiation.contextSequence.push_back(
+                         std::make_shared<NamespaceContext>(specialisation->scope.get()));
+                    IR definitionIR{&instantiation};
+                    definitionIR.ParseNode(info.syntax->Declaration());
+                    auto& built = templateTable->built;
+                    built.insert(built.end(), std::make_move_iterator(definitionIR._built.begin()),
+                                 std::make_move_iterator(definitionIR._built.end()));
+               }
+          return ResultCopy(specialisation->result);
+     }
+
+     if (declaration->Declarators().size() != 1 || definition == templateTable->definitionScopes.end() ||
+         definition->second.empty())
           return {};
 
      const auto& definitionContexts = definition->second;
@@ -293,29 +768,7 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
           auto scope = std::make_shared<NamespaceScope>(std::format(
                "__ecpps_template_{}_{}", std::to_underlying(info.id), templateTable->specialisations.size()));
           scope->parentScope = &ownerScope;
-          const auto& parameters = info.syntax->Head().parameters;
-
-          for (const auto [parameter, argument] : std::views::zip(parameters, arguments))
-          {
-               const auto& [type, value] = argument;
-
-               if (type == nullptr ||
-                   value.has_value() == std::holds_alternative<ast::TemplateTypeParameter>(parameter))
-                    return {};
-
-               const auto& name = std::visit(
-                    [](const auto& parameterSyntax) -> const ast::NodePointer&
-                    {
-                         return parameterSyntax.name;
-                    },
-                    parameter);
-
-               if (name == nullptr) continue;
-
-               if (value) scope->templateConstants.try_emplace(name->ToString(0), type, *value);
-               else
-                    scope->typeAliases.emplace(name->ToString(0), type);
-          }
+          if (!bindArguments(*scope)) return {};
 
           specialisation = &templateTable->specialisations.emplace_back(
                info.id, std::vector<TemplateSideTable::Argument>{arguments.begin(), arguments.end()}, scope);
@@ -410,7 +863,8 @@ void ecpps::ir::Context::CompleteTemplateClass(typeSystem::ClassId id)
 }
 
 ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(const ast::NodePointer& declaration,
-                                                                             Scope& scope, bool requireComplete)
+                                                                             Scope& scope, bool requireComplete,
+                                                                             bool declarationOnly)
 {
      if (const auto* variable = dynamic_cast<const ast::VariableDeclarationNode*>(declaration.get()))
      {
@@ -448,6 +902,14 @@ ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(con
           if (type != nullptr) return type;
           return {};
      }
+     if (declarationOnly)
+          if (const auto* function = dynamic_cast<const ast::FunctionDefinitionNode*>(declaration.get()))
+          {
+               ParseFunctionDeclaration(function->Signature(), function->Source());
+               const auto& functions = scope.functions;
+               if (!functions.empty()) return functions.back();
+               return {};
+          }
      ParseNode(declaration);
      if (!scope.functions.empty()) return scope.functions.front();
      return {};

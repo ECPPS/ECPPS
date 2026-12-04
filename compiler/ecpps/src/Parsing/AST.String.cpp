@@ -87,7 +87,7 @@ namespace ecpps::ast
                for (const auto& attr : param.attributes)
                     built += attr == nullptr ? "[[__unknown]] " : "[["s + attr->ToString(0) + "]] ";
                if (param.explicitThis == ExplicitThisSpecifier::Yes) built += "this ";
-               if (param.type != nullptr) built += param.type->ToString(0) + " ";
+               if (param.type != nullptr) built += param.type->ToString(0) + (param.isParameterPack ? "... " : " ");
                if (param.name != nullptr) built += param.name->ToString(0);
                if (param.defaultInitialiser != nullptr) built += " = "s + param.defaultInitialiser->ToString(0);
                built += ", ";
@@ -170,7 +170,8 @@ namespace ecpps::ast
                                             built +=
                                                  attr == nullptr ? "[[__unknown]] " : "[["s + attr->ToString(0) + "]] ";
                                        if (param.explicitThis == ExplicitThisSpecifier::Yes) built += "this ";
-                                       if (param.type != nullptr) built += param.type->ToString(0) + " ";
+                                       if (param.type != nullptr)
+                                            built += param.type->ToString(0) + (param.isParameterPack ? "... " : " ");
                                        if (param.name != nullptr) built += param.name->ToString(0);
                                        if (param.defaultInitialiser != nullptr)
                                             built += " = "s + param.defaultInitialiser->ToString(0);
@@ -179,9 +180,9 @@ namespace ecpps::ast
                                   },
                                   [](const TemplateTypeParameter& typeParam) -> std::string
                                   {
-                                       return std::format("typename {}", typeParam.name == nullptr
-                                                                              ? "__unknown"
-                                                                              : typeParam.name->ToString(0));
+                                       return std::format("typename {}{}", typeParam.isVariadic ? "... " : "",
+                                                          typeParam.name == nullptr ? "__unknown"
+                                                                                    : typeParam.name->ToString(0));
                                   },
                              },
                              param) +

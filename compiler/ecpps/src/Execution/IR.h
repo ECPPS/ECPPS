@@ -165,6 +165,7 @@ namespace ecpps::ir
           struct ConstructorSelection
           {
                const ClassConstructor* constructor{};
+               std::shared_ptr<ClassConstructor> ownedConstructor{};
                std::vector<Expression> arguments{};
           };
           class DefaultMemberInitialiserValidator
@@ -213,6 +214,9 @@ namespace ecpps::ir
 
           void ParseNode(const ast::NodePointer& node);
           void ParseFunctionDeclaration(const ast::FunctionDeclarationNode& node);
+          void ParseFunctionDeclaration(const ast::FunctionSignature& signature, const Location& source);
+          [[nodiscard]] std::optional<std::vector<FunctionScope::Parameter>> ParseFunctionParameters(
+               std::span<const ast::FunctionParameter> parameters);
           void ParseFunctionDefinition(const ast::FunctionDefinitionNode& node);
           [[nodiscard]] bool ParseConstructorDefinition(const ast::FunctionDefinitionNode& node);
           void ParseReturn(const ast::ReturnNode& node);
@@ -228,8 +232,12 @@ namespace ecpps::ir
           void ParseContinueNode(const ast::ContinueNode& node);
           void ParseClassNode(const ast::ClassType& node);
           void ParseTemplateNode(const ast::TemplateNode& node);
+          [[nodiscard]] std::optional<std::vector<TemplateSideTable::Argument>> DeduceFunctionTemplateArguments(
+               const typeSystem::TemplateInfo& info, std::span<const ast::FunctionParameter> parameters,
+               std::span<const Expression> arguments);
           [[nodiscard]] Context::Instantiation ParseTemplateSpecialisation(const ast::NodePointer& declaration,
-                                                                           Scope& scope, bool requireComplete);
+                                                                           Scope& scope, bool requireComplete,
+                                                                           bool declarationOnly = false);
 
           [[nodiscard]] std::vector<std::string> NamespacePathFromContext(void) const;
 
@@ -519,7 +527,8 @@ namespace ecpps::ir
 
           // matching
           MatchingScore MatchFunction(const std::shared_ptr<FunctionScope>& function,
-                                      const std::vector<Expression>& arguments);
+                                      const std::vector<Expression>& arguments,
+                                      std::vector<std::size_t>* argumentCosts = nullptr);
 
           std::size_t _nextLabelIndex{};
 

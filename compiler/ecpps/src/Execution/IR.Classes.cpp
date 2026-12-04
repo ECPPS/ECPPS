@@ -937,7 +937,6 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                }
 
                std::vector<FunctionScope::Parameter> parameters{};
-               parameters.reserve(functionType.parameters.size());
                bool invalidParameters = false;
                for (const auto& parameter : functionType.parameters)
                {
@@ -956,22 +955,26 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                          invalidParameters = true;
                          break;
                     }
-
-                    const auto* parameterType = ParseType(parameter.type);
-                    if (parameterType == nullptr ||
-                        !RequireComplete(parameterType, parameter.type->Source(), "a member function parameter"))
+               }
+               if (invalidParameters) continue;
+               auto parsedParameters = ParseFunctionParameters(functionType.parameters);
+               if (!parsedParameters.has_value())
+               {
+                    report("Could not expand a function parameter pack", functionNameSource);
+                    continue;
+               }
+               parameters = std::move(*parsedParameters);
+               for (const auto& parameter : parameters)
+                    if (!RequireComplete(parameter.type, functionNameSource, "a member function parameter"))
                     {
                          invalidParameters = true;
                          break;
                     }
-                    parameters.emplace_back(parameter.name != nullptr ? parameter.name->ToString(0) : "", parameterType,
-                                            false, parameter.defaultInitialiser != nullptr);
-               }
                if (invalidParameters) continue;
                bool hasDefaultArgument = false;
-               for (std::size_t index = 0; index < parameters.size(); index++)
+               for (const auto& parameter : parameters)
                {
-                    if (parameters[index].hasDefaultArgument)
+                    if (parameter.hasDefaultArgument)
                     {
                          hasDefaultArgument = true;
                     }
@@ -979,7 +982,7 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                     {
                          report("A parameter following a parameter with a default argument must also have a default "
                                 "argument",
-                                functionType.parameters[index].type->Source());
+                                functionNameSource);
                          invalidParameters = true;
                          break;
                     }

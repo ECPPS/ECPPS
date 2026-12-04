@@ -511,12 +511,19 @@ ecpps::ast::TemplateParameter ecpps::ast::AST::ParseTemplateParameter([[maybe_un
      if (Peek().type == TokenType::Keyword && (Peek().AsKeyword() == "typename" || Peek().AsKeyword() == "class"))
      {
           Advance();
-          // TODO: ...
+          const bool isVariadic = IsOperatorToken(Peek(), "...");
+          if (isVariadic) Advance();
           auto identifier = ParseIdentifier(context);
-          // TODO: default value
+          if (IsOperatorToken(Peek(), "..."))
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "A type template parameter pack uses an ellipsis before its identifier", Peek().location));
+               Advance();
+          }
           return TemplateTypeParameter{
                .name = std::move(identifier),
                .defaultValue = nullptr,
+               .isVariadic = isVariadic,
           };
      }
      // TODO: C++ed8
@@ -2310,6 +2317,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
 {
      auto currentToken = this->Peek();
      auto source = currentToken.location;
+     NodePointer expression = nullptr;
 
      if (currentToken.type == TokenType::Keyword) // NOLINT
      {
@@ -2366,7 +2374,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                               Peek().location));
                     return nullptr;
                }
-               auto expression = ParseExpression(context);
+               auto operand = ParseExpression(context);
                if (!Match(TokenType::RightParenthesis))
                {
                     this->_diagnostics.get().diagnosticsList.push_back(
@@ -2375,13 +2383,12 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                               Peek().location));
                     return nullptr;
                }
-               return std::unique_ptr<CastNode, ASTDeleter>(
-                    new (context) CastNode(std::move(expression), std::move(typeId.value), type, source));
+               expression = std::unique_ptr<CastNode, ASTDeleter>(
+                    new (context) CastNode(std::move(operand), std::move(typeId.value), type, source));
           }
      }
 
-     NodePointer expression = nullptr;
-     if (currentToken.type == TokenType::Keyword &&
+     if (expression == nullptr && currentToken.type == TokenType::Keyword &&
          std::ranges::contains(SimpleTypes, std::get<InternedString>(currentToken.value).View()))
      {
           std::vector<InternedString> typeWords;
@@ -2395,7 +2402,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
           expression = std::unique_ptr<BasicType, ASTDeleter>(
                new (context) BasicType(CombineTypeWords(typeWords, context), source, false, false));
      }
-     else
+     else if (expression == nullptr)
      {
           expression = ParsePrimaryExpression(context);
      }
@@ -2478,7 +2485,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                {
                     Advance();
                     if (Match(TokenType::RightParenthesis)) break;
-                    argumentList.Push(ParseAssignmentExpression(context));
+                    argumentList.Push(ParseInitialiserClause(context));
                     if (AtEnd() || Match(TokenType::RightParenthesis)) break;
                     const auto& token = Peek();
                     if (token.type == TokenType::Operator && std::get<InternedString>(token.value) == ",") continue;
@@ -3300,6 +3307,12 @@ ecpps::ast::FunctionParameter ecpps::ast::AST::ParseFunctionParameter(ASTContext
      auto typeId = ParseTypeId(context);
      if (typeId.value == nullptr) return parameter;
      parameter.type = std::move(typeId.value);
+
+     if (IsOperatorToken(Peek(), "..."))
+     {
+          Advance();
+          parameter.isParameterPack = true;
+     }
 
      if (Peek().type == TokenType::Identifier) parameter.name = ParseIdentifier(context);
 

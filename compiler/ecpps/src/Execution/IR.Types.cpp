@@ -19,6 +19,7 @@
 #include "../Parsing/ASTs/Type.h"
 #include "../TypeSystem/ArithmeticTypes.h"
 #include "../TypeSystem/ClassType.h"
+#include "../TypeSystem/CompoundTypes.h"
 #include "Constexpr.h"
 #include "Context.h"
 #include "Execution/Diagnostics.h"
@@ -83,6 +84,11 @@ ecpps::ir::TypeRequest ecpps::ir::IR::ResolvedTypeToRequest(typeSystem::Nonownin
                .kind = TypeKind::Compound,
                .qualifiers = cv,
                .data = PointerRequest{.elementType = pointer->BaseType()},
+          };
+     if (const auto* array = type->CastTo<typeSystem::ArrayType>())
+          return {
+               .kind = TypeKind::Compound,
+               .data = BoundedArrayRequest{.elementType = array->ElementType(), .size = array->ElementCount()},
           };
      if (const auto* reference = type->CastTo<typeSystem::ReferenceType>())
           return {
@@ -252,13 +258,19 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
           const auto baseTypeRequest = TypeASTToRequest(referenceType->BaseType(), false);
           const auto* baseType = typeContext.Get(baseTypeRequest);
           if (baseType == nullptr) return ErrorRequest();
+          auto referenceKind = referenceType->GetKind() == ast::ReferenceType::Kind::LValue
+                                    ? typeSystem::ReferenceType::Kind::LValue
+                                    : typeSystem::ReferenceType::Kind::RValue;
+          if (const auto* existingReference = baseType->CastTo<typeSystem::ReferenceType>())
+          {
+               referenceKind = existingReference->GetKind() == typeSystem::ReferenceType::Kind::LValue ||
+                                         referenceKind == typeSystem::ReferenceType::Kind::LValue
+                                    ? typeSystem::ReferenceType::Kind::LValue
+                                    : typeSystem::ReferenceType::Kind::RValue;
+               baseType = existingReference->BaseType();
+          }
           request.kind = TypeKind::Compound;
-          request.data = ReferenceRequest{
-               .elementType = baseType,
-               .kind = referenceType->GetKind() == ast::ReferenceType::Kind::LValue
-                            ? typeSystem::ReferenceType::Kind::LValue
-                            : typeSystem::ReferenceType::Kind::RValue,
-          };
+          request.data = ReferenceRequest{.elementType = baseType, .kind = referenceKind};
           return request;
      }
      if (const auto* qualifiedType = dynamic_cast<const ast::QualifiedType*>(base); qualifiedType != nullptr)

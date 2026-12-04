@@ -186,12 +186,14 @@ namespace ecpps::ast
           NodePointer type{};
           NodePointer name{};
           NodePointer defaultInitialiser{};
+          bool isParameterPack = false;
      };
      struct TemplateTypeParameter
      {
-          // TODO: NodePointer constraint; bool isVariadic;
+          // TODO: NodePointer constraint;
           NodePointer name;
           NodePointer defaultValue;
+          bool isVariadic = false;
      };
      using TemplateParameter = std::variant<FunctionParameter,
                                             TemplateTypeParameter>; // TODO: [C++ed8] type-tt-parameter,

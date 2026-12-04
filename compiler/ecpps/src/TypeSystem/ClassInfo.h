@@ -16,7 +16,7 @@ namespace ecpps::typeSystem
 {
      enum struct ClassId : std::uint32_t;
 
-     constexpr ClassId InvalidClassId = std::numeric_limits<ClassId>::max();
+     constexpr ClassId InvalidClassId = static_cast<ClassId>(std::numeric_limits<std::uint32_t>::max());
 
      enum struct ScopeKind : std::uint_fast8_t
      {
