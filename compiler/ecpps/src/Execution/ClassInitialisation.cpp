@@ -2011,16 +2011,16 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
 
           const ast::Declarator* functionDeclarator = &member;
           while (functionDeclarator->nested != nullptr) functionDeclarator = functionDeclarator->nested.get();
-          const ast::ParametersAndQualifiers* functionType = nullptr;
-          for (const auto& suffix : functionDeclarator->suffixes)
-               if (const auto* parameters = std::get_if<ast::ParametersAndQualifiers>(&suffix))
-               {
-                    functionType = parameters;
-                    break;
-               }
-          if (functionType == nullptr) continue;
+          auto parametersView = functionDeclarator->suffixes |
+                                std::views::filter(
+                                     [](const auto& suffix)
+                                     {
+                                          return std::holds_alternative<ast::ParametersAndQualifiers>(suffix);
+                                     });
+          if (parametersView.empty()) continue;
+          const auto& functionType = std::get<ast::ParametersAndQualifiers>(parametersView.front());
 
-          const auto deduced = DeduceFunctionTemplateArguments(templated, functionType->parameters, arguments);
+          const auto deduced = DeduceFunctionTemplateArguments(templated, functionType.parameters, arguments);
           if (!deduced.has_value()) continue;
           const auto result =
                this->GetContext().TryInstantiate(templated, *deduced, Context::InstantiationMode::DeclarationOnly);
