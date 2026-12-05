@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -97,7 +98,7 @@ struct StringHash : std::hash<std::string_view>
 {
      using is_transparent = void;
 };
-struct StringEqual : std::equal_to<std::string_view>
+struct StringEqual : std::equal_to<>
 {
      using is_transparent = void;
 };
