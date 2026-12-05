@@ -66,10 +66,10 @@ def find_build_dir(repo_root: Path) -> Path:
     return candidates[0]
 
 
-def find_translation_units(repo_root: Path) -> list[Path]:
+def find_cpp_files(repo_root: Path) -> list[Path]:
     result = run_command(
         ["git", "-C", str(repo_root), "ls-files", "-z",
-         "--", "*.cpp", "*.cxx", "*.cc", "*.ixx"]
+         "--", "*.c", "*.cpp", "*.h", "*.hpp", "*.cxx", "*.cc", "*.ixx"]
     )
 
     if result.returncode != 0:
@@ -167,14 +167,14 @@ def main() -> int:
     try:
         report_file.parent.mkdir(parents=True, exist_ok=True)
 
-        translation_units = find_translation_units(repo_root)
+        cpp_files = find_cpp_files(repo_root)
 
     except (OSError, RuntimeError) as error:
         print(error, file=sys.stderr)
         return 1
 
-    if not translation_units:
-        print("No tracked C++ translation units found.", file=sys.stderr)
+    if not cpp_files:
+        print("No tracked C/C++ files found.", file=sys.stderr)
         return 2
 
     version = run_command(["clang-format", "--version"])
@@ -183,7 +183,7 @@ def main() -> int:
         print("Could not determine clang-format version.", file=sys.stderr)
         return 1
 
-    print(f"Found {len(translation_units)} translation units.")
+    print(f"Found {len(cpp_files)} C/C++ files.")
     print(f"Using {jobs} parallel workers.")
 
     failed = 0
@@ -194,7 +194,7 @@ def main() -> int:
                 "clang-format report\n"
                 f"Version: {version.stdout.strip()}\n"
                 f"Build directory: {build_dir}\n"
-                f"Translation units: {len(translation_units)}\n"
+                f"C/C++ files: {len(cpp_files)}\n"
                 f"Parallel jobs: {jobs}\n\n"
             )
 
@@ -204,9 +204,9 @@ def main() -> int:
 
                 results = executor.map(
                     analyze_file,
-                    translation_units,
-                    [repo_root] * len(translation_units),
-                    [build_dir] * len(translation_units),
+                    cpp_files,
+                    [repo_root] * len(cpp_files),
+                    [build_dir] * len(cpp_files),
                 )
 
                 for _, status, output in results:
@@ -218,7 +218,7 @@ def main() -> int:
                     report.flush()
 
             report.write(
-                f"\nSummary: {len(translation_units)} translation units "
+                f"\nSummary: {len(cpp_files)} C/C++ files "
                 f"processed; {failed} clang-format invocations returned "
                 f"nonzero.\n"
                 f"Full output: {report_file}\n"
@@ -229,8 +229,8 @@ def main() -> int:
         return 1
 
     print(
-        f"Wrote clang-format output for {len(translation_units)} "
-        f"translation units to {report_file} "
+        f"Wrote clang-format output for {len(cpp_files)} "
+        f"C/C++ files to {report_file} "
         f"({failed} nonzero invocations)."
     )
 
