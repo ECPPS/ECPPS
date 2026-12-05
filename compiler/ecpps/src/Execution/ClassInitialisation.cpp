@@ -2157,11 +2157,11 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           return std::nullopt;
      }
      ConstructorSelection selection;
-     const auto selectedTemplate = std::ranges::find_if(templateCandidates,
-                                                        [selected](const auto& candidate)
-                                                        {
-                                                             return &candidate == selected;
-                                                        });
+     const auto selectedTemplate = std::ranges::find(templateCandidates, selected,
+                                                     [](const auto& candidate)
+                                                     {
+                                                          return &candidate;
+                                                     });
      if (selectedTemplate != templateCandidates.end())
           selection.ownedConstructor = std::make_unique<ClassConstructor>(std::move(*selectedTemplate));
      selection.constructor = selection.ownedConstructor != nullptr ? selection.ownedConstructor.get() : selected;
