@@ -185,22 +185,20 @@ static bool DeducePartialOrderingType(const ecpps::ast::Node& pattern, const ecp
               templateId->Arguments().size() != actual->Arguments().size() ||
               (!topLevel && std::pair{patternConst, patternVolatile} != std::pair{argumentConst, argumentVolatile}))
                return false;
-          for (const auto index : std::views::iota(0uz, templateId->Arguments().size()))
-          {
-               const auto& patternArgument = templateId->Arguments()[index];
-               const auto& actualArgument = actual->Arguments()[index];
-               if (patternArgument == nullptr || actualArgument == nullptr) return false;
-               if (const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(patternArgument.get());
-                   identifier != nullptr && parameters.values.contains(std::string{identifier->Value().View()}))
-                    continue;
-               if (IsTemplateTypeArgument(*patternArgument) &&
-                   !DeducePartialOrderingType(*patternArgument, *actualArgument, parameters))
-                    return false;
-               if (!IsTemplateTypeArgument(*patternArgument) &&
-                   patternArgument->ToString(0) != actualArgument->ToString(0))
-                    return false;
-          }
-          return true;
+
+          return std::ranges::all_of(
+               std::views::zip(templateId->Arguments(), actual->Arguments()),
+               [&parameters](const auto& node)
+               {
+                    const auto& [patternArgument, actualArgument] = node;
+                    if (patternArgument == nullptr || actualArgument == nullptr) return false;
+                    if (const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(patternArgument.get());
+                        identifier != nullptr && parameters.values.contains(std::string{identifier->Value().View()}))
+                         return true;
+                    if (IsTemplateTypeArgument(*patternArgument))
+                         return DeducePartialOrderingType(*patternArgument, *actualArgument, parameters);
+                    return patternArgument->ToString(0) != actualArgument->ToString(0);
+               });
      }
      if (dynamic_cast<const ecpps::ast::QualifiedType*>(&pattern) != nullptr)
           return pattern.ToString(0) == argument.ToString(0);
