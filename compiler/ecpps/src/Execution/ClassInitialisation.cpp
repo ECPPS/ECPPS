@@ -26,6 +26,7 @@
 #include "Shared/BumpAllocator.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
+#include "Shared/RangeCompat.h"
 #include "TypeSystem/ClassInfo.h"
 
 using ecpps::Expression;
@@ -1988,9 +1989,6 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
 
      const auto& templateInfos = GetTypeContext().Templates();
      std::vector<ClassConstructor> templateCandidates{};
-     std::vector<const ClassConstructor*> candidates{};
-     candidates.reserve(classIr->second.constructors.size());
-     for (const auto& candidate : classIr->second.constructors) candidates.push_back(&candidate);
 
      const auto& templateDefinitions = this->GetContext().templateTable->definitionScopes;
      for (const auto& templated : templateInfos)
@@ -2037,8 +2035,17 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
                .isExplicit = (*function)->isExplicit,
           });
      }
-     candidates.reserve(candidates.size() + templateCandidates.size());
-     for (const auto& candidate : templateCandidates) candidates.push_back(&candidate);
+     std::vector<const ClassConstructor*> candidates{};
+     candidates.reserve(classIr->second.constructors.size() + templateCandidates.size());
+
+     const auto addressOf = std::views::transform(
+          [](const auto& candidate)
+          {
+               return &candidate;
+          });
+
+     ecpps::detail::AppendRange(candidates, classIr->second.constructors | addressOf);
+     ecpps::detail::AppendRange(candidates, templateCandidates | addressOf);
 
      const ClassConstructor* selected = nullptr;
      std::vector<const ClassConstructor*> bestCandidates{};
