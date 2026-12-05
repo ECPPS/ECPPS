@@ -10,7 +10,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <queue>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -94,10 +93,19 @@ static const std::vector<ecpps::ast::FunctionParameter>* FunctionTemplateParamet
      return nullptr;
 }
 
+struct StringHash : std::hash<std::string_view>
+{
+     using is_transparent = void;
+};
+struct StringEqual : std::equal_to<std::string_view>
+{
+     using is_transparent = void;
+};
+
 struct TemplateParameterNames
 {
-     std::unordered_set<std::string> types{};
-     std::unordered_set<std::string> values{};
+     std::unordered_set<std::string, StringHash, StringEqual> types{};
+     std::unordered_set<std::string, StringHash, StringEqual> values{};
 };
 
 static TemplateParameterNames FunctionTemplateParameterNames(const ecpps::ast::TemplateNode& node)
@@ -193,7 +201,7 @@ static bool DeducePartialOrderingType(const ecpps::ast::Node& pattern, const ecp
                     const auto& [patternArgument, actualArgument] = node;
                     if (patternArgument == nullptr || actualArgument == nullptr) return false;
                     if (const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(patternArgument.get());
-                        identifier != nullptr && parameters.values.contains(std::string{identifier->Value().View()}))
+                        identifier != nullptr && parameters.values.contains(identifier->Value().View()))
                          return true;
                     if (IsTemplateTypeArgument(*patternArgument))
                          return DeducePartialOrderingType(*patternArgument, *actualArgument, parameters);
