@@ -315,15 +315,17 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
 
 void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode& node)
 {
-     std::vector<FunctionScope::Parameter> parameters{};
-     const auto& astParams = node.Signature().parameters.parameters;
-     parameters.reserve(astParams.size());
-     for (const auto& param : astParams)
-     {
-          parameters.emplace_back(param.name ? param.name->ToString(0) : "", ParseType(param.type), false);
-     }
+     ParseFunctionDeclaration(node.Signature(), node.Source());
+}
 
-     const auto* returnType = this->ParseType(node.Signature().type);
+void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signature, const Location& source)
+{
+     const auto& astParams = signature.parameters.parameters;
+     auto parsedParameters = ParseFunctionParameters(astParams);
+     if (!parsedParameters.has_value()) return;
+     auto parameters = std::move(*parsedParameters);
+
+     const auto* returnType = this->ParseType(signature.type);
      if (returnType == nullptr || std::ranges::any_of(parameters,
                                                       [](const FunctionScope::Parameter& parameter)
                                                       {
@@ -331,18 +333,18 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
                                                       }))
           return; // TODO: Fallback to int, and maybe eventually guess the type?
 
-     if (const auto error = ValidateNonMemberOperatorFunction(node.Signature(), parameters); error.has_value())
+     if (const auto error = ValidateNonMemberOperatorFunction(signature, parameters); error.has_value())
      {
-          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          *error, node.Source()));
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(*error, source));
           return;
      }
 
      abi::Linkage linkage = abi::Linkage::External;
-     if (node.Signature().externOptional.has_value())
+     if (signature.externOptional.has_value())
      {
           const std::string_view languageLinkage =
-               node.Signature().externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
+               signature.externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
           if (languageLinkage == "C")
           {
                linkage = abi::Linkage::CLinkage;
@@ -351,11 +353,10 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
           {
                DiagnosticSink::Report(this->GetContext(),
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                                           "Invalid language linkage specification", node.Source()));
+                                           "Invalid language linkage specification", source));
           }
      }
-     else if (node.Signature().isInline ||
-              node.Signature().constexprSpecifier != ast::ConstantExpressionSpecifier::None)
+     else if (signature.isInline || signature.constexprSpecifier != ast::ConstantExpressionSpecifier::None)
      {
           linkage = ecpps::abi::Linkage::Internal;
      }
@@ -364,7 +365,7 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
      bool isDllImportExport{};
      std::string dllImportName{};
 
-     for (const auto& attribute : node.Signature().attributes)
+     for (const auto& attribute : signature.attributes)
      {
           if (attribute->Name() == "dllexport" || attribute->Name() == "dllimport")
           {
@@ -381,24 +382,24 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
      }
      const auto namespacePath = NamespacePathFromContext();
 
-     const std::string name = node.Signature().name == nullptr ? "__unknown_func" : node.Signature().name->ToString(0);
+     const std::string name = signature.name == nullptr ? "__unknown_func" : signature.name->ToString(0);
      std::shared_ptr<FunctionScope> functionScope{
           MakeFunctionScope()
                .Name(name)
                .ReturnType(returnType)
-               .CallingConvention(node.Signature().callingConvention)
+               .CallingConvention(signature.callingConvention)
                .Linkage(linkage)
                .IsDllImportExport(isDllImportExport)
                .DllImportName(dllImportName)
-               .IsExtern(node.Signature().isExtern)
-               .IsFriend(node.Signature().isFriend)
-               .IsInline(node.Signature().isInline)
-               .IsStatic(false) // TODO: node.Signature().isStatic
-               .ConstexprSpecifier(node.Signature().constexprSpecifier == ast::ConstantExpressionSpecifier::Constexpr
+               .IsExtern(signature.isExtern)
+               .IsFriend(signature.isFriend)
+               .IsInline(signature.isInline)
+               .IsStatic(false) // TODO: static
+               .ConstexprSpecifier(signature.constexprSpecifier == ast::ConstantExpressionSpecifier::Constexpr
                                         ? ecpps::ir::ConstexprType::Constexpr
                                         : ecpps::ir::ConstexprType::None)
                .Parameters(parameters)
-               .Source(node.Source())
+               .Source(source)
                .NamespacePath(namespacePath)
                .Build()};
      functionScope->parameters = parameters;
@@ -411,7 +412,107 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
           DiagnosticSink::Report(
                this->GetContext(),
                diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                    "Function declaration has a different return type from its previous declaration", node.Source()));
+                    "Function declaration has a different return type from its previous declaration", source));
+}
+
+std::optional<std::vector<ecpps::ir::FunctionScope::Parameter>> ecpps::ir::IR::ParseFunctionParameters(
+     const std::span<const ast::FunctionParameter> parameters)
+{
+     std::vector<FunctionScope::Parameter> result{};
+     result.reserve(parameters.size());
+
+     const auto defaultArgument = [this](const ast::FunctionParameter& parameter)
+     {
+          const auto& owner = this->GetContext().astOwner;
+          return parameter.defaultInitialiser != nullptr && owner != nullptr
+                      ? std::shared_ptr<const ast::NodePointer>{owner, std::addressof(parameter.defaultInitialiser)}
+                      : std::shared_ptr<const ast::NodePointer>{};
+     };
+
+     const auto collectPackNames = [&](const auto& self, const ast::Node& type, std::vector<std::string>& names) -> void
+     {
+          const auto addName = [&](const InternedString value)
+          {
+               const auto name = std::string{value.View()};
+               const bool packExists =
+                    std::ranges::any_of(this->GetContext().contextSequence | std::views::reverse,
+                                        [&](const ContextPointer& context)
+                                        {
+                                             return context->GetScope().typeAliasPacks.contains(name);
+                                        });
+               if (packExists && std::ranges::find(names, name) == names.end()) names.push_back(name);
+          };
+
+          if (const auto* basic = dynamic_cast<const ast::BasicType*>(&type)) addName(basic->Value());
+          else if (const auto* classType = dynamic_cast<const ast::ClassType*>(&type))
+               addName(classType->Value());
+          else if (const auto* pointer = dynamic_cast<const ast::PointerType*>(&type))
+               self(self, *pointer->BaseType(), names);
+          else if (const auto* reference = dynamic_cast<const ast::ReferenceType*>(&type))
+               self(self, *reference->BaseType(), names);
+          else if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(&type))
+          {
+               for (const auto& argument : templateId->Arguments())
+                    if (argument != nullptr) self(self, *argument, names);
+          }
+          else if (const auto* qualified = dynamic_cast<const ast::QualifiedType*>(&type))
+          {
+               for (const auto& section : qualified->Sections())
+                    if (section.node != nullptr) self(self, *section.node, names);
+               if (qualified->UnqualifiedType() != nullptr) self(self, *qualified->UnqualifiedType(), names);
+          }
+     };
+
+     for (const auto& parameter : parameters)
+     {
+          if (parameter.type == nullptr) return std::nullopt;
+          std::vector<std::string> packNames{};
+          collectPackNames(collectPackNames, *parameter.type, packNames);
+          if (!parameter.isParameterPack)
+          {
+               if (!packNames.empty()) return std::nullopt;
+               const auto* type = ParseType(parameter.type);
+               if (type == nullptr) return std::nullopt;
+               result.emplace_back(parameter.name != nullptr ? parameter.name->ToString(0) : "", type, false,
+                                   parameter.defaultInitialiser != nullptr, defaultArgument(parameter));
+               continue;
+          }
+
+          if (packNames.empty()) return std::nullopt;
+          std::optional<std::size_t> packSize{};
+          std::vector<const std::vector<typeSystem::NonowningTypePointer>*> packs{};
+          for (const auto& name : packNames)
+          {
+               const std::vector<typeSystem::NonowningTypePointer>* pack{};
+               for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+                    if (const auto found = context->GetScope().typeAliasPacks.find(name);
+                        found != context->GetScope().typeAliasPacks.end())
+                    {
+                         pack = &found->second;
+                         break;
+                    }
+               if (pack == nullptr || (packSize.has_value() && *packSize != pack->size())) return std::nullopt;
+               packSize = pack->size();
+               packs.push_back(pack);
+          }
+
+          for (const auto elementIndex : std::views::iota(0uz, packSize.value_or(0)))
+          {
+               auto elementScope = std::make_shared<NamespaceScope>("__ecpps_pack_element");
+               elementScope->parentScope = &this->GetContext().contextSequence.back()->GetScope();
+               for (const auto packIndex : std::views::iota(0uz, packNames.size()))
+                    elementScope->typeAliases.emplace(packNames[packIndex], (*packs[packIndex])[elementIndex]);
+
+               Context elementContext = this->GetContext();
+               elementContext.contextSequence.push_back(std::make_shared<NamespaceContext>(elementScope.get()));
+               IR elementIR{&elementContext};
+               const auto* type = elementIR.ParseType(parameter.type);
+               if (type == nullptr) return std::nullopt;
+               result.emplace_back(parameter.name != nullptr ? parameter.name->ToString(0) : "", type, false,
+                                   parameter.defaultInitialiser != nullptr, defaultArgument(parameter));
+          }
+     }
+     return result;
 }
 
 bool ecpps::ir::IR::ParseConstructorDefinition(const ast::FunctionDefinitionNode& node)
@@ -560,12 +661,9 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 {
      if (ParseConstructorDefinition(node)) return;
 
-     std::vector<FunctionScope::Parameter> parameters{};
-     parameters.reserve(node.Signature().parameters.parameters.size());
-     for (const auto& param : node.Signature().parameters.parameters)
-     {
-          parameters.emplace_back(param.name ? param.name->ToString(0) : "", ParseType(param.type), false);
-     }
+     auto parsedParameters = ParseFunctionParameters(node.Signature().parameters.parameters);
+     if (!parsedParameters.has_value()) return;
+     auto parameters = std::move(*parsedParameters);
      if (parameters.size() == 1 && *parameters.at(0).type == typeSystem::g_void.get()) parameters.clear();
 
      for (const auto& param : parameters)

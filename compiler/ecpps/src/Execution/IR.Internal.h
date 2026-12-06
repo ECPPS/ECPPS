@@ -62,13 +62,25 @@ namespace ecpps::ir::detail
           {
                MatchingScore argumentScore;
                std::size_t objectQualificationPenalty{};
+               std::vector<std::size_t> argumentCosts{};
                std::shared_ptr<FunctionScope> function;
           };
 
           bool operator()(const Candidate& a, const Candidate& b) const
           {
                if (a.argumentScore != b.argumentScore) return a.argumentScore < b.argumentScore;
-               return a.objectQualificationPenalty > b.objectQualificationPenalty;
+               if (a.objectQualificationPenalty != b.objectQualificationPenalty)
+                    return a.objectQualificationPenalty > b.objectQualificationPenalty;
+               const bool aIsTemplate = a.function->templateId != typeSystem::InvalidTemplateId;
+               const bool bIsTemplate = b.function->templateId != typeSystem::InvalidTemplateId;
+               return aIsTemplate && !bIsTemplate;
+          }
+          [[nodiscard]] bool SameRank(const Candidate& a, const Candidate& b) const noexcept
+          {
+               return a.argumentScore == b.argumentScore &&
+                      a.objectQualificationPenalty == b.objectQualificationPenalty &&
+                      (a.function->templateId != typeSystem::InvalidTemplateId) ==
+                           (b.function->templateId != typeSystem::InvalidTemplateId);
           }
      };
      [[nodiscard]] CandidateFailureInfo AnalyseCandidateFailure(const std::shared_ptr<FunctionScope>& /*function*/,

@@ -26,6 +26,7 @@
 #include "Shared/BumpAllocator.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
+#include "Shared/RangeCompat.h"
 #include "TypeSystem/ClassInfo.h"
 
 using ecpps::Expression;
@@ -1986,20 +1987,80 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           return std::nullopt;
      }
 
+     const auto& templateInfos = GetTypeContext().Templates();
+     std::vector<ClassConstructor> templateCandidates{};
+
+     const auto& templateDefinitions = this->GetContext().templateTable->definitionScopes;
+     for (const auto& templated : templateInfos)
+     {
+          if (templated.syntax == nullptr) continue;
+          const auto definition = templateDefinitions.find(templated.id);
+          if (definition == templateDefinitions.end() || definition->second.empty() ||
+              &definition->second.back()->GetScope() != classIr->second.scope)
+               continue;
+
+          const auto* declaration =
+               dynamic_cast<const ast::MemberDeclarationNode*>(templated.syntax->Declaration().get());
+          if (declaration == nullptr || declaration->Specifiers().definingTypeSpecifier != nullptr ||
+              declaration->Declarators().size() != 1)
+               continue;
+
+          const auto& member = declaration->Declarators().front();
+          const auto* name = detail::DeclaratorIdentifier(member);
+          if (name == nullptr || name->Value().View() != info.name) continue;
+
+          const ast::Declarator* functionDeclarator = &member;
+          while (functionDeclarator->nested != nullptr) functionDeclarator = functionDeclarator->nested.get();
+          auto parametersView = functionDeclarator->suffixes |
+                                std::views::filter(
+                                     [](const auto& suffix)
+                                     {
+                                          return std::holds_alternative<ast::ParametersAndQualifiers>(suffix);
+                                     });
+          if (parametersView.empty()) continue;
+          const auto& functionType = std::get<ast::ParametersAndQualifiers>(parametersView.front());
+
+          const auto deduced = DeduceFunctionTemplateArguments(templated, functionType.parameters, arguments);
+          if (!deduced.has_value()) continue;
+          const auto result =
+               this->GetContext().TryInstantiate(templated, *deduced, Context::InstantiationMode::DeclarationOnly);
+          const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+          if (function == nullptr || *function == nullptr) continue;
+
+          templateCandidates.push_back(ClassConstructor{
+               .parameters = (*function)->parameters,
+               .function = *function,
+               .access = (*function)->memberAccess,
+               .bodyKind = member.functionBody,
+               .isExplicit = (*function)->isExplicit,
+          });
+     }
+     std::vector<const ClassConstructor*> candidates{};
+     candidates.reserve(classIr->second.constructors.size() + templateCandidates.size());
+
+     const auto addressOf = std::views::transform(
+          [](const auto& candidate)
+          {
+               return &candidate;
+          });
+
+     ecpps::detail::AppendRange(candidates, classIr->second.constructors | addressOf);
+     ecpps::detail::AppendRange(candidates, templateCandidates | addressOf);
+
      const ClassConstructor* selected = nullptr;
      std::vector<const ClassConstructor*> bestCandidates{};
      std::size_t bestScore = std::numeric_limits<std::size_t>::max();
      bool ambiguous = false;
-     for (const auto& candidate : classIr->second.constructors)
+     for (const auto* candidate : candidates)
      {
-          if (IsIgnoredDeletedMoveConstructor(candidate)) continue;
-          if (!allowExplicit && candidate.isExplicit) continue;
-          if (candidate.parameters.size() != arguments.size()) continue;
+          if (IsIgnoredDeletedMoveConstructor(*candidate)) continue;
+          if (!allowExplicit && candidate->isExplicit) continue;
+          if (candidate->parameters.size() != arguments.size()) continue;
           std::size_t score = 0;
           bool viable = true;
           for (std::size_t index = 0; index < arguments.size(); index++)
           {
-               const auto conversionCost = ConstructorArgumentCost(candidate.parameters[index].type, arguments[index]);
+               const auto conversionCost = ConstructorArgumentCost(candidate->parameters[index].type, arguments[index]);
                if (!conversionCost.has_value())
                {
                     viable = false;
@@ -2010,15 +2071,30 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           if (!viable) continue;
           if (score < bestScore)
           {
-               selected = &candidate;
+               selected = candidate;
                bestScore = score;
                ambiguous = false;
-               bestCandidates.assign(1, &candidate);
+               bestCandidates.assign(1, candidate);
           }
           else if (score == bestScore)
           {
-               ambiguous = true;
-               bestCandidates.push_back(&candidate);
+               const bool candidateIsTemplate =
+                    candidate->function != nullptr && candidate->function->templateId != typeSystem::InvalidTemplateId;
+               const bool selectedIsTemplate = selected != nullptr && selected->function != nullptr &&
+                                               selected->function->templateId != typeSystem::InvalidTemplateId;
+               if (selectedIsTemplate && !candidateIsTemplate)
+               {
+                    selected = candidate;
+                    ambiguous = false;
+                    bestCandidates.assign(1, candidate);
+               }
+               else if (candidateIsTemplate && !selectedIsTemplate)
+                    continue;
+               else
+               {
+                    ambiguous = true;
+                    bestCandidates.push_back(candidate);
+               }
           }
      }
 
@@ -2088,7 +2164,14 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           return std::nullopt;
      }
      ConstructorSelection selection;
-     selection.constructor = selected;
+     const auto selectedTemplate = std::ranges::find(templateCandidates, selected,
+                                                     [](const auto& candidate)
+                                                     {
+                                                          return &candidate;
+                                                     });
+     if (selectedTemplate != templateCandidates.end())
+          selection.ownedConstructor = std::make_unique<ClassConstructor>(std::move(*selectedTemplate));
+     selection.constructor = selection.ownedConstructor != nullptr ? selection.ownedConstructor.get() : selected;
      selection.arguments = std::move(arguments);
      return selection;
 }
@@ -2124,6 +2207,25 @@ void ecpps::ir::IR::InitialiseClassWithConstructors(typeSystem::NonowningTypePoi
                                      initialisationType == ast::InitialisationType::EqualInitialiser;
      auto selection = SelectConstructor(info, std::move(*arguments), source, !copyInitialisation);
      if (!selection.has_value()) return;
+
+     if (selection->constructor->function != nullptr &&
+         selection->constructor->function->templateId != typeSystem::InvalidTemplateId)
+     {
+          const auto& function = selection->constructor->function;
+          const auto& specialisations = this->GetContext().templateTable->specialisations;
+          const auto specialisation = std::ranges::find_if(
+               specialisations,
+               [&](const auto& entry)
+               {
+                    const auto* result = std::get_if<std::shared_ptr<FunctionScope>>(&entry.result);
+                    return entry.templateId == function->templateId && result != nullptr && *result == function;
+               });
+          if (specialisation == specialisations.end()) return;
+          const auto instantiated =
+               this->GetContext().TryInstantiate(GetTypeContext().Template(function->templateId),
+                                                 specialisation->arguments, Context::InstantiationMode::Definition);
+          if (std::holds_alternative<std::monostate>(instantiated)) return;
+     }
 
      if (listInitialisation)
           for (std::size_t index = 0; index < selection->arguments.size(); index++)
