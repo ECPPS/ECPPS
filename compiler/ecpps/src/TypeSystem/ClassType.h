@@ -82,4 +82,5 @@ namespace ecpps::typeSystem
      {
           return t != nullptr && t->CastTo<ClassType>() != nullptr;
      }
+
 } // namespace ecpps::typeSystem

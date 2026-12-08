@@ -9,6 +9,7 @@
 #include <string>
 #include "../Execution/Entities.h"
 #include "RuntimeAssert.h"
+#include "TypeSystem/ArithmeticTypes.h"
 
 namespace ecpps::typeSystem
 {
@@ -222,10 +223,11 @@ namespace ecpps::typeSystem
      TraitCheckerFunction(Scalar);
      TraitCheckerFunction(Array);
      TraitCheckerFunction(Object);
+     TraitCheckerFunction(StrongEnumType)
 
 #undef TraitCheckerFunction
 
-     struct TypePointerHash
+          struct TypePointerHash
      {
           using is_transparent = void;
 

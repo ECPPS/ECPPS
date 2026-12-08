@@ -109,6 +109,50 @@ namespace ecpps::typeSystem
           [[nodiscard]] std::size_t Width(void) const noexcept final;
      };
 
+     class StrongEnumType final : public QualifiedType
+     {
+     public:
+          [[nodiscard]] std::size_t Size(void) const noexcept override
+          {
+               return _internal.Size();
+          }
+
+          [[nodiscard]] std::size_t Alignment(void) const noexcept override
+          {
+               return _internal.Alignment();
+          }
+
+          [[nodiscard]] std::string RawName(void) const override
+          {
+               return _name;
+          }
+
+          [[nodiscard]] ConversionSequence CompareTo(
+               [[maybe_unused]] NonowningTypePointer other) const noexcept override
+          {
+               return ConversionSequence{std::nullopt};
+          }
+
+          [[nodiscard]] TypeTraits Traits(void) const noexcept final
+          {
+               return TypeTraits{
+                    TypeTraitEnum::TriviallyCopyable,
+                    TypeTraitEnum::ImplicitLifetime,
+                    TypeTraitEnum::Scalar,
+                    TypeTraitEnum::Object,
+               };
+          }
+
+          [[nodiscard]] NonowningTypePointer CommonWith([[maybe_unused]] NonowningTypePointer other) const final
+          {
+               return nullptr;
+          }
+
+     private:
+          std::string _name;
+          IntegralType _internal;
+     };
+
      class PointerType final : public QualifiedType
      {
      public:
