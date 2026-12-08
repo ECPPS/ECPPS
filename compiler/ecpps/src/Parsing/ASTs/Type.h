@@ -1,6 +1,11 @@
 #pragma once
+#include <cstddef>
+#include <format>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include "../AST.h"
 #include "General.h"
@@ -249,6 +254,99 @@ namespace ecpps::ast
 
      private:
           std::vector<NodePointer> _memberSpecifiers;
+     };
+
+     enum struct EnumTypeKind : std::uint8_t
+     {
+          Raw,
+          Class,
+          Struct,
+     };
+
+     struct EnumMember
+     {
+          std::string name;
+          std::string value;
+     };
+
+     class EnumType final : public Node
+     {
+     public:
+          EnumType(InternedString name, std::vector<EnumMember> enumMembers, NodePointer baseType,
+                   EnumTypeKind typeKind, Location location)
+              : Node(location), _name(name), _enumMembers(std::move(enumMembers)), _baseType(std::move(baseType)),
+                _typeKind(typeKind)
+          {
+          }
+
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               std::string indentString;
+
+               for (std::size_t i = 0; i < indent; i++)
+               {
+                    indentString += ' ';
+               }
+
+               auto enumTypeKindString = std::invoke(
+                    [&] -> std::string_view
+                    {
+                         switch (_typeKind)
+                         {
+                         case ecpps::ast::EnumTypeKind::Raw: return "";
+                         case ecpps::ast::EnumTypeKind::Class: return "class";
+                         case ecpps::ast::EnumTypeKind::Struct: return "struct";
+                         default: std::unreachable();
+                         }
+                    });
+
+               std::string enumMembersString;
+
+               for (const auto& [enumMemberName, enumMemberValue] : _enumMembers)
+               {
+                    enumMembersString += enumMemberName;
+
+                    if (!enumMemberValue.empty())
+                    {
+                         enumMembersString += " = ";
+                         enumMembersString += enumMemberValue;
+                    }
+
+                    enumMembersString += ",\n";
+               }
+
+               std::string enumInhertanceString = _baseType ? std::format(": {}", _baseType->ToString(indent)) : "";
+
+               return std::format(R"(enum {} {} {}
+               {{\n{}}};)",
+                                  enumTypeKindString, indentString, enumInhertanceString, enumMembersString);
+          }
+
+          [[nodiscard]] const InternedString& Name(void) const
+          {
+               return _name;
+          }
+
+          [[nodiscard]] const std::vector<EnumMember>& Members(void) const
+          {
+               return _enumMembers;
+          }
+
+          [[nodiscard]] const NodePointer& BbaseType(void) const
+          {
+               return _baseType;
+          }
+
+          [[nodiscard]] EnumTypeKind TypeKind(void) const
+          {
+               return _typeKind;
+          }
+
+     private:
+          InternedString _name;
+          std::vector<EnumMember> _enumMembers;
+          NodePointer _baseType;
+          EnumTypeKind _typeKind;
      };
 
      class PointerType final : public Node
