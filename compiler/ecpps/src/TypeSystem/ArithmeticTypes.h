@@ -127,10 +127,9 @@ namespace ecpps::typeSystem
                return _name;
           }
 
-          [[nodiscard]] ConversionSequence CompareTo(
-               [[maybe_unused]] NonowningTypePointer other) const noexcept override
+          [[nodiscard]] ConversionSequence CompareTo(NonowningTypePointer other) const noexcept override
           {
-               return ConversionSequence{std::nullopt};
+               return _internal.CompareTo(other);
           }
 
           [[nodiscard]] TypeTraits Traits(void) const noexcept final
@@ -143,9 +142,9 @@ namespace ecpps::typeSystem
                };
           }
 
-          [[nodiscard]] NonowningTypePointer CommonWith([[maybe_unused]] NonowningTypePointer other) const final
+          [[nodiscard]] NonowningTypePointer CommonWith(NonowningTypePointer other) const final
           {
-               return nullptr;
+               return _internal.CommonWith(other);
           }
 
      private:
