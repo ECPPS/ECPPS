@@ -274,7 +274,7 @@ namespace ecpps::ast
      public:
           EnumType(InternedString name, std::vector<EnumMember> enumMembers, NodePointer baseType,
                    EnumTypeKind typeKind, Location location)
-              : Node(location), _name(name), _enumMembers(std::move(enumMembers)), _baseType(std::move(baseType)),
+              : Node(location), _name(name), _enumMembers(std::move(enumMembers)), _underlyingType(std::move(baseType)),
                 _typeKind(typeKind)
           {
           }
@@ -315,7 +315,8 @@ namespace ecpps::ast
                     enumMembersString += ",\n";
                }
 
-               std::string enumInhertanceString = _baseType ? std::format(": {}", _baseType->ToString(indent)) : "";
+               std::string enumInhertanceString =
+                    _underlyingType ? std::format(": {}", _underlyingType->ToString(indent)) : "";
 
                return std::format(R"(enum {} {} {}
                {{\n{}}};)",
@@ -332,9 +333,9 @@ namespace ecpps::ast
                return _enumMembers;
           }
 
-          [[nodiscard]] const NodePointer& BbaseType(void) const
+          [[nodiscard]] const NodePointer& UnderlyingType(void) const
           {
-               return _baseType;
+               return _underlyingType;
           }
 
           [[nodiscard]] EnumTypeKind TypeKind(void) const
@@ -345,7 +346,7 @@ namespace ecpps::ast
      private:
           InternedString _name;
           std::vector<EnumMember> _enumMembers;
-          NodePointer _baseType;
+          NodePointer _underlyingType;
           EnumTypeKind _typeKind;
      };
 
