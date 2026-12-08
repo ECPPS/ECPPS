@@ -263,16 +263,10 @@ namespace ecpps::ast
           Struct,
      };
 
-     struct EnumMember
-     {
-          std::string name;
-          std::string value;
-     };
-
      class EnumType final : public Node
      {
      public:
-          EnumType(InternedString name, std::vector<EnumMember> enumMembers, NodePointer baseType,
+          EnumType(InternedString name, std::vector<NodePointer> enumMembers, NodePointer baseType,
                    EnumTypeKind typeKind, Location location)
               : Node(location), _name(name), _enumMembers(std::move(enumMembers)), _underlyingType(std::move(baseType)),
                 _typeKind(typeKind)
@@ -302,17 +296,9 @@ namespace ecpps::ast
 
                std::string enumMembersString;
 
-               for (const auto& [enumMemberName, enumMemberValue] : _enumMembers)
+               for (const auto& enumMember : _enumMembers)
                {
-                    enumMembersString += enumMemberName;
-
-                    if (!enumMemberValue.empty())
-                    {
-                         enumMembersString += " = ";
-                         enumMembersString += enumMemberValue;
-                    }
-
-                    enumMembersString += ",\n";
+                    enumMembersString += enumMember->ToString(indent);
                }
 
                std::string enumInhertanceString =
@@ -328,7 +314,7 @@ namespace ecpps::ast
                return _name;
           }
 
-          [[nodiscard]] const std::vector<EnumMember>& Members(void) const
+          [[nodiscard]] const std::vector<NodePointer>& Members(void) const
           {
                return _enumMembers;
           }
@@ -345,7 +331,7 @@ namespace ecpps::ast
 
      private:
           InternedString _name;
-          std::vector<EnumMember> _enumMembers;
+          std::vector<NodePointer> _enumMembers;
           NodePointer _underlyingType;
           EnumTypeKind _typeKind;
      };
