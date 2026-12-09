@@ -369,6 +369,18 @@ namespace
           return line.substr(first, line.find_last_not_of(whitespace) - first + 1);
      }
 
+     void HideTemplateImplementationScopes(std::string& message)
+     {
+          constexpr std::string_view implementationScope{"__ecpps_template_"};
+          std::size_t position{};
+          while ((position = message.find(implementationScope, position)) != std::string::npos)
+          {
+               const auto separator = message.find("::", position + implementationScope.size());
+               if (separator == std::string::npos) break;
+               message.erase(position, separator + 2 - position);
+          }
+     }
+
      void PrintMessage(const std::string_view message, const std::size_t depth, const TreePath& path,
                        const bool useUnicode)
      {
@@ -463,7 +475,8 @@ namespace
           else
                std::print(stderr, "{}{} {}: {}", colour, location, LabelFor(level), ResetColour);
 
-          const auto message = diagnostic->Message();
+          auto message = diagnostic->Message();
+          HideTemplateImplementationScopes(message);
           PrintMessage(message, depth, path, context.UseUnicode());
 
           if (expandedLine != nullptr) PrintSourceFrame(*expandedLine, source, level, depth, path, context);
