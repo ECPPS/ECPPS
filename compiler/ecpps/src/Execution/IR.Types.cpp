@@ -647,7 +647,7 @@ Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::Nonowning
           }
           if (conversion == typeSystem::ConversionSequence::ConversionKind::FunctionToPointer)
           {
-               const auto* pointerType = toType->CastTo<typeSystem::PointerType>();
+               [[maybe_unused]] const auto* pointerType = toType->CastTo<typeSystem::PointerType>();
                runtime_assert(pointerType != nullptr &&
                                    pointerType->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr,
                               "Function-to-pointer conversion requires a pointer to a function type");
