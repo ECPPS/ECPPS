@@ -554,6 +554,458 @@ TEST_CASE("IR - Function template calls reuse a specialisation", "[unit][ir][ove
      REQUIRE(function != nullptr);
 }
 
+TEST_CASE("IR - Qualified ids are resolved when parsing call expressions", "[unit][ir][overload-resolution]")
+{
+     SECTION("Nested namespaces and overload selection")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace outer { namespace inner {
+                    int value(int input) { return input; }
+                    double value(double input) { return input; }
+               } }
+               int main() { return outer::inner::value(1); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "value");
+          REQUIRE(call->Function().parameters.size() == 1);
+          CHECK(call->Function().parameters.front().type->RawName() == "int");
+     }
+
+     SECTION("Leading global scope")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace api { int value(int input) { return input; } }
+               int main() { return ::api::value(1); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "value");
+     }
+
+     SECTION("Qualified explicit template-ids")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace api { template <class T> T identity(T value) { return value; } }
+               int main() { return api::identity<int>(1); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "identity");
+          REQUIRE(call->Function().parameters.size() == 1);
+          CHECK(call->Function().parameters.front().type->RawName() == "int");
+     }
+
+     SECTION("Global-scope terminal template-id")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template <class T> T identity(T value) { return value; }
+               int main() { return ::identity<int>(1); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "identity");
+          CHECK(call->Function().returnType->RawName() == "int");
+     }
+
+     SECTION("Qualified template argument deduction")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace api { template <class T> T identity(T value) { return value; } }
+               int main() { return api::identity(1); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "identity");
+          CHECK(call->Function().returnType->RawName() == "int");
+     }
+
+     SECTION("Same-named templates use their qualified namespace")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace first { template <class T> int convert(T value) { return 1; } }
+               namespace second { template <class T> int convert(T* value) { return 2; } }
+               int main() { int value = 1; return second::convert<int>(&value); }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "convert");
+          REQUIRE(call->Function().parameters.size() == 1);
+          CHECK(call->Function().parameters.front().type->RawName() == "int*");
+     }
+
+     SECTION("Parenthesized address of a class-qualified static function")
+     {
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               struct MyMeow { static void add(); };
+               int main() { (&MyMeow::add)(); return 0; }
+          )");
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          const auto* main = FindProcedure(nodes, "main");
+          REQUIRE(main != nullptr);
+          const auto* call = FindCall(*main);
+          REQUIRE(call != nullptr);
+          CHECK(call->Function().Name() == "add");
+          CHECK(call->Function().memberClassInfo != nullptr);
+          CHECK(call->Function().isStatic);
+     }
+}
+
+TEST_CASE("IR - Function pointer declarators and indirect calls are retained", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int add(int a, int b) { return a + b; }
+          int apply(int (*fn)(int, int), int a, int b) { return fn(a, b); }
+          int main() {
+               int (*op)(int, int) = *add;
+               int (*meow)(int, int) = **add;
+               return apply(op, 1, 2) + apply(meow, 1, 2);
+          }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* apply = FindProcedure(nodes, "apply");
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(apply != nullptr);
+     REQUIRE(main != nullptr);
+
+     const auto* indirectCall = FindCall(*apply);
+     REQUIRE(indirectCall != nullptr);
+     CHECK(indirectCall->IsIndirect());
+     CHECK(indirectCall->Function().parameters.size() == 2);
+     CHECK(indirectCall->FunctionPointer().Width() == sizeof(std::uintptr_t) * 8);
+
+     const auto* directCall = FindCall(*main);
+     REQUIRE(directCall != nullptr);
+     CHECK_FALSE(directCall->IsIndirect());
+}
+
+TEST_CASE("IR - Function designators decay in target-directed function pointer contexts",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int choose(int value) { return value; }
+          double choose(double value) { return value; }
+          int invoke(int (*fn)(int)) { return fn(1); }
+          int main() {
+               int (*single)(int) = *choose;
+               int (*double_indirection)(int) = **choose;
+               int (*addressed)(int) = &choose;
+               return invoke(choose) + single(1) + double_indirection(1) + addressed(1);
+          }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* invoke = FindProcedure(nodes, "invoke");
+     REQUIRE(invoke != nullptr);
+     const auto* indirectCall = FindCall(*invoke);
+     REQUIRE(indirectCall != nullptr);
+     CHECK(indirectCall->IsIndirect());
+}
+
+TEST_CASE("IR - Function pointer assignment and calls through dereference preserve function type",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int choose(int value) { return value; }
+          double choose(double value) { return value; }
+          int main() {
+               int (*op)(int) = choose;
+               op = *choose;
+               return (*op)(1);
+          }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* indirectCall = FindCall(*main);
+     REQUIRE(indirectCall != nullptr);
+     CHECK(indirectCall->IsIndirect());
+}
+
+TEST_CASE("IR - Overloaded function arguments use each call candidate's function pointer target",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int choose(int value) { return value; }
+          double choose(double value) { return value; }
+          int invoke(int (*fn)(int)) { return fn(1); }
+          int invoke(int (*fn)(long)) { return fn(1); }
+          int main() { return invoke(choose); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().parameters.front().type->RawName().contains("int (int)"));
+}
+
+TEST_CASE("IR - Function pointer comparisons apply function and noexcept conversions",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int safe(int value) noexcept { return value; }
+          int throwing(int value) { return value; }
+          int main() {
+               int (*no_throw)(int) noexcept = safe;
+               int (*may_throw)(int) = throwing;
+               bool has_function = safe;
+               if (throwing) has_function = false;
+               return (no_throw == may_throw) + (safe == throwing) + (no_throw < may_throw) + !throwing +
+                      has_function;
+          }
+     )");
+
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Function parameter types discard top-level pointer qualifiers", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int callback(int value) { return value; }
+          int invoke(int (* const fn)(int)) { return fn(1); }
+          int main() {
+               int (*forward)(int (*fn)(int)) = invoke;
+               return forward(&callback);
+          }
+     )");
+
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - cv and ref qualified function types are rejected outside member function types",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int callback(int value) { return value; }
+          int main() {
+               int (*invalid)(int) const = callback;
+               return 0;
+          }
+     )");
+
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Variadic function calls apply default integer promotions", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int consume(int fixed, ...) { return fixed; }
+          int main() {
+               unsigned short extra = 2;
+               return consume(1, extra);
+          }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* call = FindCall(*main);
+     REQUIRE(call != nullptr);
+     CHECK_FALSE(call->IsIndirect());
+     CHECK(call->Arguments().size() == 2);
+     CHECK(call->Arguments().back()->Width() == ecpps::typeSystem::g_int->Width());
+     CHECK(ecpps::typeSystem::PromoteInteger(ecpps::typeSystem::g_unsignedShort.get()) ==
+           ecpps::typeSystem::g_int.get());
+}
+
+TEST_CASE("IR - Non-static member functions do not decay to ordinary function pointers",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          struct cat {
+               int meow(int value) { return value; }
+               int invalid() {
+                    int (*ordinary_pointer)(int) = meow;
+                    return 0;
+               }
+          };
+     )");
+
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Function pointers do not convert to object pointers", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int function(int value) { return value; }
+          int main() {
+               void* object_pointer = function;
+               return 0;
+          }
+     )");
+
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Function pointer exception specifications follow N4950 conversion direction",
+          "[unit][ir][overload-resolution]")
+{
+     SECTION("A noexcept function converts to a potentially throwing function pointer")
+     {
+          Fixture fixture{};
+          [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+               void safe() noexcept {}
+               void throwing() noexcept(false) {}
+               int main() {
+                    void (*can_throw)() = safe;
+                    void (*also_can_throw)() = throwing;
+                    void (*no_throw)() noexcept = safe;
+                    return 0;
+               }
+          )");
+          CHECK(fixture.diagnostics.diagnosticsList.empty());
+     }
+
+     SECTION("A potentially throwing function cannot convert to a noexcept function pointer")
+     {
+          Fixture fixture{};
+          [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+               void throwing() {}
+               int main() {
+                    void (*no_throw)() noexcept = throwing;
+                    return 0;
+               }
+          )");
+          CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     }
+}
+
+TEST_CASE("IR - C and C++ language linkage are retained across function redeclarations",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          extern "C" int c_add(int left, int right);
+          int c_add(int left, int right) { return left + right; }
+          extern "C++" int cpp_add(int left, int right);
+          int cpp_add(int left, int right) { return left + right; }
+          extern "C" int apply(int (*callback)(int, int)) { return callback(1, 2); }
+          extern "C" int c_identity(int value);
+          int c_identity(int value) { return value; }
+          extern "C" int callback_apply(int (*callback)(int));
+          int callback_apply(int (*callback)(int)) { return callback(1); }
+          int main() { return apply(c_add) + callback_apply(c_identity) + cpp_add(1, 2); }
+     )");
+
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - C language linkage functions cannot be overloaded", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          extern "C" int conflict(int value);
+          extern "C" int conflict(long value);
+          int main() { return 0; }
+     )");
+
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Indirect calls preserve reference returns and variadic promotions", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int& identity(int& value) { return value; }
+          int consume(int fixed, ...) { return fixed; }
+          int main() {
+               int& (*reference_fn)(int&) = identity;
+               int (*variadic_fn)(int, ...) = consume;
+               int value = 1;
+               char extra = 2;
+               reference_fn(value) = variadic_fn(value, extra);
+               return value;
+          }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - sizeof rejects function designators", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          int add(int left, int right) { return left + right; }
+          int main() { return sizeof(add); }
+     )");
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Function pointer data members support qualified template addresses and calls",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          struct cat { int chromosomes() { return 38; } };
+          template <typename T> int chromosomes(void* object_ptr)
+          {
+               return static_cast<T*>(object_ptr)->chromosomes();
+          }
+          struct lifeform_vtable { int (*chromosomes)(void*); };
+          class lifeform_ref
+          {
+               lifeform_vtable vtable;
+               void* object_ptr;
+          public:
+               template <typename T> lifeform_ref(T& lifeform)
+               {
+                    vtable.chromosomes = ::chromosomes<T>;
+                    object_ptr = &lifeform;
+               }
+               int chromosomes() { return vtable.chromosomes(object_ptr); }
+          };
+          int main() { cat c{}; lifeform_ref c_ref{c}; return c_ref.chromosomes(); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+}
+
 TEST_CASE("IR - Invalid template uses are diagnosed", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
@@ -890,7 +1342,7 @@ TEST_CASE("IR - Function template deduction rejects missing and conflicting argu
      CHECK(FindCall(*returnOnlyProcedure) == nullptr);
 }
 
-TEST_CASE("IR - Equally specialized function templates remain ambiguous", "[unit][ir][overload-resolution]")
+TEST_CASE("IR - Equally specialised function templates remain ambiguous", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
      const auto nodes = ParseTemplateSource(fixture, R"(

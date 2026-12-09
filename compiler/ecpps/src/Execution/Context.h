@@ -69,6 +69,17 @@ namespace ecpps::ir
      {
           typeSystem::NonowningTypePointer elementType{};
      };
+     struct FunctionRequest
+     {
+          typeSystem::NonowningTypePointer returnType{};
+          std::vector<typeSystem::NonowningTypePointer> parameterTypes{};
+          bool isVariadic{};
+          bool isNoexcept{};
+          typeSystem::LanguageLinkage languageLinkage{typeSystem::LanguageLinkage::Cpp};
+          bool isConst{};
+          bool isVolatile{};
+          typeSystem::FunctionRefQualifier refQualifier{typeSystem::FunctionRefQualifier::None};
+     };
      struct ReferenceRequest
      {
           typeSystem::NonowningTypePointer elementType{};
@@ -101,9 +112,9 @@ namespace ecpps::ir
 
      struct TypeRequest
      {
-          using VarRequest =
-               std::variant<VoidRequest, StandardSignedIntegerRequest, BoundedArrayRequest, PointerRequest,
-                            ReferenceRequest, PlatformIntegerRequest, BooleanRequest, ClassRequest, InvalidRequest>;
+          using VarRequest = std::variant<VoidRequest, StandardSignedIntegerRequest, BoundedArrayRequest,
+                                          PointerRequest, ReferenceRequest, FunctionRequest, PlatformIntegerRequest,
+                                          BooleanRequest, ClassRequest, InvalidRequest>;
 
           TypeKind kind{};
           typeSystem::Qualifiers qualifiers{};
@@ -154,6 +165,19 @@ namespace ecpps::ir
                     const auto& thisData = std::get<ReferenceRequest>(this->data);
                     const auto& otherData = std::get<ReferenceRequest>(other.data);
                     return thisData.elementType == otherData.elementType && thisData.kind == otherData.kind;
+               }
+
+               if (std::holds_alternative<FunctionRequest>(this->data))
+               {
+                    if (!std::holds_alternative<FunctionRequest>(other.data)) return false;
+                    const auto& thisData = std::get<FunctionRequest>(this->data);
+                    const auto& otherData = std::get<FunctionRequest>(other.data);
+                    return thisData.returnType == otherData.returnType &&
+                           thisData.parameterTypes == otherData.parameterTypes &&
+                           thisData.isVariadic == otherData.isVariadic && thisData.isNoexcept == otherData.isNoexcept &&
+                           thisData.languageLinkage == otherData.languageLinkage &&
+                           thisData.isConst == otherData.isConst && thisData.isVolatile == otherData.isVolatile &&
+                           thisData.refQualifier == otherData.refQualifier;
                }
 
                if (std::holds_alternative<VoidRequest>(this->data))
@@ -254,6 +278,17 @@ namespace ecpps::ir
                          {
                               seed = HashCombine(seed, data.elementType);
                               seed = HashCombine(seed, data.kind);
+                         }
+                         else if constexpr (std::is_same_v<T, FunctionRequest>)
+                         {
+                              seed = HashCombine(seed, data.returnType);
+                              for (const auto* parameter : data.parameterTypes) seed = HashCombine(seed, parameter);
+                              seed = HashCombine(seed, data.isVariadic);
+                              seed = HashCombine(seed, data.isNoexcept);
+                              seed = HashCombine(seed, data.languageLinkage);
+                              seed = HashCombine(seed, data.isConst);
+                              seed = HashCombine(seed, data.isVolatile);
+                              seed = HashCombine(seed, data.refQualifier);
                          }
                          else if constexpr (std::is_same_v<T, VoidRequest>)
                          {
@@ -585,6 +620,36 @@ namespace ecpps::ir
                               referenceData.elementType, referenceData.kind,
                               std::format("{}{}", referenceData.elementType->Name(), suffix));
                     }
+                    if (std::holds_alternative<FunctionRequest>(request.data))
+                    {
+                         const auto& functionData = std::get<FunctionRequest>(request.data);
+                         std::string name = functionData.returnType->Name() + " (";
+                         for (std::size_t index = 0; index < functionData.parameterTypes.size(); index++)
+                         {
+                              if (index != 0) name += ", ";
+                              name += functionData.parameterTypes[index]->Name();
+                         }
+                         if (functionData.isVariadic)
+                         {
+                              if (!functionData.parameterTypes.empty()) name += ", ";
+                              name += "...";
+                         }
+                         name += ')';
+                         if (functionData.isConst) name += " const";
+                         if (functionData.isVolatile) name += " volatile";
+                         switch (functionData.refQualifier)
+                         {
+                         case typeSystem::FunctionRefQualifier::None: break;
+                         case typeSystem::FunctionRefQualifier::LValue: name += " &"; break;
+                         case typeSystem::FunctionRefQualifier::RValue: name += " &&"; break;
+                         }
+                         if (functionData.isNoexcept) name += " noexcept";
+                         if (functionData.languageLinkage == typeSystem::LanguageLinkage::C) name = "extern C " + name;
+                         return std::make_unique<typeSystem::FunctionType>(
+                              functionData.returnType, functionData.parameterTypes, functionData.isVariadic,
+                              functionData.isNoexcept, functionData.languageLinkage, functionData.isConst,
+                              functionData.isVolatile, functionData.refQualifier, std::move(name));
+                    }
                     if (std::holds_alternative<ClassRequest>(request.data))
                     {
                          if (this->_classes.size() <= std::to_underlying(std::get<ClassRequest>(request.data).id))
@@ -793,6 +858,7 @@ namespace ecpps::ir
           bool isFriend = false;
           bool isExtern = false;
           bool returnsByPointer = false;
+          bool isNoexcept = false;
           ConstexprType constexprSpecifier = ConstexprType::None;
           abi::CallingConventionName callingConvention{};
           abi::Linkage linkage{};

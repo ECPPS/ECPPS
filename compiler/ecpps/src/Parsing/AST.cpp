@@ -1970,36 +1970,45 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
      do
      {
           // clang-format on
-          NodePointer id = ParseIdExpression(context);
-          if (!id) return nullptr;
-
+          auto parsedDeclarator = ParseDeclarator(context);
+          if (!parsedDeclarator.has_value()) return nullptr;
           std::vector<NodePointer> arrayLevels{};
-          while (Peek().type == TokenType::LeftBracket)
+          const bool hasFunctionSuffix =
+               std::ranges::any_of(parsedDeclarator->suffixes,
+                                   [](const DeclaratorSuffix& suffix)
+                                   {
+                                        return std::holds_alternative<ParametersAndQualifiers>(suffix);
+                                   });
+          const bool hasComplexDeclarator =
+               hasFunctionSuffix || parsedDeclarator->nested != nullptr || !parsedDeclarator->ptrOperators.empty();
+          auto* nameDeclarator = &*parsedDeclarator;
+          while (nameDeclarator->nested != nullptr) nameDeclarator = nameDeclarator->nested.get();
+          NodePointer id{};
+          if (hasComplexDeclarator)
           {
-               Advance();
-
-               if (Peek().type == TokenType::RightBracket)
+               if (const auto* identifier =
+                        dynamic_cast<const IdentifierNode*>(nameDeclarator->declaredIdExpression.get()))
+                    id = std::unique_ptr<IdentifierNode, ASTDeleter>(
+                         new (context) IdentifierNode(identifier->Value(), identifier->Source()));
+          }
+          else
+               id = std::move(parsedDeclarator->declaredIdExpression);
+          if (!hasComplexDeclarator)
+          {
+               for (auto& suffix : parsedDeclarator->suffixes)
                {
-                    Advance();
-                    arrayLevels.emplace_back(nullptr);
-                    continue;
+                    auto* array = std::get_if<ArrayBound>(&suffix);
+                    runtime_assert(array != nullptr, "Simple variable declarator has a non-array suffix");
+                    arrayLevels.emplace_back(std::move(array->size));
                }
-
-               auto value = ParseExpression(context);
-               arrayLevels.emplace_back(std::move(value));
-
-               if (Peek().type != TokenType::RightBracket)
-               {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("Expected ]", Peek().location));
-                    break;
-               }
-               Advance();
           }
 
           auto [initialiser, initialisationType] = ParseInitialiser(context);
 
-          declarators.emplace_back(std::move(id), initialisationType, std::move(initialiser), std::move(arrayLevels));
+          auto syntax = hasComplexDeclarator ? std::make_shared<ecpps::ast::Declarator>(std::move(*parsedDeclarator))
+                                             : std::shared_ptr<ecpps::ast::Declarator>{};
+          declarators.emplace_back(std::move(id), initialisationType, std::move(initialiser), std::move(arrayLevels),
+                                   std::move(syntax));
      } while ((Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == ",") &&
               (Advance(), true));
 
@@ -3313,8 +3322,27 @@ ecpps::ast::FunctionParameter ecpps::ast::AST::ParseFunctionParameter(ASTContext
           Advance();
           parameter.isParameterPack = true;
      }
-
-     if (Peek().type == TokenType::Identifier) parameter.name = ParseIdentifier(context);
+     if (Peek().type != TokenType::RightParenthesis && Peek().type != TokenType::Operator)
+     {
+          auto declarator = ParseDeclarator(context);
+          if (declarator.has_value())
+          {
+               const bool isComplex =
+                    declarator->nested != nullptr || !declarator->ptrOperators.empty() || !declarator->suffixes.empty();
+               auto* nameDeclarator = &*declarator;
+               while (nameDeclarator->nested != nullptr) nameDeclarator = nameDeclarator->nested.get();
+               if (isComplex)
+               {
+                    if (const auto* identifier =
+                             dynamic_cast<const IdentifierNode*>(nameDeclarator->declaredIdExpression.get()))
+                         parameter.name = std::unique_ptr<IdentifierNode, ASTDeleter>(
+                              new (context) IdentifierNode(identifier->Value(), identifier->Source()));
+                    parameter.syntax = std::make_shared<Declarator>(std::move(*declarator));
+               }
+               else
+                    parameter.name = std::move(declarator->declaredIdExpression);
+          }
+     }
 
      if (IsOperatorToken(Peek(), "="))
      {

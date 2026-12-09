@@ -121,6 +121,7 @@ namespace ecpps::ir::abstract
           CopyParameter,
           PassArgument,
           AddressOf,
+          LoadFunctionAddress,
           LoadStringAddress,
           UnconditionalJump,
           Label,
@@ -164,6 +165,7 @@ namespace ecpps::ir::abstract
           case VirtualInstructionType::PassArgument: return "pass-argument";
           case VirtualInstructionType::ArithmeticNegate: return "negate";
           case VirtualInstructionType::AddressOf: return "address-of";
+          case VirtualInstructionType::LoadFunctionAddress: return "function-address";
           case VirtualInstructionType::LoadStringAddress: return "string";
           case VirtualInstructionType::UnconditionalJump: return "jump";
           case VirtualInstructionType::Label: return "label";
@@ -216,8 +218,7 @@ namespace ecpps::ir::abstract
           {
           case Type::CopyInteger:
           case Type::LoadStringAddress:
-          case Type::Call:
-          case Type::CallWithResult:
+          case Type::LoadFunctionAddress:
           case Type::CopyParameter:
           case Type::Label:
           case Type::UnconditionalJump:
@@ -227,8 +228,17 @@ namespace ecpps::ir::abstract
           case Type::IndirectStore:
           case Type::Return: emitRange(0); return;
           case Type::ReturnAggregate: emit(0); return;
-          case Type::CallWithAggregateResult:
           case Type::PassArgument: emit(1); return;
+          case Type::Call:
+               if (instruction.operands.size() > 1) emit(1);
+               return;
+          case Type::CallWithResult:
+               if (instruction.operands.size() > 2) emit(2);
+               return;
+          case Type::CallWithAggregateResult:
+               emit(1);
+               if (instruction.operands.size() > 2) emit(2);
+               return;
           case Type::CompareAndJump:
                emit(0);
                emit(1);

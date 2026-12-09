@@ -232,6 +232,7 @@ namespace ecpps::codegen
           void ParsePointerConvertNode(const ir::SSAPointerConvertNode& node);
           void ParsePointerConvertNode(const ir::SSAPointerConvertFromDecayNode& node);
           void ParseAddressOfNode(const ir::SSAAddressOfNode& node);
+          void ParseFunctionAddressNode(const ir::SSAFunctionAddressNode& node);
           void ParseLabelNode(const ir::SSALabelNode& node);
           void ParseGotoNode(const ir::SSAGotoNode& node);
           void ParseDereferenceNode(const ir::SSADerefNode& node);

@@ -2,6 +2,7 @@
 
 #include <Numbers.h>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -24,12 +25,20 @@ namespace ecpps::ir
 
 namespace ecpps::codegen
 {
+     enum struct RelocationKind : std::uint8_t
+     {
+          FunctionCall,
+          FunctionAddress,
+     };
+
      struct Relocation
      {
           std::string symbolName;
           std::function<std::vector<std::byte>(bool isIndirect)> apply;
           std::size_t applyOutputSize;
           bool isIndirect = false;
+          std::size_t relativeOffset = 1;
+          RelocationKind kind = RelocationKind::FunctionCall;
      };
      struct StringRelocation
      {
@@ -60,6 +69,7 @@ namespace ecpps::codegen
 
           static std::unique_ptr<CodeEmitter> New(abi::ISA isa);
           virtual void PatchCalls(std::vector<std::byte>& instructions, const Routine& routine) = 0;
+          virtual void PatchFunctionAddresses(std::vector<std::byte>& instructions) = 0;
           virtual void PatchStrings(std::vector<std::byte>& instructions, std::vector<StringPatch> stringPatches,
                                     const AssemblyContext& asmContext, const Routine& routine) = 0;
 

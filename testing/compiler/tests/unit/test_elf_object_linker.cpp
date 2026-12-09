@@ -112,9 +112,11 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
 {
      using ecpps::codegen::LinkerRelocationMap;
      using ecpps::codegen::Relocation;
+     using ecpps::codegen::RelocationKind;
 
      ecpps::linker::elf::ELFObjectLinker linker{};
      linker.ImportFunction("puts", "puts", "libc.so.6");
+     linker.ImportFunction("callback", "callback", "libexternal.so");
      linker.SetStringRelocations({3}, sizeof(std::uint32_t));
 
      LinkerRelocationMap relocationMap;
@@ -128,11 +130,24 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
                                                       },
                                                       .applyOutputSize = 2,
                                                       .isIndirect = false});
+     relocationMap.emplace(ByteOffset{17}, Relocation{.symbolName = "callback",
+                                                      .apply =
+                                                           [](bool)
+                                                      {
+                                                           return std::vector<std::byte>{
+                                                                std::byte{0x48}, std::byte{0x8D}, std::byte{0x05},
+                                                                std::byte{0},    std::byte{0},    std::byte{0},
+                                                                std::byte{0}};
+                                                      },
+                                                      .applyOutputSize = 7,
+                                                      .relativeOffset = 3,
+                                                      .kind = RelocationKind::FunctionAddress});
 
      std::vector<std::byte> code{std::byte{0x48}, std::byte{0x8D}, std::byte{0x05}, std::byte{0},    std::byte{0},
                                  std::byte{0},    std::byte{0},    std::byte{0x48}, std::byte{0x89}, std::byte{0xC7},
                                  std::byte{0xE8}, std::byte{0},    std::byte{0},    std::byte{0},    std::byte{0},
-                                 std::byte{0x90}, std::byte{0xC3}};
+                                 std::byte{0x90}, std::byte{0xC3}, std::byte{0x48}, std::byte{0x8D}, std::byte{0x05},
+                                 std::byte{0},    std::byte{0},    std::byte{0},    std::byte{0}};
      const auto patchedCode = linker.CodeSection(std::move(code), relocationMap);
      linker.ExportFunction("main", 0);
 
@@ -149,6 +164,9 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
      CHECK(patchedCode[10] == std::byte{0xE8});
      CHECK(patchedCode[11] == std::byte{0});
      CHECK(patchedCode[15] == std::byte{0x90});
+     CHECK(patchedCode[17] == std::byte{0x48});
+     CHECK(patchedCode[20] == std::byte{0});
+     CHECK(patchedCode[23] == std::byte{0});
 
      const auto sections = ReadSections(object, header);
      const auto textIndex = FindSection(object, header, sections, ".text");
@@ -166,6 +184,7 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
      CHECK(relocationSection.info == textIndex);
 
      bool foundCallRelocation = false;
+     bool foundFunctionAddressRelocation = false;
      bool foundStringRelocation = false;
      for (std::size_t offset = 0; offset < relocationSection.size; offset += relocationSection.entrySize)
      {
@@ -182,6 +201,13 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
                CHECK(targetName == "puts");
                foundCallRelocation = true;
           }
+          else if (relocation.offset == 20)
+          {
+               CHECK(relocationType == 2);
+               CHECK(relocation.addend == -4);
+               CHECK(targetName == "callback");
+               foundFunctionAddressRelocation = true;
+          }
           else if (relocation.offset == 3)
           {
                CHECK(relocationType == 2);
@@ -192,6 +218,7 @@ TEST_CASE("ELF relocatable objects encode imported calls and string addresses", 
      }
 
      CHECK(foundCallRelocation);
+     CHECK(foundFunctionAddressRelocation);
      CHECK(foundStringRelocation);
      CHECK(textSection.size == patchedCode.size());
 }

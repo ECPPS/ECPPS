@@ -25,7 +25,7 @@ namespace
      }
 } // namespace
 
-TEST_CASE("Compiler config accepts absolute input paths and recognized options", "[unit][config]")
+TEST_CASE("Compiler config accepts absolute input paths and recognised options", "[unit][config]")
 {
      const auto config = MakeConfig({"ecpps", "/out:result.bin", "/tmp/input.cpp"});
 
@@ -34,7 +34,7 @@ TEST_CASE("Compiler config accepts absolute input paths and recognized options",
      CHECK((config.sourceFiles.front() == "/tmp/input.cpp"));
 }
 
-TEST_CASE("Compiler config selects IR optimization passes", "[unit][config]")
+TEST_CASE("Compiler config selects IR optimisation passes", "[unit][config]")
 {
      const auto preset = MakeConfig({"ecpps", "/O2", "source.cpp"});
      CHECK((preset.optimisations.IsEnabled(ecpps::Optimisation::InlineRegularFunctions)));

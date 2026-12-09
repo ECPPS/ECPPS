@@ -166,7 +166,14 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
                }
 
                const std::string typedefName{idExpr->Value().View()};
-               currentScope.typeAliases[typedefName] = declaredType;
+               const auto* aliasType = declaredType;
+               if (decl.syntax != nullptr)
+               {
+                    const auto resolved = ResolveDeclaratorType(*decl.syntax, declaredType, typedefName, false);
+                    if (resolved.failed || resolved.type == nullptr) continue;
+                    aliasType = resolved.type;
+               }
+               currentScope.typeAliases[typedefName] = aliasType;
           }
 
           return;
@@ -201,13 +208,23 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 
           const std::string varName{idExpr->Value().View()};
           const auto* variableType = declaredType;
+          if (decl.syntax != nullptr)
+          {
+               const auto resolved = ResolveDeclaratorType(*decl.syntax, declaredType, varName, false);
+               if (resolved.failed || resolved.type == nullptr) continue;
+               variableType = resolved.type;
+          }
           bool inferLastArrayFromInitialiser = false;
           bool arrayBoundsFailed = false;
-          const auto isArray = !decl.arrayLevels.empty();
+          const auto isArray = variableType->CastTo<typeSystem::ArrayType>() != nullptr ||
+                               (decl.syntax == nullptr && !decl.arrayLevels.empty());
 
           std::vector<const ast::NodePointer*> arrayLevels{};
-          arrayLevels.reserve(decl.arrayLevels.size());
-          for (const auto& arrayLevel : decl.arrayLevels) arrayLevels.push_back(&arrayLevel);
+          if (decl.syntax == nullptr)
+          {
+               arrayLevels.reserve(decl.arrayLevels.size());
+               for (const auto& arrayLevel : decl.arrayLevels) arrayLevels.push_back(&arrayLevel);
+          }
 
           for (std::size_t levelIndex = arrayLevels.size(); levelIndex-- > 0;)
           {
@@ -507,7 +524,8 @@ Expression ecpps::ir::IR::PickInitialiser(const ast::NodePointer& expression,
 Expression ecpps::ir::IR::ParseDirectInitialisation(const ecpps::ast::NodePointer& expression,
                                                     ecpps::typeSystem::NonowningTypePointer desiredType)
 {
-     auto operand = ParseExpression(expression);
+     auto operand = ParseExpression(expression, desiredType);
+     if (operand == nullptr) return nullptr;
      if (IsBoolean(desiredType) && IsBoolean(operand->Type())) return operand;
 
      auto converted = ConvertTo(std::move(operand), desiredType);
@@ -528,7 +546,8 @@ Expression ecpps::ir::IR::ParseCopyInitialisation(const ecpps::ast::NodePointer&
      if (desiredType == nullptr || expression == nullptr) return nullptr;
      if (dynamic_cast<const ast::InitialiserListNode*>(expression.get()) != nullptr)
           return this->ParseListInitialisation(expression, desiredType);
-     auto operand = ParseExpression(expression);
+     auto operand = ParseExpression(expression, desiredType);
+     if (operand == nullptr) return nullptr;
 
      auto converted = ConvertTo(std::move(operand), desiredType);
      if (converted == nullptr)

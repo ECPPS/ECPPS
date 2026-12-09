@@ -179,12 +179,14 @@ namespace ecpps::ast
           Location location;
      };
 
+     struct Declarator;
      struct FunctionParameter
      {
           SBOVector<std::unique_ptr<AttributeNode, ASTDeleter>> attributes{};
           ExplicitThisSpecifier explicitThis{};
           NodePointer type{};
           NodePointer name{};
+          std::shared_ptr<ecpps::ast::Declarator> syntax{};
           NodePointer defaultInitialiser{};
           bool isParameterPack = false;
      };
@@ -743,10 +745,12 @@ namespace ecpps::ast
                NodePointer initialiser;
                InitialisationType initialiserType;
                std::vector<NodePointer> arrayLevels;
+               std::shared_ptr<ecpps::ast::Declarator> syntax;
                explicit Declarator(NodePointer name, InitialisationType initialiserType,
-                                   NodePointer initialiser = nullptr, std::vector<NodePointer> arrayLevels = {})
+                                   NodePointer initialiser = nullptr, std::vector<NodePointer> arrayLevels = {},
+                                   std::shared_ptr<ecpps::ast::Declarator> syntax = nullptr)
                    : name(std::move(name)), initialiser(std::move(initialiser)), initialiserType(initialiserType),
-                     arrayLevels(std::move(arrayLevels))
+                     arrayLevels(std::move(arrayLevels)), syntax(std::move(syntax))
                {
                }
           };

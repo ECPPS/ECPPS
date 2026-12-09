@@ -95,6 +95,10 @@ extern template std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encode
           const std::vector<ecpps::ir::abstract::VirtualRegister>& registerArray);
 extern template std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::
      X8664VirtualInstructionEncoder::EncoderImplementation<
+          ecpps::ir::abstract::VirtualInstructionType::LoadFunctionAddress>(
+          const std::vector<ecpps::ir::abstract::VirtualRegister>& registerArray);
+extern template std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::
+     X8664VirtualInstructionEncoder::EncoderImplementation<
           ecpps::ir::abstract::VirtualInstructionType::UnconditionalJump>(
           const std::vector<ecpps::ir::abstract::VirtualRegister>& registerArray);
 extern template std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::
@@ -205,6 +209,10 @@ extern template ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::
      X8664VirtualInstructionEncoder::MaterialisationImplementation<
           ecpps::ir::abstract::VirtualInstructionType::LoadStringAddress>(ecpps::ir::abstract::VirtualRegister owner,
                                                                           std::span<const std::byte> data);
+extern template ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664::
+     X8664VirtualInstructionEncoder::MaterialisationImplementation<
+          ecpps::ir::abstract::VirtualInstructionType::LoadFunctionAddress>(ecpps::ir::abstract::VirtualRegister owner,
+                                                                            std::span<const std::byte> data);
 extern template ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664::
      X8664VirtualInstructionEncoder::MaterialisationImplementation<
           ecpps::ir::abstract::VirtualInstructionType::Multiplication>(ecpps::ir::abstract::VirtualRegister owner,
@@ -426,7 +434,17 @@ std::string ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Stringi
      {
           runtime_assert(instruction.description.size() == sizeof(CallInstruction), "invalid CALL");
           const auto* call = std::launder(reinterpret_cast<const CallInstruction*>(instruction.description.data()));
+          if (call->isIndirect) return std::format("CALL *{}", ToString(RegisterOperand{call->targetRegister}));
           return std::format("CALL {}", call->scope != nullptr ? call->scope->ToString() : "__invalid_function");
+     }
+     case X8664InstructionName::FunctionAddress:
+     {
+          runtime_assert(instruction.description.size() == sizeof(FunctionAddressInstruction),
+                         "invalid FUNCTION-ADDRESS");
+          const auto* address =
+               std::launder(reinterpret_cast<const FunctionAddressInstruction*>(instruction.description.data()));
+          return std::format("LEA {}, &{}", ToString(address->destination),
+                             address->scope != nullptr ? address->scope->ToString() : "__invalid_function");
      }
      case X8664InstructionName::Lea:
      {
@@ -619,6 +637,11 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           ecpps::detail::AppendRange(
                instructions,
                EncoderImplementation<ir::abstract::VirtualInstructionType::LoadStringAddress>(instruction.operands));
+          break;
+     case ecpps::ir::abstract::VirtualInstructionType::LoadFunctionAddress:
+          ecpps::detail::AppendRange(
+               instructions,
+               EncoderImplementation<ir::abstract::VirtualInstructionType::LoadFunctionAddress>(instruction.operands));
           break;
      case ecpps::ir::abstract::VirtualInstructionType::UnconditionalJump:
           ecpps::detail::AppendRange(
@@ -875,6 +898,26 @@ ecpps::ir::abstract::Instruction ecpps::abi::encoders::x8664::X8664VirtualInstru
      const ir::FunctionScope* scope = functionIndex < this->Scopes().size() ? this->Scopes()[functionIndex] : nullptr;
      new (instruction.description.data()) CallInstruction{.indexToTable = functionIndex, .scope = scope};
 
+     return instruction;
+}
+ecpps::ir::abstract::Instruction ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildCallIndirect(
+     const std::size_t functionIndex, const RegisterIndex targetRegister)
+{
+     auto instruction = BuildCall(functionIndex);
+     auto* call = std::launder(reinterpret_cast<CallInstruction*>(instruction.description.data()));
+     call->targetRegister = targetRegister;
+     call->isIndirect = true;
+     return instruction;
+}
+ecpps::ir::abstract::Instruction ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildFunctionAddress(
+     const RegisterIndex destination, const std::size_t functionIndex)
+{
+     ir::abstract::Instruction instruction{};
+     instruction.opcode = X8664InstructionName::FunctionAddress;
+     instruction.description.resize(sizeof(FunctionAddressInstruction));
+     const auto* scope = functionIndex < this->Scopes().size() ? this->Scopes()[functionIndex] : nullptr;
+     new (instruction.description.data())
+          FunctionAddressInstruction{.destination = RegisterOperand{destination}, .scope = scope};
      return instruction;
 }
 ecpps::ir::abstract::Instruction ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildMul(Width width,
@@ -1206,6 +1249,13 @@ ecpps::ir::abstract::Instruction ecpps::abi::encoders::x8664::X8664VirtualInstru
           sources.push_back(std::get<1>(indirect.parameters));
           break;
      }
+     case AssignedValueType::CallIndirect:
+     {
+          const auto& call = *std::launder(reinterpret_cast<const values::IndirectCallResult*>(value.data.data()));
+          sources.push_back(std::get<1>(call.parameters));
+          break;
+     }
+     case AssignedValueType::FunctionAddress:
      case AssignedValueType::Call:
      case AssignedValueType::CopyParameter:
      case AssignedValueType::PassArgument:
@@ -1328,6 +1378,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
                virtualRegister, std::span<const std::byte>{value.data});
           break;
      case ecpps::abi::encoders::x8664::AssignedValueType::Call:
+     case ecpps::abi::encoders::x8664::AssignedValueType::CallIndirect:
           outcome = MaterialisationImplementation<ir::abstract::VirtualInstructionType::CallWithResult>(
                virtualRegister, std::span<const std::byte>{value.data});
           break;
@@ -1345,6 +1396,10 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           break;
      case ecpps::abi::encoders::x8664::AssignedValueType::LoadStringAddress:
           outcome = MaterialisationImplementation<ir::abstract::VirtualInstructionType::LoadStringAddress>(
+               virtualRegister, std::span<const std::byte>{value.data});
+          break;
+     case ecpps::abi::encoders::x8664::AssignedValueType::FunctionAddress:
+          outcome = MaterialisationImplementation<ir::abstract::VirtualInstructionType::LoadFunctionAddress>(
                virtualRegister, std::span<const std::byte>{value.data});
           break;
      case ecpps::abi::encoders::x8664::AssignedValueType::Multiplication:

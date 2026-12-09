@@ -27,6 +27,8 @@ namespace ecpps::abi::encoders::x8664::inline common
           PassArgument,
           AddressOf,
           LoadStringAddress,
+          FunctionAddress,
+          CallIndirect,
           Multiplication,
           Division,
           Indirect,
@@ -99,11 +101,14 @@ namespace ecpps::abi::encoders::x8664::inline common
           using ZeroExtendToRegister =
                AssignmentValue<AssignedValueType::Movzx, ir::abstract::VirtualRegister, ir::abstract::VirtualRegister>;
           using CallResult = AssignmentValue<AssignedValueType::Call, ir::abstract::VirtualRegister>;
+          using IndirectCallResult = AssignmentValue<AssignedValueType::CallIndirect, ir::abstract::VirtualRegister,
+                                                     ir::abstract::VirtualRegister>;
           using CopyParameterFromAbi = AssignmentValue<AssignedValueType::CopyParameter, std::size_t, bool>;
           using PassArgumentFromAbi =
                AssignmentValue<AssignedValueType::PassArgument, std::size_t, bool, ir::abstract::VirtualRegister>;
           using AddressOfAllocation = AssignmentValue<AssignedValueType::AddressOf, ir::abstract::VirtualRegister>;
           using StringAddress = AssignmentValue<AssignedValueType::LoadStringAddress, std::size_t, std::size_t>;
+          using FunctionAddress = AssignmentValue<AssignedValueType::FunctionAddress, std::size_t>;
           using MultiplicationRegisters = AssignmentValue<AssignedValueType::Multiplication,
                                                           ir::abstract::VirtualRegister, ir::abstract::VirtualRegister>;
           using DivisionRegisters = AssignmentValue<AssignedValueType::Division, ir::abstract::VirtualRegister,

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -51,6 +52,30 @@ using ecpps::ir::detail::QualifiersFrom;
 
 namespace
 {
+     bool HasMisplacedFunctionQualifiers(const ecpps::typeSystem::NonowningTypePointer type, const bool allowTopLevel)
+     {
+          if (type == nullptr) return false;
+          if (const auto* function = type->CastTo<ecpps::typeSystem::FunctionType>())
+          {
+               const bool isQualified = function->IsConst() || function->IsVolatile() ||
+                                        function->RefQualifier() != ecpps::typeSystem::FunctionRefQualifier::None;
+               if (isQualified && !allowTopLevel) return true;
+               if (HasMisplacedFunctionQualifiers(function->ReturnType(), false)) return true;
+               return std::ranges::any_of(function->ParameterTypes(),
+                                          [](const auto* parameter)
+                                          {
+                                               return HasMisplacedFunctionQualifiers(parameter, false);
+                                          });
+          }
+          if (const auto* pointer = type->CastTo<ecpps::typeSystem::PointerType>())
+               return HasMisplacedFunctionQualifiers(pointer->BaseType(), false);
+          if (const auto* array = type->CastTo<ecpps::typeSystem::ArrayType>())
+               return HasMisplacedFunctionQualifiers(array->ElementType(), false);
+          if (const auto* reference = type->CastTo<ecpps::typeSystem::ReferenceType>())
+               return HasMisplacedFunctionQualifiers(reference->BaseType(), false);
+          return false;
+     }
+
      ecpps::ir::ComparisonPredicate SelectPredicate(const ecpps::ast::Operator operator_, const bool isSigned)
      {
           using enum ecpps::ir::ComparisonPredicate;
@@ -84,6 +109,21 @@ ecpps::ir::TypeRequest ecpps::ir::IR::ResolvedTypeToRequest(typeSystem::Nonownin
                .kind = TypeKind::Compound,
                .qualifiers = cv,
                .data = PointerRequest{.elementType = pointer->BaseType()},
+          };
+     if (const auto* function = type->CastTo<typeSystem::FunctionType>())
+          return {
+               .kind = TypeKind::Compound,
+               .data =
+                    FunctionRequest{
+                         .returnType = function->ReturnType(),
+                         .parameterTypes = function->ParameterTypes(),
+                         .isVariadic = function->IsVariadic(),
+                         .isNoexcept = function->IsNoexcept(),
+                         .languageLinkage = function->GetLanguageLinkage(),
+                         .isConst = function->IsConst(),
+                         .isVolatile = function->IsVolatile(),
+                         .refQualifier = function->RefQualifier(),
+                    },
           };
      if (const auto* array = type->CastTo<typeSystem::ArrayType>())
           return {
@@ -397,6 +437,12 @@ ecpps::typeSystem::NonowningTypePointer ecpps::ir::IR::ParseType(const ast::Node
 Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const
 {
      if (expression == nullptr || toType == nullptr) return nullptr;
+     if (const auto* functionType = expression->Type()->CastTo<typeSystem::FunctionType>();
+         functionType != nullptr && toType->CastTo<typeSystem::BooleanType>() != nullptr)
+     {
+          expression = ConvertTo(std::move(expression), PointerTo(functionType));
+          if (expression == nullptr) return nullptr;
+     }
 
      const auto constexprResult = expression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
      if (constexprResult.has_value())
@@ -495,6 +541,16 @@ Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::Nonowning
 
      if (comparison.Sequence().Size() == 0) return expression;
 
+     if (comparison.Sequence().Size() == 2 &&
+         *comparison.Sequence().begin() == typeSystem::ConversionSequence::ConversionKind::FunctionToPointer &&
+         *std::next(comparison.Sequence().begin()) ==
+              typeSystem::ConversionSequence::ConversionKind::FunctionPointerConversion)
+     {
+          auto* const dereference = dynamic_cast<high::DereferenceNode*>(expression->Value().get());
+          runtime_assert(dereference != nullptr, "Function lvalues must be represented by an indirection node");
+          return ConvertTo(std::move(*dereference).Operand(), toType);
+     }
+
      if (comparison.Sequence().Size() == 1)
      {
           const auto& conversion = *comparison.Sequence().begin();
@@ -589,7 +645,19 @@ Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::Nonowning
 
                throw TracedException(std::logic_error("Unsupported conversion"));
           }
-          if (conversion == typeSystem::ConversionSequence::ConversionKind::PointerConversion ||
+          if (conversion == typeSystem::ConversionSequence::ConversionKind::FunctionToPointer)
+          {
+               [[maybe_unused]] const auto* pointerType = toType->CastTo<typeSystem::PointerType>();
+               runtime_assert(pointerType != nullptr &&
+                                   pointerType->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr,
+                              "Function-to-pointer conversion requires a pointer to a function type");
+
+               auto* const dereference = dynamic_cast<high::DereferenceNode*>(expression->Value().get());
+               runtime_assert(dereference != nullptr, "Function lvalues must be represented by an indirection node");
+               return ConvertTo(std::move(*dereference).Operand(), toType);
+          }
+          if (conversion == typeSystem::ConversionSequence::ConversionKind::FunctionPointerConversion ||
+              conversion == typeSystem::ConversionSequence::ConversionKind::PointerConversion ||
               conversion == typeSystem::ConversionSequence::ConversionKind::QualifierConversion)
           {
                const auto wasConstexpr = expression->IsConstantExpression();
@@ -740,21 +808,40 @@ std::optional<ecpps::ir::IR::CommonOperands> ecpps::ir::IR::UsualArithmeticConve
 Expression ecpps::ir::IR::ParseRelationalExpression(Expression left, const ast::Operator operator_, Expression right,
                                                     const Location& source) const
 {
+     const auto decayFunction = [this](Expression& expression)
+     {
+          const auto* functionType = expression->Type()->CastTo<typeSystem::FunctionType>();
+          if (functionType == nullptr) return true;
+          const auto* pointerType = PointerTo(functionType);
+          expression = ConvertTo(std::move(expression), pointerType);
+          return expression != nullptr;
+     };
+     if (!decayFunction(left) || !decayFunction(right)) return nullptr;
+
      const auto* leftPointer = left->Type()->CastTo<typeSystem::PointerType>();
      const auto* rightPointer = right->Type()->CastTo<typeSystem::PointerType>();
 
      bool isSigned = false;
      if (leftPointer != nullptr && rightPointer != nullptr)
      {
-          if (leftPointer->BaseType() != rightPointer->BaseType())
+          const auto* commonPointerType = leftPointer;
+          if (!leftPointer->CompareTo(right->Type()).IsValid())
           {
-               DiagnosticSink::Report(this->GetContext(),
-                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                           "Cannot compare pointers to different types (" + left->Type()->Name() +
-                                                " and " + right->Type()->Name() + ")",
-                                           source));
-               return nullptr;
+               if (!rightPointer->CompareTo(left->Type()).IsValid())
+               {
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                "Cannot compare pointers to incompatible types (" +
+                                                     left->Type()->Name() + " and " + right->Type()->Name() + ")",
+                                                source));
+                    return nullptr;
+               }
+               commonPointerType = rightPointer;
           }
+
+          left = ConvertTo(std::move(left), commonPointerType);
+          right = ConvertTo(std::move(right), commonPointerType);
+          if (left == nullptr || right == nullptr) return nullptr;
      }
      else
      {
@@ -875,6 +962,39 @@ bool ecpps::ir::IR::RequireComplete(const typeSystem::NonowningTypePointer type,
      return false;
 }
 
+std::optional<bool> ecpps::ir::IR::EvaluateNoexceptSpecifier(const ast::NoexceptSpecifier& specifier)
+{
+     if (!specifier.isPresent) return false;
+     if (specifier.condition == nullptr) return true;
+
+     auto expression = ParseExpression(specifier.condition);
+     if (expression == nullptr) return std::nullopt;
+     const auto* booleanType =
+          GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});
+     expression = ConvertTo(std::move(expression), booleanType);
+     if (expression == nullptr) return std::nullopt;
+
+     auto constant = expression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
+     if (!constant.has_value() || !std::holds_alternative<std::uint64_t>(constant->variant))
+     {
+          auto& diagnosticsList = DiagnosticSink::List(this->GetContext());
+          diagnosticsList.push_back(std::make_unique<diagnostics::TypeError>(
+               "The condition of a noexcept specification must be a constant expression convertible to bool",
+               specifier.condition->Source()));
+          if (!constant.has_value())
+          {
+               auto& nested = constant.error();
+               while (!nested.empty())
+               {
+                    diagnosticsList.push_back(std::move(nested.top()));
+                    nested.pop();
+               }
+          }
+          return std::nullopt;
+     }
+     return std::get<std::uint64_t>(constant->variant) != 0;
+}
+
 std::optional<std::uint64_t> ecpps::ir::IR::EvaluateArrayBound(const ast::NodePointer& bound, const std::string& name)
 {
      auto& list = DiagnosticSink::List(this->GetContext());
@@ -913,7 +1033,8 @@ std::optional<std::uint64_t> ecpps::ir::IR::EvaluateArrayBound(const ast::NodePo
 
 ecpps::ir::IR::DeclaratorTypeResult ecpps::ir::IR::ResolveDeclaratorType(
      const ast::Declarator& declarator, typeSystem::NonowningTypePointer base, const std::string& name,
-     const bool allowUnboundedOutermost, const std::optional<std::size_t> ignoredFunctionSuffix)
+     const bool allowUnboundedOutermost, const std::optional<std::size_t> ignoredFunctionSuffix,
+     const typeSystem::LanguageLinkage languageLinkage)
 {
      const DeclaratorTypeResult failure{.type = nullptr, .unboundedArray = false, .failed = true};
      auto& list = DiagnosticSink::List(this->GetContext());
@@ -961,8 +1082,57 @@ ecpps::ir::IR::DeclaratorTypeResult ecpps::ir::IR::ResolveDeclaratorType(
      for (std::size_t index = declarator.suffixes.size(); index-- > 0;)
      {
           if (ignoredFunctionSuffix.has_value() && *ignoredFunctionSuffix == index) continue;
+          if (const auto* function = std::get_if<ast::ParametersAndQualifiers>(&declarator.suffixes[index]))
+          {
+               if (current->CastTo<typeSystem::ArrayType>() != nullptr ||
+                   current->CastTo<typeSystem::FunctionType>() != nullptr)
+               {
+                    list.push_back(std::make_unique<diagnostics::TypeError>(
+                         std::format("Declaration of '{}' has an invalid function return type", name),
+                         function->location));
+                    return failure;
+               }
+               const auto isNoexcept = EvaluateNoexceptSpecifier(function->noexceptSpecifier);
+               if (!isNoexcept.has_value()) return failure;
+               const auto parameters =
+                    ParseFunctionParameters(function->parameters, languageLinkage, function->isVariadic);
+               if (!parameters.has_value()) return failure;
+
+               FunctionRequest request{};
+               request.returnType = current;
+               request.isVariadic = function->isVariadic;
+               request.isNoexcept = *isNoexcept;
+               request.languageLinkage = languageLinkage;
+               request.isConst = function->isConst;
+               request.isVolatile = function->isVolatile;
+               switch (function->refQualifier)
+               {
+               case ast::RefQualifier::None: request.refQualifier = typeSystem::FunctionRefQualifier::None; break;
+               case ast::RefQualifier::LValue: request.refQualifier = typeSystem::FunctionRefQualifier::LValue; break;
+               case ast::RefQualifier::RValue: request.refQualifier = typeSystem::FunctionRefQualifier::RValue; break;
+               }
+               request.parameterTypes.reserve(parameters->size());
+               for (const auto& parameter : *parameters)
+               {
+                    if (parameter.type == nullptr) return failure;
+                    const auto* parameterType = parameter.type;
+                    if (const auto* qualified = parameterType->CastTo<typeSystem::QualifiedType>();
+                        qualified != nullptr && qualified->qualifiers() != typeSystem::Qualifiers::None)
+                    {
+                         auto unqualified = ResolvedTypeToRequest(parameterType, false, false);
+                         unqualified.qualifiers = typeSystem::Qualifiers::None;
+                         parameterType = GetTypeContext().Get(unqualified);
+                    }
+                    request.parameterTypes.push_back(parameterType);
+               }
+               TypeRequest typeRequest{};
+               typeRequest.kind = TypeKind::Compound;
+               typeRequest.data = std::move(request);
+               current = GetTypeContext().Get(typeRequest);
+               continue;
+          }
           const auto* array = std::get_if<ast::ArrayBound>(&declarator.suffixes[index]);
-          if (array == nullptr) throw TracedException("TODO: function declarators are not implemented yet");
+          runtime_assert(array != nullptr, "Declarator suffix must be an array or function");
 
           if (array->size == nullptr)
           {
@@ -1016,7 +1186,14 @@ ecpps::ir::IR::DeclaratorTypeResult ecpps::ir::IR::ResolveDeclaratorType(
      {
           if (unbounded && LastDerivation(*declarator.nested) != Derivation::None)
                throw TracedException("TODO: pointers to arrays of unknown bound are not implemented yet");
-          auto inner = ResolveDeclaratorType(*declarator.nested, current, name, allowUnboundedOutermost);
+          auto inner = ResolveDeclaratorType(*declarator.nested, current, name, allowUnboundedOutermost, std::nullopt,
+                                             languageLinkage);
+          if (!inner.failed && HasMisplacedFunctionQualifiers(inner.type, true))
+          {
+               list.push_back(std::make_unique<diagnostics::TypeError>(
+                    "A cv- or ref-qualified function type cannot be nested in this declarator", idSource));
+               return failure;
+          }
           if (unbounded && !inner.failed)
           {
                if (!allowUnboundedOutermost) return rejectUnbounded();
@@ -1026,6 +1203,12 @@ ecpps::ir::IR::DeclaratorTypeResult ecpps::ir::IR::ResolveDeclaratorType(
      }
 
      if (unbounded && !allowUnboundedOutermost) return rejectUnbounded();
+     if (HasMisplacedFunctionQualifiers(current, true))
+     {
+          list.push_back(std::make_unique<diagnostics::TypeError>(
+               "A cv- or ref-qualified function type cannot be nested in this declarator", idSource));
+          return failure;
+     }
      return {.type = current, .unboundedArray = unbounded, .failed = false};
 }
 
