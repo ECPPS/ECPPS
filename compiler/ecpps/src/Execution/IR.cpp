@@ -1211,6 +1211,8 @@ void ecpps::ir::IR::ParseReturn(const ast::ReturnNode& node)
 
      runtime_assert(function != nullptr, "Function was null when parsing the function");
 
+     if (function == nullptr) return; // release
+
      auto& allocator = *this->GetContext().nodeAllocator;
      if (node.Value() == nullptr)
      {
