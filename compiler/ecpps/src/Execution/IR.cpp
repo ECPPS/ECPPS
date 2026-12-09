@@ -87,9 +87,52 @@ namespace
                                       ecpps::typeSystem::NonowningTypePointer right)
      {
           if (left == right) return true;
+          if (left == nullptr || right == nullptr) return false;
           const auto* leftClass = left != nullptr ? left->CastTo<ecpps::typeSystem::ClassType>() : nullptr;
           const auto* rightClass = right != nullptr ? right->CastTo<ecpps::typeSystem::ClassType>() : nullptr;
-          return leftClass != nullptr && rightClass != nullptr && leftClass->Info().id == rightClass->Info().id;
+          if (leftClass != nullptr || rightClass != nullptr)
+               return leftClass != nullptr && rightClass != nullptr && leftClass->Info().id == rightClass->Info().id;
+
+          const auto* leftPointer = left->CastTo<ecpps::typeSystem::PointerType>();
+          const auto* rightPointer = right->CastTo<ecpps::typeSystem::PointerType>();
+          if (leftPointer != nullptr || rightPointer != nullptr)
+               return leftPointer != nullptr && rightPointer != nullptr &&
+                      leftPointer->BaseType() == rightPointer->BaseType();
+
+          const auto* leftReference = left->CastTo<ecpps::typeSystem::ReferenceType>();
+          const auto* rightReference = right->CastTo<ecpps::typeSystem::ReferenceType>();
+          if (leftReference != nullptr || rightReference != nullptr)
+               return leftReference != nullptr && rightReference != nullptr &&
+                      leftReference->GetKind() == rightReference->GetKind() &&
+                      leftReference->BaseType() == rightReference->BaseType();
+
+          const auto* leftIntegral = left->CastTo<ecpps::typeSystem::IntegralType>();
+          const auto* rightIntegral = right->CastTo<ecpps::typeSystem::IntegralType>();
+          if (leftIntegral != nullptr || rightIntegral != nullptr)
+          {
+               if (leftIntegral == nullptr || rightIntegral == nullptr ||
+                   (left->CastTo<ecpps::typeSystem::BooleanType>() != nullptr) !=
+                        (right->CastTo<ecpps::typeSystem::BooleanType>() != nullptr))
+                    return false;
+               auto leftName = left->RawName();
+               auto rightName = right->RawName();
+               const auto stripTopLevelQualifiers = [](std::string& name)
+               {
+                    while (name.starts_with("const ") || name.starts_with("volatile "))
+                    {
+                         if (name.starts_with("const ")) name.erase(0, 6);
+                         else
+                              name.erase(0, 9);
+                    }
+               };
+               stripTopLevelQualifiers(leftName);
+               stripTopLevelQualifiers(rightName);
+               return leftName == rightName;
+          }
+
+          const auto* leftFunction = left->CastTo<ecpps::typeSystem::FunctionType>();
+          const auto* rightFunction = right->CastTo<ecpps::typeSystem::FunctionType>();
+          return leftFunction != nullptr && rightFunction != nullptr && leftFunction->CompareTo(rightFunction).SameAs();
      }
 
      [[nodiscard]] bool IsIntType(ecpps::typeSystem::NonowningTypePointer type) noexcept
@@ -103,11 +146,12 @@ namespace
      {
           std::string_view name;
           std::span<const ecpps::ir::FunctionScope::Parameter> parameters;
+          bool isVariadic{};
 
           [[nodiscard]] bool operator()(const std::shared_ptr<ecpps::ir::FunctionScope>& candidate) const
           {
                if (candidate->memberClassInfo != nullptr || candidate->Name() != this->name ||
-                   candidate->parameters.size() != this->parameters.size())
+                   candidate->isVariadic != this->isVariadic || candidate->parameters.size() != this->parameters.size())
                     return false;
                return std::ranges::equal(candidate->parameters, this->parameters, FunctionParameterTypesMatch,
                                          &ecpps::ir::FunctionScope::Parameter::type,
@@ -321,8 +365,52 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
 void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signature, const Location& source)
 {
      const auto& astParams = signature.parameters.parameters;
-     auto parsedParameters = ParseFunctionParameters(astParams);
+     auto functionLanguageLinkage = signature.externOptional.has_value() && signature.externOptional->View() == "C"
+                                         ? typeSystem::LanguageLinkage::C
+                                         : typeSystem::LanguageLinkage::Cpp;
+     const auto isNoexcept = EvaluateNoexceptSpecifier(signature.noexceptSpecifier);
+     if (!isNoexcept.has_value()) return;
+     auto parsedParameters = ParseFunctionParameters(astParams, functionLanguageLinkage, signature.isVariadic);
      if (!parsedParameters.has_value()) return;
+     if (!signature.externOptional.has_value() && signature.name != nullptr)
+     {
+          const auto name = signature.name->ToString(0);
+          const auto& declarations = this->GetContext().contextSequence.back()->GetScope().functions;
+          const bool hasCLinkageDeclaration =
+               std::ranges::any_of(declarations,
+                                   [&name](const auto& function)
+                                   {
+                                        return function->Name() == name && function->linkage == abi::Linkage::CLinkage;
+                                   });
+          if (hasCLinkageDeclaration)
+          {
+               Context trialContext = this->GetContext();
+               Diagnostics trialDiagnostics{};
+               trialContext.diagnostics = std::ref(trialDiagnostics);
+               IR trialIR{&trialContext};
+               auto cParameters =
+                    trialIR.ParseFunctionParameters(astParams, typeSystem::LanguageLinkage::C, signature.isVariadic);
+               if (cParameters.has_value())
+               {
+                    const auto cDeclaration =
+                         std::ranges::find_if(declarations,
+                                              [&name, &cParameters, &signature](const auto& function)
+                                              {
+                                                   return function->linkage == abi::Linkage::CLinkage &&
+                                                          FunctionSignatureMatcher{
+                                                               .name = name,
+                                                               .parameters = *cParameters,
+                                                               .isVariadic = signature.isVariadic,
+                                                          }(function);
+                                              });
+                    if (cDeclaration != declarations.end())
+                    {
+                         parsedParameters = std::move(cParameters);
+                         functionLanguageLinkage = typeSystem::LanguageLinkage::C;
+                    }
+               }
+          }
+     }
      auto parameters = std::move(*parsedParameters);
 
      const auto* returnType = this->ParseType(signature.type);
@@ -349,7 +437,7 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
           {
                linkage = abi::Linkage::CLinkage;
           }
-          else
+          else if (languageLinkage != "C++")
           {
                DiagnosticSink::Report(this->GetContext(),
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
@@ -403,23 +491,70 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
                .NamespacePath(namespacePath)
                .Build()};
      functionScope->parameters = parameters;
+     functionScope->isVariadic = signature.isVariadic;
+     functionScope->isNoexcept = *isNoexcept;
      functionScope->returnsByPointer = typeSystem::IsClass(returnType);
      auto& functions = this->GetContext().contextSequence.back()->GetScope().functions;
-     const auto existing =
-          std::ranges::find_if(functions, FunctionSignatureMatcher{.name = name, .parameters = parameters});
-     if (existing == functions.end()) functions.push_back(std::move(functionScope));
-     else if ((*existing)->returnType != returnType)
-          DiagnosticSink::Report(
-               this->GetContext(),
-               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                    "Function declaration has a different return type from its previous declaration", source));
+     const auto existing = std::ranges::find_if(
+          functions,
+          FunctionSignatureMatcher{.name = name, .parameters = parameters, .isVariadic = signature.isVariadic});
+     if (existing == functions.end())
+     {
+          if (linkage == abi::Linkage::CLinkage &&
+              std::ranges::any_of(functions,
+                                  [&name](const auto& function)
+                                  {
+                                       return function->Name() == name && function->linkage == abi::Linkage::CLinkage;
+                                  }))
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Conflicting declarations of a function with C language linkage", source));
+               return;
+          }
+          functions.push_back(std::move(functionScope));
+     }
+     else
+     {
+          if (!signature.externOptional.has_value())
+          {
+               linkage = (*existing)->linkage;
+               functionScope->linkage = linkage;
+          }
+          if ((*existing)->returnType != returnType)
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Function declaration has a different return type from its previous "
+                                           "declaration",
+                                           source));
+               return;
+          }
+          if ((*existing)->isNoexcept != *isNoexcept)
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Function redeclaration has a different exception specification", source));
+               return;
+          }
+          if ((*existing)->linkage != linkage)
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Function redeclaration has different language linkage", source));
+               return;
+          }
+     }
 }
 
 std::optional<std::vector<ecpps::ir::FunctionScope::Parameter>> ecpps::ir::IR::ParseFunctionParameters(
-     const std::span<const ast::FunctionParameter> parameters)
+     const std::span<const ast::FunctionParameter> parameters, const typeSystem::LanguageLinkage languageLinkage,
+     const bool isVariadic)
 {
      std::vector<FunctionScope::Parameter> result{};
+     std::vector<Location> parameterSources{};
      result.reserve(parameters.size());
+     parameterSources.reserve(parameters.size());
 
      const auto defaultArgument = [this](const ast::FunctionParameter& parameter)
      {
@@ -471,10 +606,33 @@ std::optional<std::vector<ecpps::ir::FunctionScope::Parameter>> ecpps::ir::IR::P
           if (!parameter.isParameterPack)
           {
                if (!packNames.empty()) return std::nullopt;
-               const auto* type = ParseType(parameter.type);
+               const auto* baseType = ParseType(parameter.type);
+               const auto resolved =
+                    parameter.syntax != nullptr && baseType != nullptr
+                         ? ResolveDeclaratorType(*parameter.syntax, baseType,
+                                                 parameter.name != nullptr ? parameter.name->ToString(0)
+                                                                           : "<parameter>",
+                                                 true, std::nullopt, languageLinkage)
+                         : DeclaratorTypeResult{.type = baseType, .failed = baseType == nullptr};
+               const auto* type = resolved.failed ? nullptr : resolved.type;
+               if (!resolved.failed && resolved.unboundedArray) type = PointerTo(type);
+               if (const auto* array = type == nullptr ? nullptr : type->CastTo<typeSystem::ArrayType>())
+                    type = PointerTo(array->ElementType());
+               if (type != nullptr && type->CastTo<typeSystem::FunctionType>() != nullptr) type = PointerTo(type);
                if (type == nullptr) return std::nullopt;
+               if (const auto* function = type->CastTo<typeSystem::FunctionType>();
+                   function != nullptr && (function->IsConst() || function->IsVolatile() ||
+                                           function->RefQualifier() != typeSystem::FunctionRefQualifier::None))
+               {
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                "A cv- or ref-qualified function type cannot be used as a parameter",
+                                                parameter.type->Source()));
+                    return std::nullopt;
+               }
                result.emplace_back(parameter.name != nullptr ? parameter.name->ToString(0) : "", type, false,
                                    parameter.defaultInitialiser != nullptr, defaultArgument(parameter));
+               parameterSources.push_back(parameter.type->Source());
                continue;
           }
 
@@ -506,11 +664,45 @@ std::optional<std::vector<ecpps::ir::FunctionScope::Parameter>> ecpps::ir::IR::P
                Context elementContext = this->GetContext();
                elementContext.contextSequence.push_back(std::make_shared<NamespaceContext>(elementScope.get()));
                IR elementIR{&elementContext};
-               const auto* type = elementIR.ParseType(parameter.type);
+               const auto* baseType = elementIR.ParseType(parameter.type);
+               const auto resolved =
+                    parameter.syntax != nullptr && baseType != nullptr
+                         ? elementIR.ResolveDeclaratorType(*parameter.syntax, baseType,
+                                                           parameter.name != nullptr ? parameter.name->ToString(0)
+                                                                                     : "<parameter>",
+                                                           true, std::nullopt, languageLinkage)
+                         : DeclaratorTypeResult{.type = baseType, .failed = baseType == nullptr};
+               const auto* type = resolved.failed ? nullptr : resolved.type;
+               if (!resolved.failed && resolved.unboundedArray) type = elementIR.PointerTo(type);
+               if (const auto* array = type == nullptr ? nullptr : type->CastTo<typeSystem::ArrayType>())
+                    type = elementIR.PointerTo(array->ElementType());
+               if (type != nullptr && type->CastTo<typeSystem::FunctionType>() != nullptr)
+                    type = elementIR.PointerTo(type);
                if (type == nullptr) return std::nullopt;
                result.emplace_back(parameter.name != nullptr ? parameter.name->ToString(0) : "", type, false,
                                    parameter.defaultInitialiser != nullptr, defaultArgument(parameter));
+               parameterSources.push_back(parameter.type->Source());
           }
+     }
+     if (result.size() == 1 && result.front().type->CastTo<typeSystem::VoidType>() != nullptr &&
+         result.front().name.empty() && !isVariadic)
+     {
+          result.clear();
+          return result;
+     }
+     const auto invalidVoidParameter =
+          std::ranges::find_if(result,
+                               [](const FunctionScope::Parameter& parameter)
+                               {
+                                    return parameter.type->CastTo<typeSystem::VoidType>() != nullptr;
+                               });
+     if (invalidVoidParameter != result.end())
+     {
+          const auto index = static_cast<std::size_t>(std::distance(result.begin(), invalidVoidParameter));
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "A void parameter must be the sole unnamed parameter", parameterSources[index]));
+          return std::nullopt;
      }
      return result;
 }
@@ -661,10 +853,56 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 {
      if (ParseConstructorDefinition(node)) return;
 
-     auto parsedParameters = ParseFunctionParameters(node.Signature().parameters.parameters);
+     auto functionLanguageLinkage =
+          node.Signature().externOptional.has_value() && node.Signature().externOptional->View() == "C"
+               ? typeSystem::LanguageLinkage::C
+               : typeSystem::LanguageLinkage::Cpp;
+     const auto isNoexcept = EvaluateNoexceptSpecifier(node.Signature().noexceptSpecifier);
+     if (!isNoexcept.has_value()) return;
+     auto parsedParameters = ParseFunctionParameters(node.Signature().parameters.parameters, functionLanguageLinkage,
+                                                     node.Signature().isVariadic);
      if (!parsedParameters.has_value()) return;
+     if (!node.Signature().externOptional.has_value() && node.Signature().name != nullptr)
+     {
+          const auto name = node.Signature().name->ToString(0);
+          const auto& declarations = this->GetContext().contextSequence.back()->GetScope().functions;
+          const bool hasCLinkageDeclaration =
+               std::ranges::any_of(declarations,
+                                   [&name](const auto& function)
+                                   {
+                                        return function->Name() == name && function->linkage == abi::Linkage::CLinkage;
+                                   });
+          if (hasCLinkageDeclaration)
+          {
+               Context trialContext = this->GetContext();
+               Diagnostics trialDiagnostics{};
+               trialContext.diagnostics = std::ref(trialDiagnostics);
+               IR trialIR{&trialContext};
+               auto cParameters =
+                    trialIR.ParseFunctionParameters(node.Signature().parameters.parameters,
+                                                    typeSystem::LanguageLinkage::C, node.Signature().isVariadic);
+               if (cParameters.has_value())
+               {
+                    const auto cDeclaration =
+                         std::ranges::find_if(declarations,
+                                              [&name, &cParameters, &node](const auto& function)
+                                              {
+                                                   return function->linkage == abi::Linkage::CLinkage &&
+                                                          FunctionSignatureMatcher{
+                                                               .name = name,
+                                                               .parameters = *cParameters,
+                                                               .isVariadic = node.Signature().isVariadic,
+                                                          }(function);
+                                              });
+                    if (cDeclaration != declarations.end())
+                    {
+                         parsedParameters = std::move(cParameters);
+                         functionLanguageLinkage = typeSystem::LanguageLinkage::C;
+                    }
+               }
+          }
+     }
      auto parameters = std::move(*parsedParameters);
-     if (parameters.size() == 1 && *parameters.at(0).type == typeSystem::g_void.get()) parameters.clear();
 
      for (const auto& param : parameters)
      {
@@ -701,7 +939,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           {
                linkage = abi::Linkage::CLinkage;
           }
-          else
+          else if (languageLinkage != "C++")
           {
                DiagnosticSink::Report(this->GetContext(),
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
@@ -757,20 +995,58 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                .NamespacePath(namespacePath)
                .Build()};
      functionScope->parameters = parameters;
+     functionScope->isVariadic = node.Signature().isVariadic;
+     functionScope->isNoexcept = *isNoexcept;
      functionScope->returnsByPointer = typeSystem::IsClass(returnType);
      functionScope->linkage = linkage;
      functionScope->isMemberFunctionDefined = true;
      auto& functions = this->GetContext().contextSequence.back()->GetScope().functions;
-     const auto matchingDeclaration =
-          std::ranges::find_if(functions, FunctionSignatureMatcher{.name = name, .parameters = parameters});
+     const auto matchingDeclaration = std::ranges::find_if(
+          functions,
+          FunctionSignatureMatcher{.name = name, .parameters = parameters, .isVariadic = node.Signature().isVariadic});
+     if (matchingDeclaration == functions.end() && linkage == abi::Linkage::CLinkage &&
+         std::ranges::any_of(functions,
+                             [&name](const auto& function)
+                             {
+                                  return function->Name() == name && function->linkage == abi::Linkage::CLinkage;
+                             }))
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "Conflicting declarations of a function with C language linkage", node.Source()));
+          return;
+     }
      if (matchingDeclaration != functions.end())
      {
+          if (!node.Signature().externOptional.has_value())
+          {
+               linkage = (*matchingDeclaration)->linkage;
+               functionScope->linkage = linkage;
+          }
           if ((*matchingDeclaration)->returnType != returnType)
           {
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                          "Function definition has a different return type from its declaration", node.Source()));
+               return;
+          }
+          if ((*matchingDeclaration)->isNoexcept != *isNoexcept)
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Function definition has a different exception specification from its "
+                                           "declaration",
+                                           node.Source()));
+               return;
+          }
+          if ((*matchingDeclaration)->linkage != linkage)
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "Function definition has different language linkage from its "
+                                           "declaration",
+                                           node.Source()));
                return;
           }
           if ((*matchingDeclaration)->isMemberFunctionDefined)
@@ -782,6 +1058,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           }
           functionScope = *matchingDeclaration;
           functionScope->parameters = parameters;
+          functionScope->isVariadic = node.Signature().isVariadic;
           functionScope->source = node.Source();
           functionScope->returnsByPointer = typeSystem::IsClass(returnType);
           functionScope->callingConvention = node.Signature().callingConvention;
@@ -951,7 +1228,7 @@ void ecpps::ir::IR::ParseReturn(const ast::ReturnNode& node)
           return;
      }
 
-     auto returnExpression = ParseExpression(node.Value());
+     auto returnExpression = ParseExpression(node.Value(), function->returnType);
      if (returnExpression == nullptr) return;
 
      auto optionalConstexpr = returnExpression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});

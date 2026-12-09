@@ -1,9 +1,35 @@
 #pragma once
 
 #include <format>
+#include <memory>
 #include "Execution/Expressions.h"
+namespace ecpps::ir
+{
+     struct FunctionScope;
+}
 namespace ecpps::ir::high
 {
+     class FunctionAddressNode final : public NodeBase
+     {
+     public:
+          explicit FunctionAddressNode(std::shared_ptr<FunctionScope> function, Location source)
+              : NodeBase(NodeKind::FunctionAddress, source), _function(std::move(function))
+          {
+          }
+
+          [[nodiscard]] const std::shared_ptr<FunctionScope>& Function(void) const noexcept
+          {
+               return this->_function;
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override
+          {
+               return std::string(indent * ast::PrettyIndent, ' ') + "&<function>";
+          }
+
+     private:
+          std::shared_ptr<FunctionScope> _function;
+     };
+
      class AdditionNode final : public NodeBase
      {
      public:

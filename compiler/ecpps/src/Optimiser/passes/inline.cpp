@@ -560,8 +560,10 @@ namespace
                std::vector<const SingleAssignRegisterNode*> arguments{};
                arguments.reserve(callNode->Arguments().size());
                for (const auto* argument : callNode->Arguments()) arguments.push_back(state.Map(*argument));
+               const auto* functionPointer = callNode->IsIndirect() ? state.Map(callNode->FunctionPointer()) : nullptr;
                output.push_back(MakeNode<SSACallNode>(state.allocator, std::move(result), &callNode->Function(),
-                                                      std::move(arguments), node.Source(), callNode->AbiCleanupKind()));
+                                                      std::move(arguments), node.Source(), callNode->AbiCleanupKind(),
+                                                      functionPointer, callNode->FunctionOwner()));
                return true;
           }
 

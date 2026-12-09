@@ -2,6 +2,7 @@
 
 #include <RuntimeAssert.h>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include "../Parsing/AST.h"
 #include "Context.h"
@@ -1071,6 +1072,35 @@ namespace ecpps::ir
           const SingleAssignRegisterNode* _operand;
      };
 
+     class SSAFunctionAddressNode final : public NodeBase
+     {
+     public:
+          explicit SSAFunctionAddressNode(SSAPointer result, std::shared_ptr<FunctionScope> function, Location source)
+              : NodeBase(NodeKind::FunctionAddress, source), _result(std::move(result)), _function(std::move(function))
+          {
+               runtime_assert(this->_result != nullptr && this->_function != nullptr, "Invalid function address");
+          }
+
+          [[nodiscard]] const SingleAssignRegisterNode& Result(void) const noexcept
+          {
+               return *this->_result;
+          }
+          [[nodiscard]] const std::shared_ptr<FunctionScope>& Function(void) const noexcept
+          {
+               return this->_function;
+          }
+
+          [[nodiscard]] std::string ToString(std::size_t indent) const override
+          {
+               return std::format("{: <{}}{} = __function_address({})", ' ', indent * ast::PrettyIndent,
+                                  this->_result->ToString(0), this->_function->Name().value_or("__unknown"));
+          }
+
+     private:
+          SSAPointer _result;
+          std::shared_ptr<FunctionScope> _function;
+     };
+
      class SSADerefNode final : public NodeBase
      {
      public:
@@ -1115,13 +1145,18 @@ namespace ecpps::ir
      public:
           explicit SSACallNode(std::optional<SSAPointer> result, const FunctionScope* function,
                                std::vector<const SingleAssignRegisterNode*> arguments, Location source,
-                               ABICleanupKind abiCleanupKind = ABICleanupKind::None)
+                               ABICleanupKind abiCleanupKind = ABICleanupKind::None,
+                               const SingleAssignRegisterNode* functionPointer = nullptr,
+                               std::shared_ptr<FunctionScope> functionOwner = nullptr)
               : NodeBase(NodeKind::Call, source), _result(std::move(result)), _function(function),
-                _arguments(std::move(arguments)), _abiCleanupKind(abiCleanupKind)
+                _arguments(std::move(arguments)), _abiCleanupKind(abiCleanupKind), _functionPointer(functionPointer),
+                _functionOwner(std::move(functionOwner))
           {
                runtime_assert(this->_function != nullptr, "Invalid function scope");
+               runtime_assert((this->_functionPointer != nullptr) == this->_indirect, "Invalid indirect call target");
 
                for (const auto& argument : this->_arguments) argument->Use();
+               if (this->_functionPointer != nullptr) this->_functionPointer->Use();
           }
 
           [[nodiscard]] bool HasResult() const noexcept
@@ -1152,6 +1187,23 @@ namespace ecpps::ir
           {
                return this->_abiCleanupKind;
           }
+          [[nodiscard]] bool IsIndirect(void) const noexcept
+          {
+               return this->_indirect;
+          }
+          [[nodiscard]] const SingleAssignRegisterNode& FunctionPointer(void) const noexcept
+          {
+               if (this->_functionPointer == nullptr)
+               {
+                    runtime_assert(this->_functionPointer != nullptr, "Call has no indirect target");
+                    std::terminate();
+               }
+               return *this->_functionPointer;
+          }
+          [[nodiscard]] const std::shared_ptr<FunctionScope>& FunctionOwner(void) const noexcept
+          {
+               return this->_functionOwner;
+          }
 
           [[nodiscard]] std::string ToString(std::size_t indent) const override
           {
@@ -1175,6 +1227,9 @@ namespace ecpps::ir
           const FunctionScope* _function;
           std::vector<const SingleAssignRegisterNode*> _arguments;
           ABICleanupKind _abiCleanupKind{ABICleanupKind::None};
+          const SingleAssignRegisterNode* _functionPointer{};
+          bool _indirect = _functionPointer != nullptr;
+          std::shared_ptr<FunctionScope> _functionOwner{};
      };
 
      class SSAReturnNode final : public NodeBase

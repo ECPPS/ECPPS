@@ -32,6 +32,7 @@ namespace ecpps::ir
           Xor,
           CompareExchange,
           Call,
+          FunctionAddress,
           AddressOf,
           Dereference,
           Store,

@@ -57,6 +57,7 @@ namespace ecpps::abi::encoders::x8664
           constexpr static std::size_t Mul = 22;
           constexpr static std::size_t Div = 23;
           constexpr static std::size_t UD2 = 24;
+          constexpr static std::size_t FunctionAddress = 25;
      };
 
      enum struct EncodingSpillage : std::uint8_t
@@ -274,6 +275,13 @@ namespace ecpps::abi::encoders::x8664
           struct CallInstruction
           {
                std::size_t indexToTable{};
+               const ir::FunctionScope* scope{};
+               RegisterIndex targetRegister{};
+               bool isIndirect{};
+          };
+          struct FunctionAddressInstruction
+          {
+               RegisterOperand destination{};
                const ir::FunctionScope* scope{};
           };
 
@@ -563,6 +571,10 @@ namespace ecpps::abi::encoders::x8664
           [[nodiscard]] static ir::abstract::Instruction BuildMovzx(Width destinationWidth, Width sourceWidth,
                                                                     Operand destination, Operand source);
           [[nodiscard]] ir::abstract::Instruction BuildCall(std::size_t functionIndex);
+          [[nodiscard]] ir::abstract::Instruction BuildCallIndirect(std::size_t functionIndex,
+                                                                    RegisterIndex targetRegister);
+          [[nodiscard]] ir::abstract::Instruction BuildFunctionAddress(RegisterIndex destination,
+                                                                       std::size_t functionIndex);
           [[nodiscard]] ir::abstract::Instruction BuildMul(Width width, Operand source);
           [[nodiscard]] ir::abstract::Instruction BuildDiv(Width width, Operand source);
           [[nodiscard]] static ir::abstract::Instruction BuildLea(Width width, RegisterOperand destination,

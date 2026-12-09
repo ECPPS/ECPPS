@@ -145,17 +145,19 @@ std::vector<std::byte> ecpps::linker::elf::ELFObjectLinker::CodeSection(
      {
           const auto position = where.Value();
           const auto call = relocation.apply(false);
-          if (call.size() != 5 || position + call.size() > this->_text.size())
+          const auto relativeOffset = relocation.relativeOffset;
+          if (position > this->_text.size() || call.size() > this->_text.size() - position ||
+              relativeOffset > call.size() || sizeof(std::int32_t) > call.size() - relativeOffset)
                throw std::runtime_error("ELFObjectLinker: invalid call relocation range");
 
           std::ranges::copy(call, this->_text.begin() + static_cast<std::ptrdiff_t>(position));
-          std::fill_n(this->_text.begin() + static_cast<std::ptrdiff_t>(position + 1), sizeof(std::int32_t),
-                      std::byte{0});
+          std::fill_n(this->_text.begin() + static_cast<std::ptrdiff_t>(position + relativeOffset),
+                      sizeof(std::int32_t), std::byte{0});
 
           this->_relocations.emplace_back(Relocation{
-               .offset = position + 1,
+               .offset = position + relativeOffset,
                .symbolName = relocation.symbolName,
-               .type = R_X86_64_PLT32,
+               .type = relocation.kind == codegen::RelocationKind::FunctionAddress ? R_X86_64_PC32 : R_X86_64_PLT32,
                .addend = -4,
           });
      }

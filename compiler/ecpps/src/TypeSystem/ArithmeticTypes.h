@@ -1,10 +1,24 @@
 #pragma once
 #include <limits>
 #include <memory>
+#include <vector>
 #include "TypeBase.h"
 
 namespace ecpps::typeSystem
 {
+     enum struct LanguageLinkage : std::uint_fast8_t
+     {
+          Cpp,
+          C,
+     };
+
+     enum struct FunctionRefQualifier : std::uint_fast8_t
+     {
+          None,
+          LValue,
+          RValue,
+     };
+
      enum struct Signedness : bool
      {
           Signed = true,
@@ -107,6 +121,88 @@ namespace ecpps::typeSystem
           }
           [[nodiscard]] std::string RawName(void) const noexcept final;
           [[nodiscard]] std::size_t Width(void) const noexcept final;
+     };
+
+     class FunctionType final : public TypeBase
+     {
+     public:
+          explicit FunctionType(NonowningTypePointer returnType, std::vector<NonowningTypePointer> parameterTypes,
+                                bool isVariadic, bool isNoexcept, LanguageLinkage languageLinkage, bool isConst,
+                                bool isVolatile, FunctionRefQualifier refQualifier, std::string name)
+              : TypeBase(std::move(name)), _returnType(returnType), _parameterTypes(std::move(parameterTypes)),
+                _isVariadic(isVariadic), _isNoexcept(isNoexcept), _languageLinkage(languageLinkage), _isConst(isConst),
+                _isVolatile(isVolatile), _refQualifier(refQualifier)
+          {
+          }
+
+          [[nodiscard]] NonowningTypePointer ReturnType(void) const noexcept
+          {
+               return this->_returnType;
+          }
+          [[nodiscard]] const std::vector<NonowningTypePointer>& ParameterTypes(void) const noexcept
+          {
+               return this->_parameterTypes;
+          }
+          [[nodiscard]] bool IsVariadic(void) const noexcept
+          {
+               return this->_isVariadic;
+          }
+          [[nodiscard]] bool IsNoexcept(void) const noexcept
+          {
+               return this->_isNoexcept;
+          }
+          [[nodiscard]] LanguageLinkage GetLanguageLinkage(void) const noexcept
+          {
+               return this->_languageLinkage;
+          }
+          [[nodiscard]] bool IsConst(void) const noexcept
+          {
+               return this->_isConst;
+          }
+          [[nodiscard]] bool IsVolatile(void) const noexcept
+          {
+               return this->_isVolatile;
+          }
+          [[nodiscard]] FunctionRefQualifier RefQualifier(void) const noexcept
+          {
+               return this->_refQualifier;
+          }
+          [[nodiscard]] bool SameExceptNoexcept(const FunctionType& other) const noexcept
+          {
+               return this->_returnType == other._returnType && this->_parameterTypes == other._parameterTypes &&
+                      this->_isVariadic == other._isVariadic && this->_languageLinkage == other._languageLinkage &&
+                      this->_isConst == other._isConst && this->_isVolatile == other._isVolatile &&
+                      this->_refQualifier == other._refQualifier;
+          }
+          [[nodiscard]] std::string RawName(void) const override;
+          [[nodiscard]] TypeTraits Traits(void) const noexcept override
+          {
+               return TypeTraits{TypeTraitEnum::Incomplete};
+          }
+          [[nodiscard]] bool IsComplete(void) const noexcept override
+          {
+               return false;
+          }
+          [[nodiscard]] std::size_t Size(void) const noexcept override
+          {
+               return 0;
+          }
+          [[nodiscard]] std::size_t Alignment(void) const noexcept override
+          {
+               return 0;
+          }
+          [[nodiscard]] ConversionSequence CompareTo(NonowningTypePointer other) const override;
+          [[nodiscard]] NonowningTypePointer CommonWith(NonowningTypePointer other) const override;
+
+     private:
+          NonowningTypePointer _returnType;
+          std::vector<NonowningTypePointer> _parameterTypes;
+          bool _isVariadic;
+          bool _isNoexcept;
+          LanguageLinkage _languageLinkage;
+          bool _isConst;
+          bool _isVolatile;
+          FunctionRefQualifier _refQualifier;
      };
 
      class PointerType final : public QualifiedType

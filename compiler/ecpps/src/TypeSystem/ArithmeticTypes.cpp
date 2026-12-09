@@ -51,6 +51,11 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::IntegralType::CompareTo
           sequence.Push(ConversionSequence::ConversionKind::BooleanConversion);
           return ConversionSequence{sequence};
      }
+     if (this->CastTo<BooleanType>() != nullptr && IsPointer(other))
+     {
+          sequence.Push(ConversionSequence::ConversionKind::BooleanConversion);
+          return ConversionSequence{sequence};
+     }
 
      if (IsIntegral(other))
      {
@@ -246,7 +251,8 @@ const ecpps::typeSystem::IntegralType* ecpps::typeSystem::PromoteInteger(const I
 
      const auto rank = RankInteger(integer);
      if (rank < IntegerConversionRank::Int)
-          return integer->Sign() == Signedness::Signed ? g_int.get() : g_unsignedInt.get();
+          return integer->Sign() == Signedness::Signed || integer->Width() < g_int->Width() ? g_int.get()
+                                                                                            : g_unsignedInt.get();
 
      return integer;
 }
@@ -254,6 +260,47 @@ const ecpps::typeSystem::IntegralType* ecpps::typeSystem::PromoteInteger(const I
 std::size_t ecpps::typeSystem::PointerType::Size(void) const noexcept
 {
      return abi::ABI::Current().PointerSize();
+}
+
+std::string ecpps::typeSystem::FunctionType::RawName(void) const
+{
+     std::string built = this->_returnType->RawName() + " (";
+     for (std::size_t index = 0; index < this->_parameterTypes.size(); index++)
+     {
+          if (index != 0) built += ", ";
+          built += this->_parameterTypes[index]->RawName();
+     }
+     if (this->_isVariadic)
+     {
+          if (!this->_parameterTypes.empty()) built += ", ";
+          built += "...";
+     }
+     built += ')';
+     if (this->_isConst) built += " const";
+     if (this->_isVolatile) built += " volatile";
+     switch (this->_refQualifier)
+     {
+     case FunctionRefQualifier::None: break;
+     case FunctionRefQualifier::LValue: built += " &"; break;
+     case FunctionRefQualifier::RValue: built += " &&"; break;
+     }
+     if (this->_isNoexcept) built += " noexcept";
+     if (this->_languageLinkage == LanguageLinkage::C) built = "extern C " + built;
+     return built;
+}
+
+ecpps::typeSystem::ConversionSequence ecpps::typeSystem::FunctionType::CompareTo(const NonowningTypePointer other) const
+{
+     const auto* function = other == nullptr ? nullptr : other->CastTo<FunctionType>();
+     if (function == nullptr || !this->SameExceptNoexcept(*function) || this->_isNoexcept != function->_isNoexcept)
+          return ConversionSequence{std::nullopt};
+     return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
+}
+
+ecpps::typeSystem::NonowningTypePointer ecpps::typeSystem::FunctionType::CommonWith(
+     const NonowningTypePointer other) const
+{
+     return this->CompareTo(other).SameAs() ? this : nullptr;
 }
 
 std::size_t ecpps::typeSystem::PointerType::Alignment(void) const noexcept
@@ -292,6 +339,21 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
           if (!elementComparison.SameAs()) return ConversionSequence{std::nullopt};
           return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::ArrayToPointer}};
      }
+     if (const auto* functionType = other == nullptr ? nullptr : other->CastTo<FunctionType>(); functionType != nullptr)
+     {
+          const auto* targetFunction = this->_baseType->CastTo<FunctionType>();
+          if (targetFunction == nullptr || !targetFunction->SameExceptNoexcept(*functionType) ||
+              (!functionType->IsNoexcept() && targetFunction->IsNoexcept()))
+               return ConversionSequence{std::nullopt};
+          if (functionType->IsNoexcept() != targetFunction->IsNoexcept())
+          {
+               SBOVector<ConversionSequence::ConversionKind> sequence{};
+               sequence.Push(ConversionSequence::ConversionKind::FunctionToPointer);
+               sequence.Push(ConversionSequence::ConversionKind::FunctionPointerConversion);
+               return ConversionSequence{sequence};
+          }
+          return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::FunctionToPointer}};
+     }
      if (!IsPointer(other)) return ConversionSequence{std::nullopt};
 
      const auto* const otherPointer = other->CastTo<PointerType>();
@@ -301,18 +363,31 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
      const auto* const qualifiedType = otherPointer->BaseType()->CastTo<QualifiedType>();
      const auto* const thisType = this->BaseType()->CastTo<QualifiedType>();
 
-     runtime_assert(qualifiedType != nullptr, "unqualifiable object type!");
-     runtime_assert(thisType != nullptr, "unqualifiable object type!");
-
-     if (qualifiedType->IsConst() && !thisType->IsConst()) castedAwayQualifiers = true;
-     if (qualifiedType->IsVolatile() && !thisType->IsVolatile()) castedAwayQualifiers = true;
+     if (qualifiedType != nullptr && thisType != nullptr)
+     {
+          if (qualifiedType->IsConst() && !thisType->IsConst()) castedAwayQualifiers = true;
+          if (qualifiedType->IsVolatile() && !thisType->IsVolatile()) castedAwayQualifiers = true;
+     }
      if (castedAwayQualifiers)
      {
           return ConversionSequence{std::nullopt, "converting arrays to pointers cannot cast away qualifiers"};
      }
 
-     if (this->_baseType->CastTo<VoidType>() != nullptr)
+     if (this->_baseType->CastTo<VoidType>() != nullptr && IsObject(otherPointer->BaseType()))
           return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::PointerConversion}};
+
+     const auto* targetFunction = this->_baseType->CastTo<FunctionType>();
+     const auto* sourceFunction = otherPointer->BaseType()->CastTo<FunctionType>();
+     if (targetFunction != nullptr || sourceFunction != nullptr)
+     {
+          if (targetFunction == nullptr || sourceFunction == nullptr ||
+              !targetFunction->SameExceptNoexcept(*sourceFunction) ||
+              (!sourceFunction->IsNoexcept() && targetFunction->IsNoexcept()))
+               return ConversionSequence{std::nullopt};
+          if (sourceFunction->IsNoexcept() && !targetFunction->IsNoexcept())
+               return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::FunctionPointerConversion}};
+          return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
+     }
 
      const auto subobjectComparison = otherPointer->_baseType->CompareTo(this->_baseType);
 

@@ -42,11 +42,21 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      EncoderImplementation<ecpps::ir::abstract::VirtualInstructionType::Call>(
           const std::vector<ecpps::ir::abstract::VirtualRegister>& registerArray)
 {
-     runtime_assert(registerArray.size() == 1,
-                    std::format("Invalid register array! Specified: {}, expected: [index]", registerArray.size()));
+     runtime_assert(registerArray.size() == 1 || registerArray.size() == 2,
+                    std::format("Invalid register array! Specified: {}, expected: [index] or [index, target]",
+                                registerArray.size()));
 
      auto built = this->PrepareForCall();
-     built.push_back(BuildCall(registerArray[0].index));
+     if (registerArray.size() == 1) built.push_back(BuildCall(registerArray[0].index));
+     else
+     {
+          const auto& target = registerArray[1];
+          ecpps::detail::AppendRange(built, this->EnsureMaterialisation(target));
+          const auto targetRegister = this->PhysicalRegisterOf(target);
+          built.push_back(BuildCallIndirect(registerArray[0].index, targetRegister));
+          const auto remainingUses = this->ConsumeUse(target);
+          if (remainingUses == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
+     }
      this->ReleaseArgumentRegisters();
      return built;
 }

@@ -101,15 +101,20 @@ std::vector<std::byte> CoffLinker::CodeSection(std::vector<std::byte> data,
           std::unordered_map<std::string, std::vector<std::byte>> meow{};
           const auto call = relocation.apply(relocation.isIndirect);
           const auto pos = where.Value();
+          const auto relativeOffset = relocation.kind == codegen::RelocationKind::FunctionAddress
+                                           ? relocation.relativeOffset
+                                      : call.size() == 6 ? 2uz
+                                                         : relocation.relativeOffset;
+          if (pos > section.data.size() || call.size() > section.data.size() - pos || relativeOffset > call.size() ||
+              sizeof(std::uint32_t) > call.size() - relativeOffset)
+               throw std::runtime_error("CoffLinker: invalid relocation range");
 
-          for (std::size_t i = 0; i < call.size() && (pos + i) < section.data.size(); i++)
-               section.data[pos + i] = call[i];
-
-          for (std::size_t i = 2; i < call.size() && (pos + i) < section.data.size(); i++)
-               section.data[pos + i] = std::byte{0};
+          std::ranges::copy(call, section.data.begin() + static_cast<std::ptrdiff_t>(pos));
+          std::fill_n(section.data.begin() + static_cast<std::ptrdiff_t>(pos + relativeOffset), sizeof(std::uint32_t),
+                      std::byte{0});
 
           COFFRelocation r{};
-          r.offset = static_cast<std::uint32_t>(pos) + (call.size() == 6 ? 2 : 1);
+          r.offset = static_cast<std::uint32_t>(pos + relativeOffset);
           r.symbolName = _symbols.at(this->_symbolOffsets.at(relocation.symbolName)).name;
           r.type = REL_REL32;
           r.sectionIndex = 0;

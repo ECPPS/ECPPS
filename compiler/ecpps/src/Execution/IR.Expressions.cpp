@@ -237,7 +237,7 @@ static bool FunctionTemplateAccepts(const ecpps::ast::TemplateNode& patternTempl
                                 });
 }
 
-static bool IsMoreSpecializedFunctionTemplate(const std::shared_ptr<ecpps::ir::FunctionScope>& left,
+static bool IsMoreSpecialisedFunctionTemplate(const std::shared_ptr<ecpps::ir::FunctionScope>& left,
                                               const std::shared_ptr<ecpps::ir::FunctionScope>& right)
 {
      if (left == nullptr || right == nullptr || left->templateId == ecpps::typeSystem::InvalidTemplateId ||
@@ -275,7 +275,7 @@ static bool IsBetterFunctionCandidate(const CompareByPriority::Candidate& left,
      const bool leftIsTemplate = left.function->templateId != ecpps::typeSystem::InvalidTemplateId;
      const bool rightIsTemplate = right.function->templateId != ecpps::typeSystem::InvalidTemplateId;
      if (leftIsTemplate != rightIsTemplate) return !leftIsTemplate;
-     return leftIsTemplate && IsMoreSpecializedFunctionTemplate(left.function, right.function);
+     return leftIsTemplate && IsMoreSpecialisedFunctionTemplate(left.function, right.function);
 }
 
 static const CompareByPriority::Candidate* SelectBestFunctionCandidate(
@@ -718,6 +718,13 @@ Expression ecpps::ir::IR::ParseDereferenceExpression(Expression operand, const L
 {
      runtime_assert(operand != nullptr, "Operand was null");
      if (operand->Type() == nullptr) return nullptr;
+
+     if (operand->Type()->CastTo<typeSystem::FunctionType>() != nullptr)
+     {
+          const auto* functionPointerType = this->PointerTo(operand->Type());
+          operand = ConvertTo(std::move(operand), functionPointerType);
+          if (operand == nullptr) return nullptr;
+     }
 
      if (IsArray(operand->Type()))
      {
@@ -1359,6 +1366,11 @@ Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& nod
      case ast::Operator::Ampersand: return this->ParseAddressOfExpression(std::move(operand), node.Source());
      case ast::Operator::Tilde: return this->ParseBitwiseNotExpression(std::move(operand), node.Source());
      case ast::Operator::Exclamation:
+          if (const auto* functionType = operand->Type()->CastTo<typeSystem::FunctionType>())
+          {
+               operand = ConvertTo(std::move(operand), PointerTo(functionType));
+               if (operand == nullptr) return nullptr;
+          }
           if (!IsScalar(operand->Type()))
           {
                DiagnosticSink::Report(this->GetContext(),
@@ -1478,7 +1490,9 @@ Expression ecpps::ir::IR::ParseBinaryExpression(const ast::BinaryOperatorNode& n
           return nullptr;
      }
 
-     auto right = ParseExpression(node.Right());
+     const auto* assignmentPointerType =
+          operator_ == ast::Operator::Assignment ? left->Type()->CastTo<typeSystem::PointerType>() : nullptr;
+     auto right = ParseExpression(node.Right(), assignmentPointerType != nullptr ? left->Type() : nullptr);
      if (left == nullptr || right == nullptr) return nullptr;
 
      if ((operator_ == ast::Operator::Plus || operator_ == ast::Operator::Minus) &&
@@ -1776,6 +1790,17 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      if (classType == nullptr)
           return report("Member function access requires a pointer to a class", memberAccess.Source());
      if (!RequireComplete(classType, memberAccess.Source(), "member function access")) return nullptr;
+
+     for (const auto& field : classType->Info().fields)
+          if (field.name == memberName)
+          {
+               const auto* fieldPointer = field.type->CastTo<typeSystem::PointerType>();
+               if (fieldPointer == nullptr || fieldPointer->BaseType()->CastTo<typeSystem::FunctionType>() == nullptr)
+                    break;
+               auto callee = BuildMemberAccess(std::move(receiverPointer), classType->Info(), field, memberSource);
+               if (callee == nullptr) return nullptr;
+               return ParseIndirectCall(node, std::move(callee));
+          }
 
      const auto classRecord = this->GetContext().classTable->classes.find(classType->Info().id);
      if (classRecord == this->GetContext().classTable->classes.end() || classRecord->second.scope == nullptr)
@@ -2182,7 +2207,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
      auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{new (*this->GetContext().nodeAllocator) FunctionCallNode(
           candidate, std::move(evaluatedArguments), node.Source())};
-     return std::make_unique<PRValue>(candidate->returnType, std::move(call), false);
+     return BuildFunctionCallResult(candidate->returnType, std::move(call), node.Source());
 }
 
 Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, Expression object,
@@ -2474,17 +2499,7 @@ Expression ecpps::ir::IR::ParseMemberOperatorCall(const std::string_view name, E
 
      auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{
           new (*this->GetContext().nodeAllocator) FunctionCallNode(candidate, std::move(evaluatedArguments), source)};
-     if (const auto* referenceType = candidate->returnType->CastTo<typeSystem::ReferenceType>();
-         referenceType != nullptr)
-     {
-          auto pointerResult = std::make_unique<PRValue>(PointerTo(referenceType->BaseType()), std::move(call), false);
-          auto dereference = std::unique_ptr<high::DereferenceNode, IRDeleter>{
-               new (*this->GetContext().nodeAllocator) high::DereferenceNode(std::move(pointerResult), source)};
-          if (referenceType->GetKind() == typeSystem::ReferenceType::Kind::LValue)
-               return std::make_unique<LValue>(referenceType->BaseType(), std::move(dereference), false);
-          return std::make_unique<XValue>(referenceType->BaseType(), std::move(dereference), false);
-     }
-     return std::make_unique<PRValue>(candidate->returnType, std::move(call), false);
+     return BuildFunctionCallResult(candidate->returnType, std::move(call), source);
 }
 
 Expression ecpps::ir::IR::ParseSubscriptOperatorExpression(const ast::SubscriptOperatorNode& node)
@@ -2516,12 +2531,154 @@ Expression ecpps::ir::IR::ParseSubscriptOperatorExpression(const ast::SubscriptO
      return ParseSubscriptExpression(std::move(object), std::move(arguments.front()), node.Source());
 }
 
+Expression ecpps::ir::IR::BuildFunctionCallResult(typeSystem::NonowningTypePointer returnType,
+                                                  std::unique_ptr<FunctionCallNode, IRDeleter> call,
+                                                  const Location& source) const
+{
+     if (const auto* referenceType = returnType->CastTo<typeSystem::ReferenceType>(); referenceType != nullptr)
+     {
+          auto pointerResult = std::make_unique<PRValue>(PointerTo(referenceType->BaseType()), std::move(call), false);
+          auto dereference = std::unique_ptr<high::DereferenceNode, IRDeleter>{
+               new (*this->GetContext().nodeAllocator) high::DereferenceNode(std::move(pointerResult), source)};
+          if (referenceType->GetKind() == typeSystem::ReferenceType::Kind::LValue ||
+              referenceType->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr)
+               return std::make_unique<LValue>(referenceType->BaseType(), std::move(dereference), false);
+          return std::make_unique<XValue>(referenceType->BaseType(), std::move(dereference), false);
+     }
+     return std::make_unique<PRValue>(returnType, std::move(call), false);
+}
+
+Expression ecpps::ir::IR::PrepareVariadicArgument(Expression argument, const Location& source,
+                                                  const bool isFunctionPointer)
+{
+     if (argument == nullptr) return nullptr;
+     if (const auto* array = argument->Type()->CastTo<typeSystem::ArrayType>())
+          argument = ConvertTo(std::move(argument), PointerTo(array->ElementType()));
+     else if (const auto* functionType = argument->Type()->CastTo<typeSystem::FunctionType>())
+          argument = ConvertTo(std::move(argument), PointerTo(functionType));
+     else if (const auto* integral = argument->Type()->CastTo<typeSystem::IntegralType>())
+     {
+          const auto* promoted = typeSystem::PromoteInteger(integral);
+          if (promoted != integral) argument = ConvertTo(std::move(argument), promoted);
+     }
+     else if (typeSystem::IsClass(argument->Type()))
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      isFunctionPointer
+                                           ? "Class arguments through a variadic function pointer are not supported"
+                                           : "Class arguments through a variadic function are not supported",
+                                      source));
+          return nullptr;
+     }
+     return argument;
+}
+
+Expression ecpps::ir::IR::ParseIndirectCall(const ast::CallOperatorNode& node, Expression callee)
+{
+     if (callee == nullptr) return nullptr;
+
+     if (callee->Type()->CastTo<typeSystem::FunctionType>() != nullptr)
+     {
+          if (auto* dereference = dynamic_cast<high::DereferenceNode*>(callee->Value().get()))
+               callee = std::move(*dereference).Operand();
+     }
+     const auto* pointerType = callee->Type()->CastTo<typeSystem::PointerType>();
+     const auto* functionType = pointerType == nullptr ? callee->Type()->CastTo<typeSystem::FunctionType>()
+                                                       : pointerType->BaseType()->CastTo<typeSystem::FunctionType>();
+     if (functionType == nullptr) return nullptr;
+
+     std::vector<Expression> arguments{};
+     arguments.reserve(node.Arguments().Size());
+     std::size_t argumentIndex{};
+     for (const auto& argument : node.Arguments())
+     {
+          const auto* targetType = argumentIndex < functionType->ParameterTypes().size()
+                                        ? functionType->ParameterTypes()[argumentIndex]
+                                        : nullptr;
+          arguments.push_back(ParseExpression(argument, targetType));
+          if (arguments.back() == nullptr) return nullptr;
+          ++argumentIndex;
+     }
+
+     auto function = std::make_shared<FunctionScope>();
+     function->SetName("__indirect_function");
+     function->returnType = functionType->ReturnType();
+     function->isVariadic = functionType->IsVariadic();
+     function->isNoexcept = functionType->IsNoexcept();
+     function->linkage = functionType->GetLanguageLinkage() == typeSystem::LanguageLinkage::C ? abi::Linkage::CLinkage
+                                                                                              : abi::Linkage::External;
+     function->returnsByPointer = typeSystem::IsClass(function->returnType);
+     function->callingConvention = abi::ABI::Current().DefaultCallingConventionName();
+     function->parameters.reserve(functionType->ParameterTypes().size());
+     for (const auto* parameterType : functionType->ParameterTypes())
+          function->parameters.push_back({.name = {}, .type = parameterType});
+
+     if (!MatchFunction(function, arguments))
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "Arguments do not match the function pointer type", node.Source()));
+          return nullptr;
+     }
+
+     std::vector<Expression> convertedArguments{};
+     convertedArguments.reserve(arguments.size());
+     for (std::size_t index = 0; index < arguments.size(); index++)
+     {
+          const auto argumentSource = node.Arguments()[index]->Source();
+          if (index >= function->parameters.size())
+          {
+               auto argument = PrepareVariadicArgument(std::move(arguments[index]), argumentSource, true);
+               if (argument == nullptr) return nullptr;
+               convertedArguments.push_back(std::move(argument));
+               continue;
+          }
+          auto converted =
+               PrepareByValueArgument(std::move(arguments[index]), function->parameters[index].type, argumentSource);
+          if (converted == nullptr) return nullptr;
+          convertedArguments.push_back(std::move(converted));
+     }
+
+     auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{new (*this->GetContext().nodeAllocator) FunctionCallNode(
+          function, std::move(callee), std::move(convertedArguments), node.Source())};
+     return BuildFunctionCallResult(function->returnType, std::move(call), node.Source());
+}
+
 Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
 {
      if (const auto* memberAccess = dynamic_cast<const ast::BinaryOperatorNode*>(node.Function().get());
          memberAccess != nullptr &&
          (memberAccess->Value() == ast::Operator::FullStop || memberAccess->Value() == ast::Operator::Arrow))
           return this->ParseMemberCallExpression(node, *memberAccess);
+
+     const ast::QualifiedIdNode* qualifiedFunction = dynamic_cast<const ast::QualifiedIdNode*>(node.Function().get());
+     if (const auto* addressOf = dynamic_cast<const ast::UnaryOperatorNode*>(node.Function().get());
+         addressOf != nullptr && addressOf->Value() == ast::Operator::Ampersand)
+          qualifiedFunction = dynamic_cast<const ast::QualifiedIdNode*>(addressOf->Operand().get());
+
+     const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(node.Function().get());
+     if (identifier != nullptr && IsLocalFunctionName(std::string{identifier->Value().View()}))
+     {
+          auto callee = ParseExpression(node.Function());
+          if (callee != nullptr)
+               if (const auto* pointer = callee->Type()->CastTo<typeSystem::PointerType>();
+                   pointer != nullptr && pointer->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr)
+                    return ParseIndirectCall(node, std::move(callee));
+     }
+     else if (identifier == nullptr &&
+              dynamic_cast<const ast::SimpleTemplateIdNode*>(node.Function().get()) == nullptr &&
+              qualifiedFunction == nullptr)
+     {
+          auto callee = ParseExpression(node.Function());
+          if (callee != nullptr)
+          {
+               const auto* pointer = callee->Type()->CastTo<typeSystem::PointerType>();
+               if ((pointer != nullptr && pointer->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr) ||
+                   callee->Type()->CastTo<typeSystem::FunctionType>() != nullptr)
+                    return ParseIndirectCall(node, std::move(callee));
+          }
+     }
 
      if (const auto* objectIdentifier = dynamic_cast<const ast::IdentifierNode*>(node.Function().get());
          objectIdentifier != nullptr)
@@ -2613,7 +2770,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
      {
           identifierFunction = id;
      }
-     else if (auto* qid = dynamic_cast<ast::QualifiedIdNode*>(node.Function().get()))
+     else if (const auto* qid = qualifiedFunction)
      {
           const auto& parts = qid->Path();
 
@@ -2636,6 +2793,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                return nullptr;
           }
           identifierFunction = dynamic_cast<ast::IdentifierNode*>(parts.back().get());
+          templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(parts.back().get());
      }
 
      if (identifierFunction == nullptr && templateId == nullptr)
@@ -2703,16 +2861,62 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                scope = currentScope;
           }
 
-          std::vector<Expression> arguments =
-               node.Arguments() |
-               std::views::transform(
-                    [this](const ast::NodePointer& argument)
+          if (templateId != nullptr && instantiatedFunction == nullptr)
+          {
+               const auto instantiation = this->GetContext().FindAndInstantiate(*templateId, scope);
+               const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&instantiation);
+               if (function == nullptr || *function == nullptr) return nullptr;
+               instantiatedFunction = *function;
+          }
+
+          std::vector<std::shared_ptr<FunctionScope>> argumentTargetCandidates{};
+          if (instantiatedFunction != nullptr) argumentTargetCandidates.push_back(instantiatedFunction);
+          else
+               for (const auto& function : scope->functions)
+                    if (function->Name() == name) argumentTargetCandidates.push_back(function);
+
+          std::vector<Expression> arguments{};
+          std::vector<bool> deferredTargetArguments{};
+          arguments.reserve(node.Arguments().Size());
+          deferredTargetArguments.reserve(node.Arguments().Size());
+          std::size_t argumentIndex{};
+          for (const auto& argument : node.Arguments())
+          {
+               if (dynamic_cast<const ast::InitialiserListNode*>(argument.get()) != nullptr)
+               {
+                    arguments.emplace_back();
+                    deferredTargetArguments.push_back(false);
+                    ++argumentIndex;
+                    continue;
+               }
+               const auto* targetType = argumentTargetCandidates.size() == 1 &&
+                                                  argumentIndex < argumentTargetCandidates.front()->parameters.size()
+                                             ? argumentTargetCandidates.front()->parameters[argumentIndex].type
+                                             : nullptr;
+               if (targetType == nullptr && argumentTargetCandidates.size() > 1)
+               {
+                    Context argumentProbeContext = this->GetContext();
+                    Diagnostics argumentProbeDiagnostics;
+                    argumentProbeContext.diagnostics = std::ref(argumentProbeDiagnostics);
+                    IR argumentProbe{&argumentProbeContext};
+                    if (argumentProbe.ParseExpression(argument) == nullptr)
                     {
-                         if (dynamic_cast<const ast::InitialiserListNode*>(argument.get()) != nullptr)
-                              return Expression{};
-                         return this->ParseExpression(argument);
-                    }) |
-               ecpps::detail::ToVector;
+                         arguments.emplace_back();
+                         deferredTargetArguments.push_back(true);
+                    }
+                    else
+                    {
+                         arguments.push_back(this->ParseExpression(argument));
+                         deferredTargetArguments.push_back(false);
+                    }
+               }
+               else
+               {
+                    arguments.push_back(this->ParseExpression(argument, targetType));
+                    deferredTargetArguments.push_back(false);
+               }
+               argumentIndex++;
+          }
 
           std::vector<std::shared_ptr<FunctionScope>> functions{};
           if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
@@ -2790,8 +2994,37 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                          objectQualificationPenalty++;
                }
 
+               std::vector<Expression> candidateArguments{};
+               candidateArguments.reserve(arguments.size());
+               Context argumentProbeContext = this->GetContext();
+               Diagnostics argumentProbeDiagnostics;
+               argumentProbeContext.diagnostics = std::ref(argumentProbeDiagnostics);
+               IR argumentProbe{&argumentProbeContext};
+               bool argumentParsingFailed = false;
+               for (std::size_t index = 0; index < arguments.size(); index++)
+               {
+                    if (!deferredTargetArguments[index])
+                    {
+                         const auto* argumentType = arguments[index] != nullptr ? arguments[index]->Type() : nullptr;
+                         candidateArguments.push_back(
+                              MakeExpressionProbe(arguments[index], argumentType, *this->GetContext().nodeAllocator));
+                         continue;
+                    }
+
+                    const auto* targetType =
+                         index < candidate->parameters.size() ? candidate->parameters[index].type : nullptr;
+                    auto argument = argumentProbe.ParseExpression(node.Arguments()[index], targetType);
+                    if (argument == nullptr)
+                    {
+                         argumentParsingFailed = true;
+                         break;
+                    }
+                    candidateArguments.push_back(std::move(argument));
+               }
+               if (argumentParsingFailed) continue;
+
                std::vector<std::size_t> argumentCosts{};
-               const auto match = ecpps::ir::IR::MatchFunction(candidate, arguments, &argumentCosts);
+               const auto match = ecpps::ir::IR::MatchFunction(candidate, candidateArguments, &argumentCosts);
                if (!match) continue;
                candidates.push_back({
                     .argumentScore = match,
@@ -2832,6 +3065,15 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                            FormatFunctionSignature(candidate), calleeSource, false, true));
                return nullptr;
           }
+
+          for (std::size_t index = 0; index < deferredTargetArguments.size(); index++)
+               if (deferredTargetArguments[index])
+               {
+                    const auto* targetType =
+                         index < candidate->parameters.size() ? candidate->parameters[index].type : nullptr;
+                    arguments[index] = ParseExpression(node.Arguments()[index], targetType);
+                    if (arguments[index] == nullptr) return nullptr;
+               }
 
           if (candidate->templateId != typeSystem::InvalidTemplateId && instantiatedFunction == nullptr)
           {
@@ -2920,12 +3162,19 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                evaluatedArguments.push_back(
                     PrepareByValueArgument(std::move(argument), parameter.type, argumentSource));
           }
+          for (std::size_t index = candidate->parameters.size(); index < arguments.size(); index++)
+          {
+               const auto argumentSource = node.Arguments()[index]->Source();
+               auto argument = PrepareVariadicArgument(std::move(arguments[index]), argumentSource, false);
+               if (argument == nullptr) return nullptr;
+               evaluatedArguments.push_back(std::move(argument));
+          }
 
           auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{
                new (*this->GetContext().nodeAllocator)
                     FunctionCallNode(candidate, std::move(evaluatedArguments), node.Source())};
 
-          return std::make_unique<PRValue>(candidate->returnType, std::move(call), false);
+          return BuildFunctionCallResult(candidate->returnType, std::move(call), node.Source());
      }
 
      std::vector<Expression> argumentsForAnalysis =
@@ -3350,6 +3599,159 @@ Expression ecpps::ir::IR::ParseThisExpression(const Location& source)
      return nullptr;
 }
 
+Expression ecpps::ir::IR::ParseFunctionAddress(const ast::IdentifierNode& expression)
+{
+     return ParseFunctionAddress(expression, nullptr);
+}
+
+bool ecpps::ir::IR::IsLocalFunctionName(const std::string& name) const
+{
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+     {
+          const auto* function = dynamic_cast<const FunctionScope*>(&context->GetScope());
+          if (function == nullptr) continue;
+          if (std::ranges::any_of(function->Locals(),
+                                  [&name](const FunctionScope::LocalEntity& local)
+                                  {
+                                       return std::holds_alternative<Variable>(local.local) &&
+                                              std::get<Variable>(local.local).Name().value_or("") == name;
+                                  }) ||
+              std::ranges::any_of(function->parameters,
+                                  [&name](const FunctionScope::Parameter& parameter)
+                                  {
+                                       return parameter.name == name;
+                                  }))
+               return true;
+     }
+     return false;
+}
+
+Expression ecpps::ir::IR::ParseFunctionAddress(const ast::IdentifierNode& expression,
+                                               typeSystem::NonowningTypePointer targetType)
+{
+     const std::string name{expression.Value().View()};
+     if (IsLocalFunctionName(name)) return nullptr;
+
+     std::vector<std::shared_ptr<FunctionScope>> candidates{};
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+     {
+          for (const auto& function : context->GetScope().functions)
+               if (function->Name() == name) candidates.push_back(function);
+          if (!candidates.empty()) break;
+     }
+     if (candidates.empty()) return nullptr;
+
+     if (targetType != nullptr)
+     {
+          if (const auto* reference = targetType->CastTo<typeSystem::ReferenceType>())
+               targetType = reference->BaseType();
+          const auto* targetPointer = targetType->CastTo<typeSystem::PointerType>();
+          const auto* targetFunction = targetPointer != nullptr
+                                            ? targetPointer->BaseType()->CastTo<typeSystem::FunctionType>()
+                                            : targetType->CastTo<typeSystem::FunctionType>();
+          if (targetFunction != nullptr)
+          {
+               std::vector<Expression> matches{};
+               for (auto& candidate : candidates)
+               {
+                    auto function = ParseFunctionAddress(candidate, expression.Source());
+                    if (function == nullptr || !targetType->CompareTo(function->Type()).IsValid()) continue;
+                    matches.push_back(std::move(function));
+               }
+               if (matches.size() == 1) return std::move(matches.front());
+               if (matches.size() > 1)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              "Ambiguous overloaded function for target type '" + targetType->RawName() + "'",
+                              expression.Source()));
+                    return nullptr;
+               }
+               if (candidates.size() > 1)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              "No overloaded function matches target type '" + targetType->RawName() + "'",
+                              expression.Source()));
+                    return nullptr;
+               }
+          }
+     }
+
+     if (candidates.size() > 1)
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "Cannot take the address of an overloaded function without a target type", expression.Source()));
+          return nullptr;
+     }
+
+     return ParseFunctionAddress(std::move(candidates.front()), expression.Source());
+}
+
+Expression ecpps::ir::IR::ParseFunctionAddress(const ast::SimpleTemplateIdNode& expression, const Scope* lookupScope)
+{
+     const auto result = this->GetContext().FindAndInstantiate(expression, lookupScope);
+     const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+     if (function == nullptr || *function == nullptr) return nullptr;
+     return ParseFunctionAddress(*function, expression.Source());
+}
+
+Expression ecpps::ir::IR::ParseFunctionAddress(const ast::QualifiedIdNode& expression)
+{
+     const auto& path = expression.Path();
+     if (path.size() != 2 || dynamic_cast<const ast::GlobalScopeNode*>(path.front().get()) == nullptr) return nullptr;
+     const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(path.back().get());
+     if (templateId == nullptr) return nullptr;
+     return ParseFunctionAddress(*templateId, this->GetContext().globalScope.get());
+}
+
+Expression ecpps::ir::IR::ParseFunctionAddress(std::shared_ptr<FunctionScope> found, const Location& source)
+{
+     if (found->memberClassInfo != nullptr && !found->isStatic) return nullptr;
+
+     FunctionRequest functionRequest{};
+     functionRequest.returnType = found->returnType;
+     functionRequest.isVariadic = found->isVariadic;
+     functionRequest.isNoexcept = found->isNoexcept;
+     functionRequest.languageLinkage =
+          found->linkage == abi::Linkage::CLinkage ? typeSystem::LanguageLinkage::C : typeSystem::LanguageLinkage::Cpp;
+     functionRequest.parameterTypes.reserve(found->parameters.size());
+     for (const auto& parameter : found->parameters)
+     {
+          const auto* parameterType = parameter.type;
+          if (const auto* qualified = parameterType->CastTo<typeSystem::QualifiedType>();
+              qualified != nullptr && qualified->qualifiers() != typeSystem::Qualifiers::None)
+          {
+               auto unqualified = ResolvedTypeToRequest(parameterType, false, false);
+               unqualified.qualifiers = typeSystem::Qualifiers::None;
+               parameterType = GetTypeContext().Get(unqualified);
+          }
+          functionRequest.parameterTypes.push_back(parameterType);
+     }
+
+     TypeRequest typeRequest{};
+     typeRequest.kind = TypeKind::Compound;
+     typeRequest.data = std::move(functionRequest);
+     const auto* functionType = GetTypeContext().Get(typeRequest);
+     TypeRequest pointerRequest{};
+     pointerRequest.kind = TypeKind::Compound;
+     pointerRequest.data = PointerRequest{.elementType = functionType};
+     const auto* pointerType = GetTypeContext().Get(pointerRequest);
+
+     auto functionAddress = std::make_unique<PRValue>(pointerType,
+                                                      std::unique_ptr<high::FunctionAddressNode, IRDeleter>{
+                                                           new (*this->GetContext().nodeAllocator)
+                                                                high::FunctionAddressNode(std::move(found), source)},
+                                                      false);
+     auto functionDesignator = std::unique_ptr<high::DereferenceNode, IRDeleter>{
+          new (*this->GetContext().nodeAllocator) high::DereferenceNode(std::move(functionAddress), source)};
+     return std::make_unique<LValue>(functionType, std::move(functionDesignator), false);
+}
+
 Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expression)
 {
      const std::string name{expression.Value().View()};
@@ -3460,6 +3862,8 @@ Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expressio
           }
      }
 
+     if (auto function = ParseFunctionAddress(expression); function != nullptr) return function;
+
      std::string errorMessage = "Unresolved identifier " + name;
 
      auto mainError = std::make_unique<diagnostics::UnresolvedSymbolError>(name, errorMessage, expression.Source());
@@ -3528,6 +3932,10 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
           return this->ParseThisExpression(expression->Source());
      if (auto* const identifier = dynamic_cast<ast::IdentifierNode*>(expression.get()); identifier != nullptr)
           return this->ParseIdExpression(*identifier);
+     if (auto* const templateId = dynamic_cast<ast::SimpleTemplateIdNode*>(expression.get()); templateId != nullptr)
+          return this->ParseFunctionAddress(*templateId);
+     if (auto* const qualifiedId = dynamic_cast<ast::QualifiedIdNode*>(expression.get()); qualifiedId != nullptr)
+          if (auto function = this->ParseFunctionAddress(*qualifiedId); function != nullptr) return function;
      if (auto* const stringLiteral = dynamic_cast<ast::StringLiteralNode*>(expression.get()); stringLiteral != nullptr)
           return this->ParseStringLiteral(*stringLiteral);
      if (auto* const sizeofNode = dynamic_cast<ast::SizeOfNode*>(expression.get()); sizeofNode != nullptr)
@@ -3542,6 +3950,39 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
                                  expression->ToString(0) + " cannot appear in this context.", expression->Source()));
 
      return nullptr;
+}
+
+Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression,
+                                          typeSystem::NonowningTypePointer targetType)
+{
+     if (expression == nullptr) return nullptr;
+     const auto diagnosticsBefore = DiagnosticSink::List(this->GetContext()).size();
+     if (const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(expression.get()))
+     {
+          if (auto function = ParseFunctionAddress(*identifier, targetType); function != nullptr) return function;
+          if (DiagnosticSink::List(this->GetContext()).size() != diagnosticsBefore) return nullptr;
+     }
+     if (const auto* unary = dynamic_cast<const ast::UnaryOperatorNode*>(expression.get());
+         unary != nullptr && unary->Value() == ast::Operator::Asterisk)
+     {
+          auto operand = ParseExpression(unary->Operand(), targetType);
+          if (operand == nullptr) return nullptr;
+          return ParseDereferenceExpression(std::move(operand), unary->Source());
+     }
+     if (const auto* unary = dynamic_cast<const ast::UnaryOperatorNode*>(expression.get());
+         unary != nullptr && unary->Value() == ast::Operator::Ampersand)
+     {
+          Expression function{};
+          if (const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(unary->Operand().get()))
+               function = ParseFunctionAddress(*identifier, targetType);
+          else if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(unary->Operand().get()))
+               function = ParseFunctionAddress(*templateId);
+          else if (const auto* qualifiedId = dynamic_cast<const ast::QualifiedIdNode*>(unary->Operand().get()))
+               function = ParseFunctionAddress(*qualifiedId);
+          if (function != nullptr) return ParseAddressOfExpression(std::move(function), unary->Source());
+          if (DiagnosticSink::List(this->GetContext()).size() != diagnosticsBefore) return nullptr;
+     }
+     return ParseExpression(expression);
 }
 
 ecpps::ir::MatchingScore ecpps::ir::IR::MatchFunction(const std::shared_ptr<FunctionScope>& function,

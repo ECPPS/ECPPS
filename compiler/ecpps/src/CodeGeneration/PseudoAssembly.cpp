@@ -296,6 +296,13 @@ void ecpps::codegen::ParsingContext::ParseNode(const ir::NodeBase* node)
                this->ParseAddressOfNode(*addressOfNode);
           }
           break;
+          case ecpps::ir::NodeKind::FunctionAddress:
+          {
+               const auto* functionAddressNode = dynamic_cast<const ecpps::ir::SSAFunctionAddressNode*>(node);
+               runtime_assert(functionAddressNode != nullptr, "Function address was not a function address!");
+               this->ParseFunctionAddressNode(*functionAddressNode);
+          }
+          break;
           case ecpps::ir::NodeKind::Label:
           {
                if (const auto* gotoNode = dynamic_cast<const ecpps::ir::SSAGotoNode*>(node))
@@ -986,9 +993,17 @@ void ecpps::codegen::ParsingContext::ParseCallNode(const ir::SSACallNode& node)
                     "Direct class return call has no result storage", node.Source()));
                return;
           }
+          std::vector<ir::abstract::VirtualRegister> operands{
+               ir::abstract::VirtualRegister{callIndex},
+               *aggregateResultBuffer,
+          };
+          if (node.IsIndirect())
+               operands.push_back(ir::abstract::VirtualRegister{
+                    this->virtualRegisterAllocationMap.FindVirtualBySSA(node.FunctionPointer().Index()),
+               });
           this->instructions.push_back({
                .type = ir::abstract::VirtualInstructionType::CallWithAggregateResult,
-               .operands = {ir::abstract::VirtualRegister{callIndex}, *aggregateResultBuffer},
+               .operands = std::move(operands),
           });
           return;
      }
@@ -1006,6 +1021,10 @@ void ecpps::codegen::ParsingContext::ParseCallNode(const ir::SSACallNode& node)
                .type = ir::abstract::VirtualInstructionType::CallWithResult,
                .operands = {virtualIndex, sourceVirtualised},
           };
+          if (node.IsIndirect())
+               instruction.operands.push_back(ir::abstract::VirtualRegister{
+                    this->virtualRegisterAllocationMap.FindVirtualBySSA(node.FunctionPointer().Index()),
+               });
           this->instructions.push_back(instruction);
           return;
      }
@@ -1015,6 +1034,10 @@ void ecpps::codegen::ParsingContext::ParseCallNode(const ir::SSACallNode& node)
           .type = ir::abstract::VirtualInstructionType::Call,
           .operands = {sourceVirtualised},
      };
+     if (node.IsIndirect())
+          instruction.operands.push_back(ir::abstract::VirtualRegister{
+               this->virtualRegisterAllocationMap.FindVirtualBySSA(node.FunctionPointer().Index()),
+          });
      this->instructions.push_back(instruction);
 }
 
@@ -1207,6 +1230,17 @@ void ecpps::codegen::ParsingContext::ParseAddressOfNode(const ir::SSAAddressOfNo
           .operands = {virtualResult, virtualSource},
      };
      this->instructions.push_back(instruction);
+}
+
+void ecpps::codegen::ParsingContext::ParseFunctionAddressNode(const ir::SSAFunctionAddressNode& node)
+{
+     const auto resultIndex =
+          this->AllocateVirtual(node.Result().Index(), node.Result().Width(), AllocationDescriptor::Type::Temporary);
+     const auto functionIndex = this->CallFunctionIndex(node.Function().get());
+     this->instructions.push_back({
+          .type = ir::abstract::VirtualInstructionType::LoadFunctionAddress,
+          .operands = {ir::abstract::VirtualRegister{resultIndex}, ir::abstract::VirtualRegister{functionIndex}},
+     });
 }
 
 std::size_t ecpps::codegen::ParsingContext::LabelId(const std::string& name)

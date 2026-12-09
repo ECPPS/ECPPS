@@ -957,7 +957,10 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                     }
                }
                if (invalidParameters) continue;
-               auto parsedParameters = ParseFunctionParameters(functionType.parameters);
+               const auto isNoexcept = EvaluateNoexceptSpecifier(functionType.noexceptSpecifier);
+               if (!isNoexcept.has_value()) continue;
+               auto parsedParameters = ParseFunctionParameters(
+                    functionType.parameters, typeSystem::LanguageLinkage::Cpp, functionType.isVariadic);
                if (!parsedParameters.has_value())
                {
                     report("Could not expand a function parameter pack", functionNameSource);
@@ -1076,6 +1079,12 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                          report("Member function redeclaration has a different return type", functionNameSource);
                          continue;
                     }
+                    if (function->isNoexcept != *isNoexcept)
+                    {
+                         report("Member function redeclaration has a different exception specification",
+                                functionNameSource);
+                         continue;
+                    }
                     auto mergedDefaultArguments = function->parameters |
                                                   std::views::transform(
                                                        [](const FunctionScope::Parameter& parameter)
@@ -1141,6 +1150,7 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                               .Build();
                     functionScope->parameters = parameters;
                     functionScope->isVariadic = functionType.isVariadic;
+                    functionScope->isNoexcept = *isNoexcept;
                     functionScope->isConversionFunction = isConversionFunction;
                     functionScope->isExplicit = isConversionFunction && *isExplicit;
                     functionScope->parentScope = &classScope;
@@ -1153,6 +1163,7 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
                }
 
                function->returnsByPointer = typeSystem::IsClass(memberFunctionReturnType);
+               function->isNoexcept = *isNoexcept;
                function->isConversionFunction = isConversionFunction;
                function->isExplicit = isConversionFunction && *isExplicit;
                function->isDefaulted = declarator.functionBody == ast::FunctionBodyKind::Defaulted;

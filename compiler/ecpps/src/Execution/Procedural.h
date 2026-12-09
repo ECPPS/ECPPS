@@ -98,6 +98,12 @@ namespace ecpps::ir
                 _abiCleanupKind(abiCleanupKind)
           {
           }
+          explicit FunctionCallNode(std::shared_ptr<FunctionScope> function, Expression callee,
+                                    std::vector<Expression> arguments, Location source)
+              : NodeBase(NodeKind::Call, source), _function(std::move(function)), _arguments(std::move(arguments)),
+                _callee(std::move(callee)), _indirect(true)
+          {
+          }
 
           [[nodiscard]] std::string ToString(const std::size_t indent) const override
           {
@@ -129,10 +135,20 @@ namespace ecpps::ir
           {
                return this->_abiCleanupKind;
           }
+          [[nodiscard]] bool IsIndirect(void) const noexcept
+          {
+               return this->_indirect;
+          }
+          [[nodiscard]] Expression TakeCallee(void) noexcept
+          {
+               return std::move(this->_callee);
+          }
 
      private:
           std::shared_ptr<FunctionScope> _function;
           std::vector<Expression> _arguments{};
+          Expression _callee{};
           ABICleanupKind _abiCleanupKind{ABICleanupKind::None};
+          bool _indirect{};
      };
 } // namespace ecpps::ir

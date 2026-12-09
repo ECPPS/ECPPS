@@ -204,13 +204,13 @@ namespace
 
           const auto rows = (bytes.size() + rowSize - 1) / rowSize;
 
-          for (std::size_t row = 0; row < rows; ++row)
+          for (std::size_t row = 0; row < rows; row++)
           {
                std::print("| ");
 
                const auto offset = row * rowSize;
 
-               for (std::size_t column = 0; column < rowSize; ++column)
+               for (std::size_t column = 0; column < rowSize; column++)
                {
                     const auto byteOffset = offset + column;
 
@@ -234,13 +234,13 @@ namespace
           constexpr std::size_t rowSize = 16;
           const auto rows = (config.stringArray.size() + rowSize - 1) / rowSize;
 
-          for (std::size_t row = 0; row < rows; ++row)
+          for (std::size_t row = 0; row < rows; row++)
           {
                const auto offset = row * rowSize;
 
                std::print("{:08x}: ", offset);
 
-               for (std::size_t column = 0; column < rowSize; ++column)
+               for (std::size_t column = 0; column < rowSize; column++)
                {
                     const auto byteOffset = offset + column;
 
@@ -253,7 +253,7 @@ namespace
 
                std::print(" |");
 
-               for (std::size_t column = 0; column < rowSize; ++column)
+               for (std::size_t column = 0; column < rowSize; column++)
                {
                     const auto byteOffset = offset + column;
 
@@ -545,6 +545,8 @@ namespace
 
                     ecpps::detail::AppendRange(generatedMachineCode, machineCode);
                }
+
+               emitter.PatchFunctionAddresses(generatedMachineCode);
 
                for (const auto& [procedureName, procedureOffset] : routines)
                {

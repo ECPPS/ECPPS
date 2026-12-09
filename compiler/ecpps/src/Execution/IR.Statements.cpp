@@ -222,6 +222,11 @@ Expression ecpps::ir::IR::ParseCondition(const ast::NodePointer& conditionNode)
 {
      auto condition = ParseExpression(conditionNode);
      if (condition == nullptr) return nullptr;
+     if (const auto* functionType = condition->Type()->CastTo<typeSystem::FunctionType>())
+     {
+          condition = ConvertTo(std::move(condition), PointerTo(functionType));
+          if (condition == nullptr) return nullptr;
+     }
 
      if (const auto* comparison = dynamic_cast<const high::CompareNode*>(condition->Value().get());
          comparison != nullptr && !comparison->Materialises())

@@ -18,19 +18,30 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
 {
      std::vector<ecpps::ir::abstract::Instruction> built{};
 
-     runtime_assert(registerArray.size() == 2,
-                    std::format("Invalid register array! Specified: {}, expected: [destination, function]",
+     runtime_assert(registerArray.size() == 2 || registerArray.size() == 3,
+                    std::format("Invalid register array! Specified: {}, expected: [destination, function] or "
+                                "[destination, function, target]",
                                 registerArray.size()));
 
      const auto& destination = registerArray[0];
      const auto& function = registerArray[1];
+     const auto* target = registerArray.size() == 3 ? &registerArray[2] : nullptr;
 
      ir::abstract::State newState{};
      newState.type = ir::abstract::StateType::Allocation;
 
-     newState.data.resize(sizeof(values::CallResult));
-     values::CallResult& callValue = *new (newState.data.data()) values::CallResult{};
-     callValue.parameters = std::make_tuple(function);
+     if (target == nullptr)
+     {
+          newState.data.resize(sizeof(values::CallResult));
+          values::CallResult& callValue = *new (newState.data.data()) values::CallResult{};
+          callValue.parameters = std::make_tuple(function);
+     }
+     else
+     {
+          newState.data.resize(sizeof(values::IndirectCallResult));
+          values::IndirectCallResult& callValue = *new (newState.data.data()) values::IndirectCallResult{};
+          callValue.parameters = std::make_tuple(function, *target);
+     }
      this->Redefine(destination, newState);
 
      if (this->IsSpilled(destination))
@@ -39,7 +50,14 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           const auto returnRegister = static_cast<RegisterIndex>(this->_target->platform->IntegerReturnRegisterIndex());
 
           built = this->PrepareForCall();
-          built.push_back(BuildCall(function.index));
+          if (target == nullptr) built.push_back(BuildCall(function.index));
+          else
+          {
+               ecpps::detail::AppendRange(built, EnsureMaterialisation(*target));
+               const auto targetRegister = this->PhysicalRegisterOf(*target);
+               built.push_back(BuildCallIndirect(function.index, targetRegister));
+               if (this->ConsumeUse(*target) == 0 && !this->IsSpilled(*target)) this->ReleaseRegister(*target);
+          }
           this->ReleaseArgumentRegisters();
           built.push_back(BuildMov(width, this->EnsureStackSlot(destination), RegisterOperand{returnRegister}));
           return built;
@@ -54,8 +72,9 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      EncoderImplementation<ecpps::ir::abstract::VirtualInstructionType::CallWithAggregateResult>(
           const std::vector<ecpps::ir::abstract::VirtualRegister>& registerArray)
 {
-     runtime_assert(registerArray.size() == 2,
-                    std::format("Invalid register array! Specified: {}, expected: [function, result buffer]",
+     runtime_assert(registerArray.size() == 2 || registerArray.size() == 3,
+                    std::format("Invalid register array! Specified: {}, expected: [function, result buffer] or "
+                                "[function, result buffer, target]",
                                 registerArray.size()));
 
      const auto& function = registerArray[0];
@@ -65,7 +84,15 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto returnRegister = static_cast<RegisterIndex>(this->_target->platform->IntegerReturnRegisterIndex());
 
      auto built = this->PrepareForCall();
-     built.push_back(BuildCall(function.index));
+     if (registerArray.size() == 2) built.push_back(BuildCall(function.index));
+     else
+     {
+          const auto& target = registerArray[2];
+          ecpps::detail::AppendRange(built, EnsureMaterialisation(target));
+          const auto targetRegister = this->PhysicalRegisterOf(target);
+          built.push_back(BuildCallIndirect(function.index, targetRegister));
+          if (this->ConsumeUse(target) == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
+     }
      this->ReleaseArgumentRegisters();
 
      const RegisterIndex returnValueScratch =
@@ -105,13 +132,26 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      MaterialisationImplementation<ecpps::ir::abstract::VirtualInstructionType::CallWithResult>(
           const ecpps::ir::abstract::VirtualRegister owner, const std::span<const std::byte> data)
 {
-     const values::CallResult& callValue = *std::launder(reinterpret_cast<const values::CallResult*>(data.data()));
+     const auto& callBase = *std::launder(reinterpret_cast<const AssignedValueBase*>(data.data()));
 
      const Width width = MapWidth(this->GetVRM().GetWidth(owner));
      const auto returnRegister = static_cast<RegisterIndex>(this->_target->platform->IntegerReturnRegisterIndex());
 
      auto built = this->PrepareForCall();
-     built.push_back(BuildCall(std::get<0>(callValue.parameters).index));
+     if (callBase.type == AssignedValueType::CallIndirect)
+     {
+          const auto& callValue = *std::launder(reinterpret_cast<const values::IndirectCallResult*>(data.data()));
+          const auto& target = std::get<1>(callValue.parameters);
+          ecpps::detail::AppendRange(built, EnsureMaterialisation(target));
+          const auto targetRegister = this->PhysicalRegisterOf(target);
+          built.push_back(BuildCallIndirect(std::get<0>(callValue.parameters).index, targetRegister));
+          if (this->ConsumeUse(target) == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
+     }
+     else
+     {
+          const auto& callValue = *std::launder(reinterpret_cast<const values::CallResult*>(data.data()));
+          built.push_back(BuildCall(std::get<0>(callValue.parameters).index));
+     }
      this->ReleaseArgumentRegisters();
 
      this->_registerAllocator.Prefer(returnRegister);

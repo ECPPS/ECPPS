@@ -496,6 +496,16 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           return resultPtr;
      }
 
+     if (auto* const functionAddressNode = dynamic_cast<high::FunctionAddressNode*>(valueNode))
+     {
+          auto result = CreateTemporaryRegister(*functionCtx, source, expression->Type()->Width(),
+                                                expression->Type()->Alignment());
+          auto* resultPtr = result.get();
+          built.push_back(std::unique_ptr<SSAFunctionAddressNode, IRDeleter>{
+               new (allocator) SSAFunctionAddressNode(std::move(result), functionAddressNode->Function(), source)});
+          return resultPtr;
+     }
+
      if (auto* const addrOfNode = dynamic_cast<high::AddressOfNode*>(valueNode))
      {
           auto operand = std::move(*addrOfNode).Operand();
@@ -549,6 +559,9 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
 
      if (auto* const callNode = dynamic_cast<FunctionCallNode*>(valueNode))
      {
+          const auto* functionPointer =
+               callNode->IsIndirect() ? LowerExpressionLoaded(callNode->TakeCallee(), built) : nullptr;
+          if (callNode->IsIndirect() && functionPointer == nullptr) return nullptr;
           std::vector<const SingleAssignRegisterNode*> argRegs;
           const bool hasResult = expression->Type() != nullptr && !typeSystem::g_void->CommonWith(expression->Type());
           const bool returnsByPointer = hasResult && typeSystem::IsClass(expression->Type());
@@ -584,7 +597,8 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           if (returnsByPointer)
           {
                built.push_back(std::unique_ptr<SSACallNode, IRDeleter>{new (allocator) SSACallNode(
-                    std::nullopt, callNode->Function().get(), std::move(argRegs), source, callNode->AbiCleanupKind())});
+                    std::nullopt, callNode->Function().get(), std::move(argRegs), source, callNode->AbiCleanupKind(),
+                    functionPointer, callNode->IsIndirect() ? callNode->Function() : nullptr)});
                return classResult;
           }
 
@@ -595,12 +609,14 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
                auto* resultPtr = result.get();
                built.push_back(std::unique_ptr<SSACallNode, IRDeleter>{new (allocator) SSACallNode(
                     std::optional<SSAPointer>{std::move(result)}, callNode->Function().get(), std::move(argRegs),
-                    source, callNode->AbiCleanupKind())});
+                    source, callNode->AbiCleanupKind(), functionPointer,
+                    callNode->IsIndirect() ? callNode->Function() : nullptr)});
                return resultPtr;
           }
 
           built.push_back(std::unique_ptr<SSACallNode, IRDeleter>{new (allocator) SSACallNode(
-               std::nullopt, callNode->Function().get(), std::move(argRegs), source, callNode->AbiCleanupKind())});
+               std::nullopt, callNode->Function().get(), std::move(argRegs), source, callNode->AbiCleanupKind(),
+               functionPointer, callNode->IsIndirect() ? callNode->Function() : nullptr)});
           return nullptr;
      }
 

@@ -4,11 +4,41 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <string>
 #include "CodeGeneration/Emitters/x86_64/Opcodes.h"
 #include "CodeGeneration/PseudoAssembly.h"
 #include "Execution/Context.h"
 #include "Machine/Encoders/Backends/x86_64/Core/encoder.h"
 #include "RuntimeAssert.h"
+
+namespace
+{
+     std::string MangleFunction(const ecpps::ir::FunctionScope& function)
+     {
+          const auto parameters = function.parameters |
+                                  std::views::transform(
+                                       [](const ecpps::ir::FunctionScope::Parameter& parameter)
+                                       {
+                                            return parameter.type;
+                                       }) |
+                                  ecpps::detail::ToVector;
+          const auto name = function.Name().value_or("__undefined_call");
+          if (function.memberClassInfo != nullptr)
+               return ecpps::abi::ABI::MangleMemberName(
+                    function.linkage, name, function.callingConvention, function.returnType, parameters,
+                    function.memberClassInfo->QualifiedScope(), function.memberFunctionInfo);
+          return ecpps::abi::ABI::MangleName(function.linkage, name, function.callingConvention, function.returnType,
+                                             parameters, function.namespacePath);
+     }
+
+     void RegisterFunctionImport(const ecpps::ir::FunctionScope& function, const std::string& mangled)
+     {
+          const auto [entry, inserted] = ecpps::codegen::g_functionImports.try_emplace(mangled);
+          if (!inserted) return;
+          const auto prefix = function.isDllImportExport ? ecpps::abi::ABI::Current().importPrefix : "";
+          entry->second = prefix + (function.dllImportName.empty() ? mangled : function.dllImportName);
+     }
+} // namespace
 
 std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitInstruction(
      const ir::abstract::Instruction& instruction)
@@ -32,6 +62,8 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitInstruction(
      case abi::encoders::x8664::X8664InstructionName::SignExtend: return this->EmitMovsx(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::ZeroExtend: return this->EmitMovzx(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Call: return this->EmitCall(instruction.description);
+     case abi::encoders::x8664::X8664InstructionName::FunctionAddress:
+          return this->EmitFunctionAddress(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Lea: return this->EmitLea(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Jmp: return this->EmitJmp(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Label: return this->EmitLabel(instruction.description);
@@ -61,22 +93,7 @@ void ecpps::codegen::emitters::X8664Emitter::PatchCalls(std::vector<std::byte>& 
 
           if (function->emittedOffset == std::numeric_limits<std::size_t>::max())
           {
-               const auto parameters = function->parameters |
-                                       std::views::transform(
-                                            [](const ecpps::ir::FunctionScope::Parameter& parameter)
-                                            {
-                                                 return parameter.type;
-                                            }) |
-                                       ecpps::detail::ToVector;
-               const auto mangled =
-                    function->memberClassInfo != nullptr
-                         ? ecpps::abi::ABI::MangleMemberName(
-                                function->linkage, function->Name().value_or("__undefined_call"),
-                                function->callingConvention, function->returnType, parameters,
-                                function->memberClassInfo->QualifiedScope(), function->memberFunctionInfo)
-                         : ecpps::abi::ABI::MangleName(function->linkage, function->Name().value_or("__undefined_call"),
-                                                       function->callingConvention, function->returnType, parameters,
-                                                       function->namespacePath);
+               const auto mangled = MangleFunction(*function);
                this->linkerForwardedRelocations.emplace(ByteOffset(offset + routine.emittedOffset),
                                                         Relocation{
                                                              .symbolName = mangled,
@@ -85,10 +102,7 @@ void ecpps::codegen::emitters::X8664Emitter::PatchCalls(std::vector<std::byte>& 
                                                              .isIndirect = function->isDllImportExport,
                                                         }); // Linker pass handles that, hopefully
 
-               const auto prefix = function->isDllImportExport ? ecpps::abi::ABI::Current().importPrefix : "";
-               if (!ecpps::codegen::g_functionImports.contains(mangled))
-                    ecpps::codegen::g_functionImports[mangled] =
-                         prefix + (function->dllImportName.empty() ? mangled : function->dllImportName);
+               RegisterFunctionImport(*function, mangled);
 
                continue;
           }
@@ -96,6 +110,11 @@ void ecpps::codegen::emitters::X8664Emitter::PatchCalls(std::vector<std::byte>& 
           const std::int32_t displacement = static_cast<std::int32_t>(function->emittedOffset) -
                                             static_cast<std::int32_t>(offset + routine.emittedOffset) - 5;
           std::memcpy(instructions.data() + offset + 1uz, &displacement, sizeof(std::int32_t));
+     }
+     for (auto patch : this->_functionAddressPatches)
+     {
+          patch.instructionOffset += routine.emittedOffset;
+          this->_pendingFunctionAddressPatches.push_back(patch);
      }
      for (const auto& patch : this->_jumpPatches)
      {
@@ -110,8 +129,65 @@ void ecpps::codegen::emitters::X8664Emitter::PatchCalls(std::vector<std::byte>& 
                       &displacement, sizeof(std::int32_t));
      }
      this->_callPatches.clear();
+     this->_functionAddressPatches.clear();
      this->_jumpPatches.clear();
      this->_labelOffsets.clear();
+}
+
+void ecpps::codegen::emitters::X8664Emitter::PatchFunctionAddresses(std::vector<std::byte>& instructions)
+{
+     constexpr auto invalidOffset = std::numeric_limits<std::size_t>::max();
+     const auto displacementBetween = [](const std::size_t target, const std::size_t nextInstruction)
+     {
+          if (target >= nextInstruction)
+          {
+               const auto distance = target - nextInstruction;
+               runtime_assert(distance <= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()),
+                              "Function address is out of range for RIP-relative addressing");
+               return static_cast<std::int32_t>(distance);
+          }
+
+          const auto distance = nextInstruction - target;
+          const auto minimumMagnitude = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) + 1uz;
+          runtime_assert(distance <= minimumMagnitude, "Function address is out of range for RIP-relative addressing");
+          if (distance == minimumMagnitude) return std::numeric_limits<std::int32_t>::min();
+          return -static_cast<std::int32_t>(distance);
+     };
+     for (const auto& patch : this->_pendingFunctionAddressPatches)
+     {
+          runtime_assert(patch.function != nullptr, "Function address references an invalid function");
+          if (patch.function == nullptr) continue;
+          runtime_assert(patch.instructionOffset <= instructions.size() &&
+                              instructions.size() - patch.instructionOffset >= 7uz,
+                         "Function address patch is out of range");
+          if (patch.function->emittedOffset != invalidOffset)
+          {
+               const auto displacement =
+                    displacementBetween(patch.function->emittedOffset, patch.instructionOffset + 7uz);
+               std::memcpy(instructions.data() + patch.instructionOffset + 3, &displacement, sizeof(displacement));
+               continue;
+          }
+
+          const auto mangled = MangleFunction(*patch.function);
+          std::vector<std::byte> instruction(
+               instructions.begin() + static_cast<std::ptrdiff_t>(patch.instructionOffset),
+               instructions.begin() + static_cast<std::ptrdiff_t>(patch.instructionOffset + 7));
+          this->linkerForwardedRelocations.emplace(ByteOffset(patch.instructionOffset),
+                                                   Relocation{
+                                                        .symbolName = mangled,
+                                                        .apply =
+                                                             [instruction = std::move(instruction)](bool)
+                                                        {
+                                                             return instruction;
+                                                        },
+                                                        .applyOutputSize = 7,
+                                                        .relativeOffset = 3,
+                                                        .kind = RelocationKind::FunctionAddress,
+                                                   });
+
+          RegisterFunctionImport(*patch.function, mangled);
+     }
+     this->_pendingFunctionAddressPatches.clear();
 }
 
 void ecpps::codegen::emitters::X8664Emitter::PatchStrings(std::vector<std::byte>& instructions,

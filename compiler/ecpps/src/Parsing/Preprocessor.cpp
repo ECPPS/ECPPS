@@ -143,7 +143,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                     }
                     else
                     {
-                         std::println("Warning: Unrecognized pragma '{}'", pragmaContent);
+                         std::println("Warning: Unrecognised pragma '{}'", pragmaContent);
                     }
                }
                else if (directive == "include")

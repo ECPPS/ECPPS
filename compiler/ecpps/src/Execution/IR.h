@@ -216,7 +216,8 @@ namespace ecpps::ir
           void ParseFunctionDeclaration(const ast::FunctionDeclarationNode& node);
           void ParseFunctionDeclaration(const ast::FunctionSignature& signature, const Location& source);
           [[nodiscard]] std::optional<std::vector<FunctionScope::Parameter>> ParseFunctionParameters(
-               std::span<const ast::FunctionParameter> parameters);
+               std::span<const ast::FunctionParameter> parameters,
+               typeSystem::LanguageLinkage languageLinkage = typeSystem::LanguageLinkage::Cpp, bool isVariadic = false);
           void ParseFunctionDefinition(const ast::FunctionDefinitionNode& node);
           [[nodiscard]] bool ParseConstructorDefinition(const ast::FunctionDefinitionNode& node);
           void ParseReturn(const ast::ReturnNode& node);
@@ -271,6 +272,19 @@ namespace ecpps::ir
           Expression ParseUnaryExpression(const ast::UnaryOperatorNode& node);
           Expression ParseBinaryExpression(const ast::BinaryOperatorNode& node);
           Expression ParseCallExpression(const ast::CallOperatorNode& node);
+          [[nodiscard]] bool IsLocalFunctionName(const std::string& name) const;
+          Expression ParseFunctionAddress(const ast::IdentifierNode& expression);
+          Expression ParseFunctionAddress(const ast::IdentifierNode& expression,
+                                          typeSystem::NonowningTypePointer targetType);
+          Expression ParseFunctionAddress(const ast::SimpleTemplateIdNode& expression,
+                                          const Scope* lookupScope = nullptr);
+          Expression ParseFunctionAddress(const ast::QualifiedIdNode& expression);
+          Expression ParseFunctionAddress(std::shared_ptr<FunctionScope> found, const Location& source);
+          Expression ParseIndirectCall(const ast::CallOperatorNode& node, Expression callee);
+          Expression PrepareVariadicArgument(Expression argument, const Location& source, bool isFunctionPointer);
+          Expression BuildFunctionCallResult(typeSystem::NonowningTypePointer returnType,
+                                             std::unique_ptr<FunctionCallNode, IRDeleter> call,
+                                             const Location& source) const;
           Expression ParseSubscriptOperatorExpression(const ast::SubscriptOperatorNode& node);
           Expression ParseMemberOperatorCall(std::string_view name, Expression object,
                                              std::vector<Expression> arguments, const Location& source);
@@ -297,6 +311,7 @@ namespace ecpps::ir
           CastAttempt TryReinterpretCast(Expression& operand, typeSystem::NonowningTypePointer target,
                                          const Location& source) const;
           Expression ParseExpression(const ast::NodePointer& expression);
+          Expression ParseExpression(const ast::NodePointer& expression, typeSystem::NonowningTypePointer targetType);
 
           // initialisers
           Expression PickInitialiser(const ast::NodePointer& expression, typeSystem::NonowningTypePointer desiredType,
@@ -469,7 +484,8 @@ namespace ecpps::ir
           void MarkDefaultedConstructorsDeleted(typeSystem::ClassId id);
           [[nodiscard]] DeclaratorTypeResult ResolveDeclaratorType(
                const ast::Declarator& declarator, typeSystem::NonowningTypePointer base, const std::string& name,
-               bool allowUnboundedOutermost, std::optional<std::size_t> ignoredFunctionSuffix = std::nullopt);
+               bool allowUnboundedOutermost, std::optional<std::size_t> ignoredFunctionSuffix = std::nullopt,
+               typeSystem::LanguageLinkage languageLinkage = typeSystem::LanguageLinkage::Cpp);
           void CheckClassKey(const typeSystem::ClassInfo& info, const ast::ClassType& node);
           void ParseMemberDeclaration(const ast::MemberDeclarationNode& node, typeSystem::ClassId id,
                                       typeSystem::Access access, std::vector<typeSystem::ClassField>& fields,
@@ -495,6 +511,7 @@ namespace ecpps::ir
 
           [[nodiscard]] std::optional<std::uint64_t> EvaluateArrayBound(const ast::NodePointer& bound,
                                                                         const std::string& name);
+          [[nodiscard]] std::optional<bool> EvaluateNoexceptSpecifier(const ast::NoexceptSpecifier& specifier);
           Expression ParseArrayInitialiser(const ast::NodePointer& initialiser,
                                            typeSystem::NonowningTypePointer arrayType, const std::string& name);
           [[nodiscard]] std::optional<std::uint64_t> InferArrayLength(const ast::NodePointer& initialiser,

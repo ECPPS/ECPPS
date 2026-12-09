@@ -387,6 +387,63 @@ TEST_CASE("x86-64 register allocation - immediate shifts stay immediate", "[code
      }
 }
 
+TEST_CASE("x86-64 indirect call materialises a function address", "[codegen][x86_64][function-pointer]")
+{
+     using ecpps::abi::api::Target;
+     using ecpps::abi::encoders::x8664::LinuxPlatform;
+     using ecpps::abi::encoders::x8664::X8664InstructionName;
+     using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
+     using ecpps::ir::abstract::AllocationClass;
+     using ecpps::ir::abstract::VirtualInstruction;
+     using ecpps::ir::abstract::VirtualInstructionType;
+     using ecpps::ir::abstract::VirtualRegister;
+
+     Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+
+     auto function = std::make_shared<ecpps::ir::FunctionScope>();
+     function->SetName("target");
+     function->returnType = ecpps::typeSystem::g_int.get();
+     function->callingConvention = ecpps::abi::ABI::Current().DefaultCallingConventionName();
+
+     X8664VirtualInstructionEncoder encoder{target};
+     encoder.SetFunctionCallTable({function.get()});
+     target.registerMap->Describe(VirtualRegister{0}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{1}, 32, AllocationClass::Temporary);
+
+     const std::vector<VirtualInstruction> input{
+          {.type = VirtualInstructionType::LoadFunctionAddress, .operands = {VirtualRegister{0}, VirtualRegister{0}}},
+          {
+               .type = VirtualInstructionType::CallWithResult,
+               .operands =
+                    {
+                         VirtualRegister{1},
+                         VirtualRegister{0},
+                         VirtualRegister{0},
+                    },
+          },
+          {.type = VirtualInstructionType::Return, .operands = {VirtualRegister{1}}},
+     };
+
+     const auto encoded = encoder.Encode(input);
+     const auto address = std::ranges::find_if(encoded,
+                                               [](const auto& instruction)
+                                               {
+                                                    return instruction.opcode == X8664InstructionName::FunctionAddress;
+                                               });
+     REQUIRE(address != encoded.end());
+     const auto call = std::ranges::find_if(encoded,
+                                            [](const auto& instruction)
+                                            {
+                                                 return instruction.opcode == X8664InstructionName::Call;
+                                            });
+     REQUIRE(call != encoded.end());
+     const auto& callData = *std::launder(
+          reinterpret_cast<const ecpps::abi::encoders::x8664::CallInstruction*>(call->description.data()));
+     CHECK(callData.isIndirect);
+}
+
 TEST_CASE("x86-64 Opcodes - MOV instructions", "[codegen][x86_64][opcodes]")
 {
      SECTION("mov reg64, reg64")

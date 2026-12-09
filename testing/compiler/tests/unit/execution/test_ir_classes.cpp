@@ -364,7 +364,7 @@ namespace
           return signature;
      }
 
-     ecpps::ast::NodePointer MakeEqualInitializedVariable(Fixture& fixture, const std::string& type,
+     ecpps::ast::NodePointer MakeEqualInitialisedVariable(Fixture& fixture, const std::string& type,
                                                           const std::string& name, ecpps::ast::NodePointer initialiser)
      {
           std::vector<ecpps::ast::VariableDeclarationNode::Declarator> declarators{};
@@ -398,7 +398,7 @@ namespace
           signature.parameters.parameters.push_back(std::move(source));
 
           ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-          body.Push(MakeEqualInitializedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
+          body.Push(MakeEqualInitialisedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
           body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
           return fixture.MakeFunctionDefinition(std::move(signature), std::move(body));
      }
@@ -924,7 +924,7 @@ TEST_CASE("IR - Aggregate initialisation stores the provided field value", "[uni
 {
      Fixture fixture{};
      std::vector<ecpps::ast::NodePointer> ast{};
-     ast.push_back(fixture.MakeStructDefinition("BoxForInitialization", {{"int", "value"}}));
+     ast.push_back(fixture.MakeStructDefinition("BoxForInitialisation", {{"int", "value"}}));
 
      std::vector<ecpps::ast::NodePointer> initialisers{};
      initialisers.push_back(fixture.MakeIntegerLiteral(7));
@@ -932,7 +932,7 @@ TEST_CASE("IR - Aggregate initialisation stores the provided field value", "[uni
           MakeASTNode<ecpps::ast::InitialiserListNode>(fixture.astAllocator, std::move(initialisers), Source);
 
      ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-     body.Push(fixture.MakeVariableDeclaration("BoxForInitialization", "box", std::move(initialiser)));
+     body.Push(fixture.MakeVariableDeclaration("BoxForInitialisation", "box", std::move(initialiser)));
      auto memberAccess = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
           fixture.astAllocator, fixture.MakeIdentifier("box"), ecpps::ast::Operator::FullStop,
           fixture.MakeIdentifier("value"), Source);
@@ -991,7 +991,7 @@ TEST_CASE("IR - Class parameters copy and class returns use caller storage", "[u
      arguments.Push(fixture.MakeIdentifier("source"));
      auto call = MakeASTNode<ecpps::ast::CallOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("identity"),
                                                            std::move(arguments), Source);
-     callerBody.Push(MakeEqualInitializedVariable(fixture, "ValueCopy", "result", std::move(call)));
+     callerBody.Push(MakeEqualInitialisedVariable(fixture, "ValueCopy", "result", std::move(call)));
      auto memberAccess = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
           fixture.astAllocator, fixture.MakeIdentifier("result"), ecpps::ast::Operator::FullStop,
           fixture.MakeIdentifier("value"), Source);
@@ -1152,7 +1152,7 @@ TEST_CASE("IR - By-value class arguments invoke the selected copy constructor", 
      makeCopyArguments.Push(fixture.MakeIdentifier("source"));
      auto makeCopyCall = MakeASTNode<ecpps::ast::CallOperatorNode>(
           fixture.astAllocator, fixture.MakeIdentifier("makeCopy"), std::move(makeCopyArguments), Source);
-     copyFromReturnBody.Push(MakeEqualInitializedVariable(fixture, className, "result", std::move(makeCopyCall)));
+     copyFromReturnBody.Push(MakeEqualInitialisedVariable(fixture, className, "result", std::move(makeCopyCall)));
      copyFromReturnBody.Push(
           MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, fixture.MakeIntegerLiteral(0), Source));
      ast.push_back(fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("int", "copyFromReturn", {}),
@@ -1289,7 +1289,7 @@ TEST_CASE("IR - Implicit class copies invoke declared member copy constructors",
      CHECK(std::ranges::any_of(copyWrapper->Body(), CallNamedPredicate{memberClassName}));
 }
 
-TEST_CASE("IR - Copy initialization does not select an explicit copy constructor", "[unit][ir][classes][by-value]")
+TEST_CASE("IR - Copy initialisation does not select an explicit copy constructor", "[unit][ir][classes][by-value]")
 {
      ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
      Fixture fixture{};
@@ -1297,13 +1297,13 @@ TEST_CASE("IR - Copy initialization does not select an explicit copy constructor
      const std::string className{"ExplicitCopyValue"};
      ast.push_back(MakeConstructorClass(fixture, className, MakeCopyConstructor(fixture, className, true)));
 
-     auto signature = fixture.MakeFunctionSignature("void", "copyInitialize", {});
+     auto signature = fixture.MakeFunctionSignature("void", "copyInitialise", {});
      ecpps::ast::FunctionParameter source{};
      source.type = MakeClassReferenceType(fixture, className, ecpps::ast::ReferenceType::Kind::LValue, true);
      source.name = fixture.MakeIdentifier("source");
      signature.parameters.parameters.push_back(std::move(source));
      ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-     body.Push(MakeEqualInitializedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
+     body.Push(MakeEqualInitialisedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
      body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
      ast.push_back(fixture.MakeFunctionDefinition(std::move(signature), std::move(body)));
 
@@ -2426,7 +2426,7 @@ TEST_CASE("IR - Positional aggregate initialisation assigns each field in order"
      Fixture fixture{};
      std::vector<ecpps::ast::NodePointer> ast{};
      ast.push_back(
-          fixture.MakeStructDefinition("PairForPositionalInitialization", {{"int", "first"}, {"int", "second"}}));
+          fixture.MakeStructDefinition("PairForPositionalInitialisation", {{"int", "first"}, {"int", "second"}}));
 
      std::vector<ecpps::ast::NodePointer> initialisers{};
      initialisers.push_back(fixture.MakeIntegerLiteral(5));
@@ -2435,7 +2435,7 @@ TEST_CASE("IR - Positional aggregate initialisation assigns each field in order"
           MakeASTNode<ecpps::ast::InitialiserListNode>(fixture.astAllocator, std::move(initialisers), Source);
 
      ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-     body.Push(fixture.MakeVariableDeclaration("PairForPositionalInitialization", "pair", std::move(initialiser)));
+     body.Push(fixture.MakeVariableDeclaration("PairForPositionalInitialisation", "pair", std::move(initialiser)));
      auto memberAccess = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
           fixture.astAllocator, fixture.MakeIdentifier("pair"), ecpps::ast::Operator::FullStop,
           fixture.MakeIdentifier("second"), Source);
@@ -2490,7 +2490,7 @@ TEST_CASE("IR - Designated aggregate initialisation targets the named field", "[
      Fixture fixture{};
      std::vector<ecpps::ast::NodePointer> ast{};
      ast.push_back(
-          fixture.MakeStructDefinition("PairForDesignatedInitialization", {{"int", "first"}, {"int", "second"}}));
+          fixture.MakeStructDefinition("PairForDesignatedInitialisation", {{"int", "first"}, {"int", "second"}}));
 
      std::vector<ecpps::ast::NodePointer> initialisers{};
      initialisers.push_back(MakeASTNode<ecpps::ast::DesignatedInitialiserNode>(
@@ -2499,7 +2499,7 @@ TEST_CASE("IR - Designated aggregate initialisation targets the named field", "[
           MakeASTNode<ecpps::ast::InitialiserListNode>(fixture.astAllocator, std::move(initialisers), Source);
 
      ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-     body.Push(fixture.MakeVariableDeclaration("PairForDesignatedInitialization", "pair", std::move(initialiser)));
+     body.Push(fixture.MakeVariableDeclaration("PairForDesignatedInitialisation", "pair", std::move(initialiser)));
      auto memberAccess = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
           fixture.astAllocator, fixture.MakeIdentifier("pair"), ecpps::ast::Operator::FullStop,
           fixture.MakeIdentifier("second"), Source);
@@ -2892,7 +2892,7 @@ TEST_CASE("IR - Deleted copy constructor diagnostics include the candidate", "[u
      signature.parameters.parameters.front().type =
           MakeClassReferenceType(fixture, className, ecpps::ast::ReferenceType::Kind::LValue, true);
      ecpps::SBOVector<ecpps::ast::NodePointer> body{};
-     body.Push(MakeEqualInitializedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
+     body.Push(MakeEqualInitialisedVariable(fixture, className, "copy", fixture.MakeIdentifier("source")));
      body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
      ast.push_back(fixture.MakeFunctionDefinition(std::move(signature), std::move(body)));
 
