@@ -7,7 +7,6 @@ if(MSVC)
         $<$<CONFIG:Release>:/O2 /Z7 /Gy /Oi /GF /Ob3 /Gw>
     )
     target_link_options(ecpps_optimisations INTERFACE
-        $<$<CONFIG:RelWithDebInfo>:/OPT:REF /OPT:ICF>
         $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>
     )
 else()
