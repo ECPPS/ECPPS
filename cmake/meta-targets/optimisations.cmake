@@ -8,7 +8,6 @@ if(MSVC)
     )
     target_link_options(ecpps_optimisations INTERFACE
         $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>
-        $<$<CONFIG:RelWithDebInfo>:/OPT:REF /OPT:ICF>
     )
 else()
     target_compile_options(ecpps_optimisations INTERFACE
