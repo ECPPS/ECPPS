@@ -42,6 +42,14 @@ std::string ecpps::typeSystem::IntegralType::RawName(void) const
      return "__integer";
 }
 
+std::string ecpps::typeSystem::NullptrType::RawName(void) const noexcept
+{
+     std::string built{};
+     if (this->IsConst()) built += "const ";
+     if (this->IsVolatile()) built += "volatile ";
+     return built + "decltype(nullptr)";
+}
+
 ecpps::typeSystem::ConversionSequence ecpps::typeSystem::IntegralType::CompareTo(NonowningTypePointer other) const
 {
      if (other == nullptr) return ConversionSequence{std::nullopt};
@@ -261,6 +269,10 @@ std::size_t ecpps::typeSystem::PointerType::Size(void) const noexcept
 {
      return abi::ABI::Current().PointerSize();
 }
+std::size_t ecpps::typeSystem::NullptrType::Size(void) const noexcept
+{
+     return abi::ABI::Current().PointerSize();
+}
 
 std::string ecpps::typeSystem::FunctionType::RawName(void) const
 {
@@ -298,6 +310,19 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::FunctionType::CompareTo
 }
 
 ecpps::typeSystem::NonowningTypePointer ecpps::typeSystem::FunctionType::CommonWith(
+     const NonowningTypePointer other) const
+{
+     return this->CompareTo(other).SameAs() ? this : nullptr;
+}
+
+ecpps::typeSystem::ConversionSequence ecpps::typeSystem::NullptrType::CompareTo(const NonowningTypePointer other) const
+{
+     return dynamic_cast<const NullptrType*>(other)
+                 ? ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}}
+                 : ConversionSequence{std::nullopt};
+}
+
+ecpps::typeSystem::NonowningTypePointer ecpps::typeSystem::NullptrType::CommonWith(
      const NonowningTypePointer other) const
 {
      return this->CompareTo(other).SameAs() ? this : nullptr;

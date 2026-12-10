@@ -88,6 +88,9 @@ namespace ecpps::ir
      struct BooleanRequest
      {
      };
+     struct NullptrRequest
+     {
+     };
      struct ClassRequest
      {
           typeSystem::ClassId id{typeSystem::InvalidClassId};
@@ -114,7 +117,7 @@ namespace ecpps::ir
      {
           using VarRequest = std::variant<VoidRequest, StandardSignedIntegerRequest, BoundedArrayRequest,
                                           PointerRequest, ReferenceRequest, FunctionRequest, PlatformIntegerRequest,
-                                          BooleanRequest, ClassRequest, InvalidRequest>;
+                                          BooleanRequest, ClassRequest, NullptrRequest, InvalidRequest>;
 
           TypeKind kind{};
           typeSystem::Qualifiers qualifiers{};
@@ -294,6 +297,9 @@ namespace ecpps::ir
                          {
                          }
                          else if constexpr (std::is_same_v<T, BooleanRequest>)
+                         {
+                         }
+                         else if constexpr (std::is_same_v<T, NullptrRequest>)
                          {
                          }
                          else if constexpr (std::is_same_v<T, ClassRequest>)
@@ -495,7 +501,12 @@ namespace ecpps::ir
                     }
                     if (std::holds_alternative<BooleanRequest>(request.data))
                     {
-                         return std::make_unique<typeSystem::BooleanType>(std::format("{}void", cv),
+                         return std::make_unique<typeSystem::BooleanType>(std::format("{}bool", cv),
+                                                                          request.qualifiers);
+                    }
+                    if (std::holds_alternative<NullptrRequest>(request.data))
+                    {
+                         return std::make_unique<typeSystem::NullptrType>(std::format("{}decltype(nullptr)", cv),
                                                                           request.qualifiers);
                     }
                     if (std::holds_alternative<StandardSignedIntegerRequest>(request.data))
