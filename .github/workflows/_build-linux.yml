@@ -44,6 +44,13 @@ jobs:
             preset_configure: Linux-Clang
             preset_build: Linux-Clang-Release
             needs_llvm: true
+          - compiler: Clang
+            name: clang23
+            runner: ubuntu-26.04
+            build_type: RelWithDebInfo
+            preset_configure: Linux-Clang
+            preset_build: Linux-Clang-RelWithDebInfo
+            needs_llvm: true
           - compiler: GCC
             name: gcc14
             runner: ubuntu-26.04
@@ -58,6 +65,13 @@ jobs:
             build_type: Release
             preset_configure: Linux-GCC
             preset_build: Linux-GCC-Release
+            needs_llvm: false
+          - compiler: GCC
+            name: gcc14
+            runner: ubuntu-26.04
+            build_type: RelWithDebInfo
+            preset_configure: Linux-GCC
+            preset_build: Linux-GCC-RelWithDebInfo
             needs_llvm: false
 
           - compiler: Clang
