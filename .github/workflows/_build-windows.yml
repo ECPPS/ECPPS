@@ -127,7 +127,7 @@ jobs:
             needs_msvc_env: false
             needs_llvm: false
 
-    name: ${{ matrix.compiler }} / ${{ matrix.build_type }}
+    name: Windows x64 / ${{ matrix.compiler }} / ${{ matrix.build_type }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
