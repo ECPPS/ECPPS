@@ -47,6 +47,14 @@ jobs:
             needs_msvc_env: true
             needs_llvm: false
 
+          - compiler: MSVC
+            name: msvc
+            build_type: RelWithDebInfo
+            preset_configure: Win64-MSVC
+            preset_build: Win64-MSVC-RelWithDebInfo
+            needs_msvc_env: true
+            needs_llvm: false
+
           - compiler: Clang
             name: clang23
             build_type: Debug
