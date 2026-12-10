@@ -47,6 +47,14 @@ jobs:
             needs_msvc_env: true
             needs_llvm: false
 
+          - compiler: MSVC
+            name: msvc
+            build_type: RelWithDebInfo
+            preset_configure: Win64-MSVC
+            preset_build: Win64-MSVC-RelWithDebInfo
+            needs_msvc_env: true
+            needs_llvm: false
+
           - compiler: Clang
             name: clang23
             build_type: Debug
@@ -60,6 +68,14 @@ jobs:
             build_type: Release
             preset_configure: Win64-Clang
             preset_build: Win64-Clang-Release
+            needs_msvc_env: false
+            needs_llvm: true
+
+          - compiler: Clang
+            name: clang23
+            build_type: RelWithDebInfo
+            preset_configure: Win64-Clang
+            preset_build: Win64-Clang-RelWithDebInfo
             needs_msvc_env: false
             needs_llvm: true
 
@@ -79,6 +95,14 @@ jobs:
             needs_msvc_env: true
             needs_llvm: true
 
+          - compiler: Clang-cl
+            name: clang23-cl
+            build_type: RelWithDebInfo
+            preset_configure: Win64-Clang-cl
+            preset_build: Win64-Clang-cl-RelWithDebInfo
+            needs_msvc_env: true
+            needs_llvm: true
+
           - compiler: GCC
             name: gcc
             build_type: Debug
@@ -95,7 +119,15 @@ jobs:
             needs_msvc_env: false
             needs_llvm: false
 
-    name: ${{ matrix.compiler }} / ${{ matrix.build_type }}
+          - compiler: GCC
+            name: gcc
+            build_type: RelWithDebInfo
+            preset_configure: Win64-GCC
+            preset_build: Win64-GCC-RelWithDebInfo
+            needs_msvc_env: false
+            needs_llvm: false
+
+    name: Windows x64 / ${{ matrix.compiler }} / ${{ matrix.build_type }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
