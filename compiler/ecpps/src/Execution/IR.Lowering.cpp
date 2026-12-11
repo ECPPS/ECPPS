@@ -882,6 +882,18 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
                new (allocator) SSALoadNode(std::move(result), thisAlloc, AccessFor(expression->Type()), source)});
           return resultPtr;
      }
+     if ([[maybe_unused]] const auto* nullptrNode = dynamic_cast<high::NullptrNode*>(valueNode))
+     {
+          const auto* type = expression->Type();
+          const auto width = type->Width();
+          auto result = CreateTemporaryRegister(*functionCtx, source, width, type->Alignment());
+          auto* resultPtr = result.get();
+          built.push_back(
+               std::unique_ptr<SSAImmNode, IRDeleter>{new (allocator) SSAImmNode(std::move(result), 0, source)});
+          // TODO: Consult ABI for the actual value.. or the actual methodology for null pointers. not all platforms use
+          // a plain 0 for nullptr
+          return resultPtr;
+     }
 
      DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                                      "Cannot lower expression to SSA: unsupported node kind", source));

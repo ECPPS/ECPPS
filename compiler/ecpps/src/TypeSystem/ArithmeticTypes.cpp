@@ -335,6 +335,13 @@ std::size_t ecpps::typeSystem::PointerType::Alignment(void) const noexcept
 
 ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(NonowningTypePointer other) const
 {
+     ir::TypeRequest nullptrRequest{
+          .kind = ir::TypeKind::Fundamental,
+          .qualifiers = this->qualifiers(),
+          .data = ir::NullptrRequest{},
+     };
+     if (other == ir::GetTypeContext().Get(nullptrRequest))
+          return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
      // TODO: boolean conversions!
      if (IsArray(other))
      {

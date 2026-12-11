@@ -193,6 +193,11 @@ namespace ecpps::ir
                     return std::holds_alternative<BooleanRequest>(other.data);
                }
 
+               if (std::holds_alternative<NullptrRequest>(this->data))
+               {
+                    return std::holds_alternative<NullptrRequest>(other.data);
+               }
+
                if (std::holds_alternative<PlatformIntegerRequest>(this->data))
                {
                     if (!std::holds_alternative<PlatformIntegerRequest>(other.data)) return false;
