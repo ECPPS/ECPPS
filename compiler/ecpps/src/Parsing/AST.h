@@ -96,7 +96,7 @@ namespace ecpps::ast
           AndAssign,        // &=
           OrAssign,         // |=
 
-          EqualsSign,       // =
+          EqualsSign,       // ==
           NotEqual,         // !=
           Less,             // <
           Greater,          // >

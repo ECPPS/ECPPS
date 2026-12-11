@@ -818,11 +818,15 @@ Expression ecpps::ir::IR::ParseRelationalExpression(Expression left, const ast::
      };
      if (!decayFunction(left) || !decayFunction(right)) return nullptr;
 
+     bool isPointerConversion = operator_ == ast::Operator::EqualsSign || operator_ == ast::Operator::NotEqual;
      const auto* leftPointer = left->Type()->CastTo<typeSystem::PointerType>();
      const auto* rightPointer = right->Type()->CastTo<typeSystem::PointerType>();
+     const auto* leftNullptrType = isPointerConversion ? left->Type()->CastTo<typeSystem::NullptrType>() : nullptr;
+     const auto* rightNullptrType = isPointerConversion ? right->Type()->CastTo<typeSystem::NullptrType>() : nullptr;
 
      bool isSigned = false;
-     if (leftPointer != nullptr && rightPointer != nullptr)
+     if ((leftPointer != nullptr || leftNullptrType != nullptr) &&
+         (rightPointer != nullptr || rightNullptrType != nullptr))
      {
           const auto* commonPointerType = leftPointer;
           if (!leftPointer->CompareTo(right->Type()).IsValid())
