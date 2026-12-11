@@ -2,6 +2,7 @@
 #include <RuntimeAssert.h>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <memory>
 #include <optional>
@@ -2076,6 +2077,11 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
                     {
                          return std::unique_ptr<BooleanLiteralNode, ecpps::ast::ASTDeleter>(
                               new (context) BooleanLiteralNode(boolean, currentToken.location));
+                    },
+                    [&currentToken, &context](const std::nullptr_t) -> NodePointer
+                    {
+                         return std::unique_ptr<NullptrNode, ecpps::ast::ASTDeleter>(
+                              new (context) NullptrNode(currentToken.location));
                     },
                     [&currentToken, &context](const StringLiteral& literal) -> NodePointer
                     {

@@ -20,6 +20,8 @@ std::vector<ecpps::Token> ecpps::Tokeniser::Tokenise(const std::vector<Preproces
                     tokens.emplace_back(TokenType::Literal, false, preprocessorToken.source);
                else if (preprocessorToken.value == "true")
                     tokens.emplace_back(TokenType::Literal, true, preprocessorToken.source);
+               else if (preprocessorToken.value == "nullptr")
+                    tokens.emplace_back(TokenType::Literal, nullptr, preprocessorToken.source);
                else if (IsKeyword(preprocessorToken.value.View()))
                     tokens.emplace_back(TokenType::Keyword, preprocessorToken.value, preprocessorToken.source);
                else

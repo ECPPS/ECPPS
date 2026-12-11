@@ -605,4 +605,9 @@ namespace ecpps::ast
 
           return result;
      }
+
+     std::string NullptrNode::ToString(std::size_t indent) const
+     {
+          return std::string(indent * PrettyIndent, ' ') + "nullptr";
+     }
 } // namespace ecpps::ast

@@ -812,4 +812,15 @@ namespace ecpps::ir::high
                return std::string(indent * ast::PrettyIndent, ' ') + "this";
           }
      };
+     class NullptrNode final : public NodeBase
+     {
+     public:
+          explicit NullptrNode(Location source) : NodeBase(NodeKind::Nullptr, source)
+          {
+          }
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               return std::string(indent * ast::PrettyIndent, ' ') + "nullptr";
+          }
+     };
 } // namespace ecpps::ir::high

@@ -1,5 +1,6 @@
 #pragma once
 #include <RuntimeAssert.h>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -97,7 +98,7 @@ namespace ecpps
      struct Token
      {
           using TokenValue = std::variant<std::monostate, InternedString, bool, StringLiteral, char, IntegerLiteral,
-                                          FloatingPointLiteral, UserDefinedLiteral>;
+                                          FloatingPointLiteral, UserDefinedLiteral, std::nullptr_t>;
 
           TokenType type;
           TokenValue value;
@@ -161,6 +162,10 @@ namespace ecpps
                               [](const std::monostate&) -> std::string
                               {
                                    return std::string{};
+                              },
+                              [](const std::nullptr_t) -> std::string
+                              {
+                                   return "nullptr";
                               },
                               [](const InternedString str)
                               {

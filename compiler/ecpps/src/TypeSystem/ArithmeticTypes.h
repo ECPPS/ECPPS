@@ -123,6 +123,34 @@ namespace ecpps::typeSystem
           [[nodiscard]] std::size_t Width(void) const noexcept final;
      };
 
+     class NullptrType final : public QualifiedType
+     {
+     public:
+          explicit NullptrType(std::string name, const Qualifiers qualifiers)
+              : QualifiedType(std::move(name), qualifiers)
+          {
+          }
+          [[nodiscard]] std::string RawName(void) const noexcept final;
+
+          [[nodiscard]] std::size_t Size(void) const noexcept final;
+          [[nodiscard]] std::size_t Alignment(void) const noexcept final
+          {
+               return Size();
+          }
+
+          [[nodiscard]] TypeTraits Traits(void) const noexcept override
+          {
+               return TypeTraits{
+                    TypeTraitEnum::Literal,          TypeTraitEnum::TriviallyCopyable,
+                    TypeTraitEnum::ImplicitLifetime, TypeTraitEnum::Scalar,
+                    TypeTraitEnum::Object,
+               };
+          }
+
+          [[nodiscard]] ConversionSequence CompareTo(ecpps::typeSystem::NonowningTypePointer other) const override;
+          [[nodiscard]] NonowningTypePointer CommonWith(ecpps::typeSystem::NonowningTypePointer other) const final;
+     };
+
      class FunctionType final : public TypeBase
      {
      public:

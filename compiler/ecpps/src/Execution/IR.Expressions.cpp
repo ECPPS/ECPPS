@@ -604,7 +604,7 @@ Expression ecpps::ir::IR::ParseAdditiveExpression(Expression left, ast::Operator
      {
           // TODO: Classes
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          "Cannot perform this binary operation on " +
+                                                          "Cannot perform an additive-expression on " +
                                                                left->Type()->Name() + " and " + right->Type()->Name(),
                                                           left->Value()->Source()));
 
@@ -657,8 +657,8 @@ Expression ecpps::ir::IR::ParseShiftExpression(Expression left, ast::Operator op
      {
           // TODO: Classes
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          "Cannot perform this binary operation on " +
-                                                               left->Type()->Name() + " and " + right->Type()->Name(),
+                                                          "Cannot perform bitwise-shift on " + left->Type()->Name() +
+                                                               " and " + right->Type()->Name(),
                                                           left->Value()->Source()));
 
           return nullptr;
@@ -871,8 +871,8 @@ Expression ecpps::ir::IR::ParseBinaryAndExpression(Expression left, Expression r
      {
           // TODO: Classes
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          "Cannot perform this binary operation on " +
-                                                               left->Type()->Name() + " and " + right->Type()->Name(),
+                                                          "Cannot perform bitwise-and on " + left->Type()->Name() +
+                                                               " and " + right->Type()->Name(),
                                                           left->Value()->Source()));
 
           return nullptr;
@@ -930,8 +930,8 @@ Expression ecpps::ir::IR::ParseBinaryXorExpression(Expression left, Expression r
      {
           // TODO: Classes
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          "Cannot perform this binary operation on " +
-                                                               left->Type()->Name() + " and " + right->Type()->Name(),
+                                                          "Cannot perform bitwise-xor on " + left->Type()->Name() +
+                                                               " and " + right->Type()->Name(),
                                                           left->Value()->Source()));
 
           return nullptr;
@@ -1212,8 +1212,8 @@ Expression ecpps::ir::IR::ParseAssignmentExpression(Expression left, Expression 
      {
           // TODO: Classes, floating point etc
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                          "Cannot perform this binary operation on " +
-                                                               left->Type()->Name() + " and " + right->Type()->Name(),
+                                                          "Cannot perform assignment on " + left->Type()->Name() +
+                                                               " and " + right->Type()->Name(),
                                                           left->Value()->Source()));
 
           return nullptr;
@@ -1222,7 +1222,7 @@ Expression ecpps::ir::IR::ParseAssignmentExpression(Expression left, Expression 
      {
           DiagnosticSink::Report(this->GetContext(),
                                  diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                      "Cannot perform this binary operation on an rvalue", left->Value()->Source()));
+                                      "Cannot perform assignment on an rvalue", left->Value()->Source()));
           return nullptr;
      }
      if (leftQualifiedType->IsConst())
@@ -3493,6 +3493,18 @@ Expression ecpps::ir::IR::ParseCastExpression(const ast::CastNode& expression)
      return nullptr;
 }
 
+Expression ecpps::ir::IR::ParseNullptrLiteral(const ast::NullptrNode& expression)
+{
+     TypeRequest nullptrRequest{
+          .kind = TypeKind::Fundamental,
+          .data = NullptrRequest{},
+     };
+     const auto* nullptrType = GetTypeContext().Get(nullptrRequest);
+     return std::make_unique<PRValue>(nullptrType,
+                                      std::unique_ptr<high::NullptrNode, IRDeleter>{new (
+                                           *this->GetContext().nodeAllocator) high::NullptrNode(expression.Source())},
+                                      true);
+}
 ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,
                                                         const Location& source) const
 {
@@ -3944,6 +3956,8 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
           return this->ParseAlignofExpression(*alignofNode);
      if (auto* const castNode = dynamic_cast<ast::CastNode*>(expression.get()); castNode != nullptr)
           return this->ParseCastExpression(*castNode);
+     if (auto* const nullptrNode = dynamic_cast<ast::NullptrNode*>(expression.get()); nullptrNode != nullptr)
+          return this->ParseNullptrLiteral(*nullptrNode);
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

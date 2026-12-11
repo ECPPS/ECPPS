@@ -96,7 +96,7 @@ namespace ecpps::ast
           AndAssign,        // &=
           OrAssign,         // |=
 
-          EqualsSign,       // =
+          EqualsSign,       // ==
           NotEqual,         // !=
           Less,             // <
           Greater,          // >
@@ -811,6 +811,14 @@ namespace ecpps::ast
 
      private:
           bool _value;
+     };
+     class NullptrNode final : public Node
+     {
+     public:
+          explicit NullptrNode(Location source) : Node(source)
+          {
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
      };
      class StringLiteralNode final : public Node
      {

@@ -296,6 +296,8 @@ namespace ecpps::ir
           Expression ParseSizeofExpression(const ast::SizeOfNode& expression);
           Expression ParseAlignofExpression(const ast::AlignOfNode& expression);
           Expression ParseCastExpression(const ast::CastNode& expression);
+          Expression ParseNullptrLiteral(const ast::NullptrNode& expression);
+
           enum struct CastFailure : std::uint8_t
           {
                Unsupported,
