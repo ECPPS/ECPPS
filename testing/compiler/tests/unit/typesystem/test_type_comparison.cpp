@@ -489,7 +489,14 @@ TEST_CASE("Type Comparison - Nullptr and void* conversions", "[typesystem][type_
                     .signedness = Signedness::Signed,
                },
      };
+     ecpps::ir::TypeRequest nullptrRequest{
+          .kind = ecpps::ir::TypeKind::Fundamental,
+          .qualifiers = Qualifiers::None,
+          .data = ecpps::ir::NullptrRequest{},
+     };
+
      const auto* intType = ecpps::ir::GetTypeContext().Get(intRequest);
+     const auto* nullptrType = ecpps::ir::GetTypeContext().Get(nullptrRequest);
 
      ecpps::ir::TypeRequest intPtrRequest{
           .kind = ecpps::ir::TypeKind::Compound,
@@ -503,6 +510,18 @@ TEST_CASE("Type Comparison - Nullptr and void* conversions", "[typesystem][type_
           // Any T* should be convertible to void*
           INFO("T* to void* conversion should be valid");
           REQUIRE((intPtr != nullptr));
+     }
+     SECTION("T* to nullptr conversion")
+     {
+          REQUIRE((intPtr->CompareTo(nullptrType).SameAs()));
+     }
+     SECTION("nullptr to nullptr conversion")
+     {
+          REQUIRE((nullptrType->CompareTo(nullptrType).SameAs()));
+     }
+     SECTION("nullptr to T* conversion")
+     {
+          REQUIRE_FALSE((nullptrType->CompareTo(intPtr).SameAs()));
      }
 }
 
