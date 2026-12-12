@@ -99,8 +99,8 @@ namespace ecpps::ir::detail
           Array,
           Function,
      };
-     [[nodiscard]] Derivation LastDerivation(const ast::Declarator& /*declarator*/);
-     [[nodiscard]] const ast::IdentifierNode* DeclaratorIdentifier(const ast::Declarator& /*declarator*/);
-     [[nodiscard]] bool FunctionTemplateAccepts(const ast::TemplateNode& /*patternTemplate*/,
-                                                const ast::TemplateNode& /*argumentTemplate*/);
+     [[nodiscard]] Derivation LastDerivation(const ast::Declarator& declarator);
+     [[nodiscard]] const ast::IdentifierNode* DeclaratorIdentifier(const ast::Declarator& declarator);
+     [[nodiscard]] bool FunctionTemplateAccepts(const ast::TemplateNode& patternTemplate,
+                                                const ast::TemplateNode& argumentTemplate);
 } // namespace ecpps::ir::detail
