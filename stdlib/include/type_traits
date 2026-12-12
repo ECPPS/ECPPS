@@ -1,0 +1,16 @@
+namespace std
+{
+     template <typename _T> struct remove_reference
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_reference<_T&>
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_reference<_T&&>
+     {
+          using type = _T;
+     };
+     template <typename _T> using remove_reference_t = remove_reference<_T>::type;
+} // namespace std
