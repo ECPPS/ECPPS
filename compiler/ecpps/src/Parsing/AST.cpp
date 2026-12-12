@@ -793,6 +793,21 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
           this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                "'override' and 'final' can only be used on virtual member functions", virtLocation));
 
+     if (IsOperatorToken(Peek(), "=") && IsWord(Peek(1), "delete"))
+     {
+          Advance();                        // =
+          Advance();                        // delete
+          if (!Match(TokenType::SemiColon)) // TODO: = delete("reason") [P2573]
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(
+                    std::make_unique<diagnostics::SyntaxError>("Expected ';' after '= delete'", Peek().location));
+               return nullptr;
+          }
+          source.endPosition = Peek(-1).location.endPosition;
+          return std::unique_ptr<FunctionDefinitionNode, ASTDeleter>(new (context) FunctionDefinitionNode(
+               std::move(signature), SBOVector<NodePointer>{}, source, FunctionBodyKind::Deleted));
+     }
+
      if (Match(TokenType::SemiColon))
      {
           source.endPosition = Peek(-1).location.endPosition;

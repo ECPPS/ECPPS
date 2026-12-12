@@ -853,6 +853,8 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 {
      if (ParseConstructorDefinition(node)) return;
 
+     const bool isDeletedDefinition = node.BodyKind() == ast::FunctionBodyKind::Deleted;
+
      auto functionLanguageLinkage =
           node.Signature().externOptional.has_value() && node.Signature().externOptional->View() == "C"
                ? typeSystem::LanguageLinkage::C
@@ -985,7 +987,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                .DllImportName(dllImportName)
                .IsExtern(node.Signature().isExtern)
                .IsFriend(node.Signature().isFriend)
-               .IsInline(node.Signature().isInline)
+               .IsInline(node.Signature().isInline || isDeletedDefinition)
                .IsStatic(false) // TODO: node.Signature().isStatic
                .ConstexprSpecifier(node.Signature().constexprSpecifier == ast::ConstantExpressionSpecifier::Constexpr
                                         ? ecpps::ir::ConstexprType::Constexpr
@@ -1000,10 +1002,28 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      functionScope->returnsByPointer = typeSystem::IsClass(returnType);
      functionScope->linkage = linkage;
      functionScope->isMemberFunctionDefined = true;
+     functionScope->isDeleted = isDeletedDefinition;
      auto& functions = this->GetContext().contextSequence.back()->GetScope().functions;
      const auto matchingDeclaration = std::ranges::find_if(
           functions,
           FunctionSignatureMatcher{.name = name, .parameters = parameters, .isVariadic = node.Signature().isVariadic});
+     const bool isTemplateInstantiationDeclaration =
+          matchingDeclaration != functions.end() && (*matchingDeclaration)->templateId != typeSystem::InvalidTemplateId;
+     if (isDeletedDefinition && matchingDeclaration != functions.end() && !isTemplateInstantiationDeclaration)
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "A deleted definition of a function shall be the first declaration of the function",
+                    node.Source()));
+          return;
+     }
+     if (matchingDeclaration != functions.end() && (*matchingDeclaration)->isDeleted)
+     {
+          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                          "A deleted function cannot be redefined", node.Source()));
+          return;
+     }
      if (matchingDeclaration == functions.end() && linkage == abi::Linkage::CLinkage &&
          std::ranges::any_of(functions,
                              [&name](const auto& function)
@@ -1064,7 +1084,8 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           functionScope->callingConvention = node.Signature().callingConvention;
           functionScope->linkage = linkage;
           functionScope->isMemberFunctionDefined = true;
-          functionScope->isInline = node.Signature().isInline;
+          functionScope->isInline = node.Signature().isInline || isDeletedDefinition;
+          functionScope->isDeleted = isDeletedDefinition;
           functionScope->isExtern = node.Signature().isExtern;
           functionScope->isFriend = node.Signature().isFriend;
           functionScope->isDllImportExport = isDllImportExport;
@@ -1074,6 +1095,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      {
           functions.push_back(functionScope);
      }
+     if (isDeletedDefinition) return;
      auto functionContext =
           std::make_shared<FunctionContext>(functionScope.get(), node.Signature().callingConvention, returnType, name,
                                             parameters |
