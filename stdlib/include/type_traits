@@ -1,5 +1,7 @@
 namespace std
 {
+     // remove_reference
+
      template <typename _T> struct remove_reference
      {
           using type = _T;
@@ -12,5 +14,168 @@ namespace std
      {
           using type = _T;
      };
-     template <typename _T> using remove_reference_t = remove_reference<_T>::type;
+
+     template <typename _T> using remove_reference_t = remove_reference<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct remove_const
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_const<const _T>
+     {
+          using type = _T;
+     };
+     template <typename _T> using remove_const_t = remove_const<_T>::type; // NOLINT(modernize-type-traits)
+     template <typename _T> struct remove_volatile
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_volatile<volatile _T>
+     {
+          using type = _T;
+     };
+     template <typename _T> using remove_volatile_t = remove_volatile<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct remove_cv
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_cv<const _T>
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_cv<volatile _T>
+     {
+          using type = _T;
+     };
+     template <typename _T> struct remove_cv<const volatile _T>
+     {
+          using type = _T;
+     };
+     template <typename _T> using remove_cv_t = remove_cv<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct add_const
+     {
+          using type = const _T;
+     };
+
+     template <typename _T> using add_const_t = add_const<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct add_volatile
+     {
+          using type = volatile _T;
+     };
+
+     template <typename _T> using add_volatile_t = add_volatile<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct add_cv
+     {
+          using type = add_const_t<add_volatile_t<_T>>;
+     };
+
+     template <typename _T> using add_cv_t = add_cv<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct remove_cvref
+     {
+          using type = remove_cv_t<remove_reference_t<_T>>; // NOLINT(modernize-type-traits)
+     };
+
+     template <typename _T> using remove_cvref_t = remove_cvref<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct type_identity
+     {
+          using type = _T;
+     };
+
+     template <typename _T> using type_identity_t = type_identity<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct remove_extent
+     {
+          using type = _T;
+     };
+
+     template <typename _T> struct remove_extent<_T[]> // NOLINT(modernize-type-traits)
+     {
+          using type = _T;
+     };
+
+     template <typename _T, unsigned long _N> struct remove_extent<_T[_N]> // NOLINT(modernize-type-traits)
+     {
+          using type = _T;
+     };
+
+     template <typename _T> using remove_extent_t = remove_extent<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct remove_all_extents
+     {
+          using type = _T;
+     };
+
+     template <typename _T> struct remove_all_extents<_T[]>
+     {
+          using type = remove_all_extents<_T>::type; // NOLINT(modernize-type-traits)
+     };
+
+     template <typename _T, unsigned long _N> struct remove_all_extents<_T[_N]>
+     {
+          using type = remove_all_extents<_T>::type; // NOLINT(modernize-type-traits)
+     };
+
+     template <typename _T> using remove_all_extents_t = remove_all_extents<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct add_lvalue_reference
+     {
+          using type = _T&;
+     };
+
+     template <> struct add_lvalue_reference<void>
+     {
+          using type = void;
+     };
+
+     template <> struct add_lvalue_reference<const void>
+     {
+          using type = const void;
+     };
+
+     template <> struct add_lvalue_reference<volatile void>
+     {
+          using type = volatile void;
+     };
+
+     template <> struct add_lvalue_reference<const volatile void>
+     {
+          using type = const volatile void;
+     };
+
+     template <typename _T>
+     using add_lvalue_reference_t = add_lvalue_reference<_T>::type; // NOLINT(modernize-type-traits)
+
+     template <typename _T> struct add_rvalue_reference
+     {
+          using type = _T&&;
+     };
+
+     template <> struct add_rvalue_reference<void>
+     {
+          using type = void;
+     };
+
+     template <> struct add_rvalue_reference<const void>
+     {
+          using type = const void;
+     };
+
+     template <> struct add_rvalue_reference<volatile void>
+     {
+          using type = volatile void;
+     };
+
+     template <> struct add_rvalue_reference<const volatile void>
+     {
+          using type = const volatile void;
+     };
+
+     template <typename _T>
+     using add_rvalue_reference_t = add_rvalue_reference<_T>::type; // NOLINT(modernize-type-traits)
 } // namespace std

@@ -6,7 +6,7 @@ namespace std
           return __t;
      }
      template <typename _T> constexpr const _T& as_const(const _T&&) = delete;
-     template <typename _T> constexpr remove_reference_t<_T>&& move(_T&& __t)
+     template <typename _T> constexpr remove_reference_t<_T>&& move(_T&& __t) // NOLINT
      {
           return static_cast<remove_reference_t<_T>&&>(__t);
      }
@@ -14,7 +14,7 @@ namespace std
      {
           return static_cast<_T&&>(__t);
      }
-     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>&& __t)
+     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>&& __t) // NOLINT
      {
           return static_cast<_T&&>(__t);
      }
