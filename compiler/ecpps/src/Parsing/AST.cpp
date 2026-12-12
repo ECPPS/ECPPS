@@ -542,6 +542,27 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool 
      source.endPosition = Peek(-1).location.endPosition;
      if (head.isExplicitSpecialisation)
           return NodePointer(new (context) ExplicitSpecialisationNode(std::move(head), std::move(declaration), source));
+     const auto hasFunctionTemplateId = [](const Node* node)
+     {
+          if (const auto* body = dynamic_cast<const FunctionDefinitionNode*>(node))
+               return dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(body->Signature().name)) != nullptr;
+          if (const auto* prototype = dynamic_cast<const FunctionDeclarationNode*>(node))
+               return dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(prototype->Signature().name)) != nullptr;
+          if (const auto* member = dynamic_cast<const MemberDeclarationNode*>(node);
+              member && !member->Declarators().empty())
+          {
+               const auto& item = member->Declarators().front();
+               return item.IsFunction() &&
+                      dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(item.declaredIdExpression)) != nullptr;
+          }
+          return false;
+     };
+     if (hasFunctionTemplateId(declaration.get()))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "Function templates cannot be partially specialised", source));
+          return nullptr;
+     }
      if (!head.hasError && IsPartialSpecialisation(declaration))
           return NodePointer(new (context) PartialSpecialisationNode(std::move(head), std::move(declaration), source));
      return std::unique_ptr<TemplateNode, ecpps::ast::ASTDeleter>(
@@ -705,6 +726,26 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      {
           constructorPath.emplace_back(Peek(constructorPathOffset).AsIdentifier().View());
           constructorPathOffset++;
+          if (IsOperatorToken(Peek(constructorPathOffset), "<"))
+          {
+               int depth = 1;
+               constructorPathOffset++;
+               while (depth > 0 &&
+                      CurrentPosition() + static_cast<std::size_t>(constructorPathOffset) < this->_tokens.size())
+               {
+                    const auto& token = Peek(constructorPathOffset++);
+                    if (IsOperatorToken(token, "<")) depth++;
+                    if (IsOperatorToken(token, ">")) depth--;
+                    if (IsOperatorToken(token, ">>")) depth -= 2;
+                    if (token.type == TokenType::SemiColon) break;
+               }
+          }
+          if (IsOperatorToken(Peek(constructorPathOffset), "::") &&
+              IsOperatorToken(Peek(constructorPathOffset + 1), "~"))
+          {
+               constructorPathOffset += 2;
+               continue;
+          }
           if (!IsOperatorToken(Peek(constructorPathOffset), "::") ||
               Peek(constructorPathOffset + 1).type != TokenType::Identifier)
                break;
@@ -811,7 +852,8 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      }
 
      auto& suffix = std::get<ParametersAndQualifiers>(declarator->suffixes.front());
-     if (suffix.isConst || suffix.isVolatile || suffix.refQualifier != RefQualifier::None)
+     if ((suffix.isConst || suffix.isVolatile || suffix.refQualifier != RefQualifier::None) &&
+         !dynamic_cast<const QualifiedIdNode*>(declarator->declaredIdExpression.get()))
           this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                "A non-member function cannot have cv-qualifiers or a ref-qualifier", suffix.location));
 
@@ -851,6 +893,9 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      signature.storageClassSpecifier = specifiers.storageSpecifier;
      signature.parameters.parameters = std::move(suffix.parameters);
      signature.isVariadic = suffix.isVariadic;
+     signature.isConst = suffix.isConst;
+     signature.isVolatile = suffix.isVolatile;
+     signature.refQualifier = suffix.refQualifier;
      signature.noexceptSpecifier = std::move(suffix.noexceptSpecifier);
 
      bool isOverride = false;
@@ -2394,6 +2439,13 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           {
                Advance();
 
+               if (!AtEnd() && (IsOperatorToken(Peek(), "~") || IsWord(Peek(), "operator")))
+               {
+                    auto member = ParseDeclaratorId(context);
+                    if (!member) return nullptr;
+                    parts.push_back(std::move(member));
+                    break;
+               }
                if (AtEnd() || (Peek().type != TokenType::Identifier &&
                                (Peek().type != TokenType::Keyword || Peek().AsKeyword() != "template")))
                {

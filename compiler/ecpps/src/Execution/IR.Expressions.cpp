@@ -214,8 +214,8 @@ static bool DeducePartialOrderingType(const ecpps::ast::Node& pattern, const ecp
      return pattern.ToString(0) == argument.ToString(0);
 }
 
-static bool FunctionTemplateAccepts(const ecpps::ast::TemplateNode& patternTemplate,
-                                    const ecpps::ast::TemplateNode& argumentTemplate)
+bool ecpps::ir::detail::FunctionTemplateAccepts(const ecpps::ast::TemplateNode& patternTemplate,
+                                                const ecpps::ast::TemplateNode& argumentTemplate)
 {
      const auto* patternParameters = FunctionTemplateParameters(patternTemplate);
      const auto* argumentParameters = FunctionTemplateParameters(argumentTemplate);
@@ -246,8 +246,8 @@ static bool IsMoreSpecialisedFunctionTemplate(const std::shared_ptr<ecpps::ir::F
      const auto& leftInfo = ecpps::ir::GetTypeContext().Template(left->templateId);
      const auto& rightInfo = ecpps::ir::GetTypeContext().Template(right->templateId);
      if (leftInfo.syntax == nullptr || rightInfo.syntax == nullptr) return false;
-     const bool leftAcceptsRight = FunctionTemplateAccepts(*leftInfo.syntax, *rightInfo.syntax);
-     const bool rightAcceptsLeft = FunctionTemplateAccepts(*rightInfo.syntax, *leftInfo.syntax);
+     const bool leftAcceptsRight = ecpps::ir::detail::FunctionTemplateAccepts(*leftInfo.syntax, *rightInfo.syntax);
+     const bool rightAcceptsLeft = ecpps::ir::detail::FunctionTemplateAccepts(*rightInfo.syntax, *leftInfo.syntax);
      return rightAcceptsLeft && !leftAcceptsRight;
 }
 

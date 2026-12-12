@@ -1179,6 +1179,39 @@ namespace ecpps::ir
                bool operator==(const Argument&) const = default;
           };
 
+          struct Pattern
+          {
+               enum struct Kind : std::uint8_t
+               {
+                    Type,
+                    Value,
+                    TypeParameter,
+                    ValueParameter,
+                    Pointer,
+                    LValue,
+                    RValue,
+                    Template,
+               };
+               Kind kind{};
+               typeSystem::NonowningTypePointer type{};
+               std::uint64_t indexOrValue{};
+               bool isConst{};
+               bool isVolatile{};
+               std::vector<Pattern> children{};
+               bool operator==(const Pattern&) const = default;
+          };
+
+          struct DeclaredSpecialisation
+          {
+               typeSystem::TemplateId primary{};
+               const ast::Node* member{};
+               std::vector<Pattern> arguments;
+               std::shared_ptr<const ast::TemplateNode> declaration;
+               std::shared_ptr<const ast::TemplateNode> definition;
+               std::deque<ContextPointer> scopes;
+          };
+          std::deque<DeclaredSpecialisation> declaredSpecialisations{};
+
           struct Specialisation
           {
                typeSystem::TemplateId templateId;

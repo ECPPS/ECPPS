@@ -369,6 +369,16 @@ void ecpps::ir::IR::ParseClassMember(const ast::NodePointer& member, const typeS
      if (const auto* templated = dynamic_cast<const ast::TemplateNode*>(member.get()))
      {
           const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(templated->Declaration().get());
+          if (templated->IsExplicitSpecialisation() || dynamic_cast<const ast::PartialSpecialisationNode*>(templated) ||
+              (declaration &&
+               ((declaration->Declarators().empty() &&
+                 dynamic_cast<const ast::ClassType*>(declaration->Specifiers().definingTypeSpecifier.get())) ||
+                (declaration->Declarators().size() == 1 && !declaration->Declarators().front().IsFunction() &&
+                 (declaration->Specifiers().storageSpecifier & ast::StorageClassSpecifier::Static)))))
+          {
+               ParseTemplateNode(*templated);
+               return;
+          }
           if (declaration == nullptr || declaration->Declarators().size() != 1 ||
               !declaration->Declarators().front().IsFunction())
           {
@@ -1188,7 +1198,10 @@ void ecpps::ir::IR::ParseMemberDeclaration(const ast::MemberDeclarationNode& nod
           }
 
           if (specifiers.storageSpecifier & ast::StorageClassSpecifier::Static)
-               throw TracedException("TODO: static data members are not implemented yet");
+          {
+               classScope.memberAccess[name] = access;
+               continue;
+          }
           if ((specifiers.storageSpecifier & ast::StorageClassSpecifier::ThreadLocal) ||
               (specifiers.storageSpecifier & ast::StorageClassSpecifier::Extern))
           {

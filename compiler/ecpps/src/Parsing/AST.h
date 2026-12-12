@@ -296,6 +296,9 @@ namespace ecpps::ast
           NodePointer name;
           abi::CallingConventionName callingConvention;
           FunctionParameterList parameters{};
+          bool isConst{};
+          bool isVolatile{};
+          RefQualifier refQualifier{};
           // TODO: Trailing return types
 
           [[nodiscard]] std::string ToString(void) const;

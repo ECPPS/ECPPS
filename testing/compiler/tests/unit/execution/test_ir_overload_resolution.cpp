@@ -1919,3 +1919,290 @@ TEST_CASE("IR - Member overload diagnostics retain candidate detail trees", "[un
      CHECK(ContainsMessage(*diagnostic, "* Similar member 'picks'"));
      CHECK((selected->Message() == "Selected overload 'Widget::pick(int)' is inaccessible and deleted"));
 }
+
+TEST_CASE("IR - Declared specialisations have separate canonical identities", "[unit][ir][templates][specialisations]")
+{
+     Fixture fixture{};
+     const auto& table = *fixture.context.templateTable;
+     SECTION("Aliases, forward declarations, definitions and renamed partial parameters")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               using I = int;
+               template<class T> struct A {};
+               template<> struct A<I>;
+               template<> struct A<int> {};
+               template<> struct A<int>;
+               template<class T> struct A<T*>;
+               template<class U> struct A<U*> {};
+               template<class T> int value = 0;
+               template<> int value<int> = 1;
+               template<class T> int value<T*> = 2;
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(table.definitionScopes.size() == 2);
+          CHECK(table.specialisations.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 4);
+          CHECK(table.declaredSpecialisations[0].primary == table.declaredSpecialisations[1].primary);
+          CHECK(table.declaredSpecialisations[0].definition);
+          CHECK(table.declaredSpecialisations[1].definition);
+          CHECK(table.declaredSpecialisations[1].arguments.front().kind ==
+                ecpps::ir::TemplateSideTable::Pattern::Kind::Pointer);
+     }
+     SECTION("Qualified primaries and integral values")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace ns { template<int N> struct A {}; }
+               template<int N> struct A {};
+               template<> struct ns::A<1>;
+               template<> struct ns::A<1> {};
+               template<> struct A<1> {};
+               template<> struct A<2> {};
+          )");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 3);
+          CHECK(table.declaredSpecialisations[0].primary != table.declaredSpecialisations[1].primary);
+          CHECK(table.declaredSpecialisations[1].arguments != table.declaredSpecialisations[2].arguments);
+     }
+     SECTION("Function ordering, deduced return type and explicit argument prefix")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template<class T> int f(T x);
+               template<class T> int f(T* x);
+               template<> int f(int* x);
+               template<> int f<int>(int* x) { return 1; }
+               template<class T, class U> T convert(U x);
+               template<> int convert<int>(long x);
+               template<> int convert(long x);
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 2);
+          const auto& selected = table.declaredSpecialisations.front();
+          REQUIRE(selected.definition);
+          REQUIRE(selected.arguments.size() == 1);
+          REQUIRE(selected.arguments.front().type);
+          CHECK(selected.arguments.front().type->RawName() == "int");
+          CHECK(table.declaredSpecialisations.back().arguments.size() == 2);
+          CHECK(table.specialisations.empty());
+     }
+     SECTION("Repeated primary declarations, cv ordering and nested patterns")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template<class T> struct A;
+               template<class T> struct A {};
+               template<> struct A<int> {};
+               template<class T> struct A<A<T*>> {};
+               template<class T> void pick(T* x);
+               template<class U> void pick(U* x) {}
+               template<class T> void pick(const T* x);
+               template<> void pick(const int* x) {}
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 3);
+          CHECK_FALSE(table.declaredSpecialisations.back().arguments.front().isConst);
+     }
+     SECTION("In-class specialisations and nested class template owners")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               struct C {
+                    template<class T> struct V {};
+                    template<class T> struct V<T*> {};
+                    template<class U> void f(U x);
+                    template<> void f<int>(int x);
+               };
+               template<class T> struct A {
+                    template<class U> struct B { void run(T x, U y); };
+               };
+               template<> template<> void A<int>::B<long>::run(int x, long y) {}
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(table.declaredSpecialisations.size() == 3);
+     }
+     SECTION("A concrete enclosing class can specialise a member that remains a template")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template<class T> struct A { template<class U> struct Inner {}; template<class U> void f(U x); };
+               template<> template<class X> struct A<int>::Inner {};
+               template<> template<class X> void A<int>::f(X x) {}
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(table.declaredSpecialisations.size() == 2);
+     }
+     SECTION("Declaration deduction adjusts a forwarding reference")
+     {
+          const auto nodes =
+               ParseTemplateSource(fixture, "template<class T> void f(T&& x); template<> void f(int& x);");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 1);
+          CHECK(table.declaredSpecialisations.front().arguments.front().kind ==
+                ecpps::ir::TemplateSideTable::Pattern::Kind::LValue);
+     }
+     SECTION("Declaration-only overload probes do not count as instantiation")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template<class T> int f(T x) { return 1; }
+               int f(int x) { return 0; }
+               int call() { return f(1); }
+               template<> int f<int>(int x);
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(table.declaredSpecialisations.size() == 1);
+     }
+     SECTION("Member templates, nested heads and ordinary members of concrete owners")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               template<class T> struct A {
+                    void run(T x) const;
+                    static int value;
+                    template<class U> void get(U x);
+                    template<class U> struct Inner {};
+               };
+               template<> void A<int>::run(int x) const {}
+               template<> int A<int>::value;
+               template<> int A<int>::value = 1;
+               template<> template<> void A<int>::get<long>(long x) {}
+               template<> template<class U> struct A<int>::Inner<U*> {};
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(table.declaredSpecialisations.size() == 4);
+          CHECK(table.declaredSpecialisations[1].definition);
+          CHECK(table.specialisations.size() == 1);
+     }
+}
+
+TEST_CASE("IR - Explicit class specialisation supplies members at use", "[unit][ir][templates][specialisations]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <class T> struct A {};
+          template <> struct A<int> { int meow = 42; };
+
+          int main()
+          {
+               A<int> a;
+               return a.meow;
+          }
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* returnNode = FindNode<ecpps::ir::SSAReturnNode>(main->Body());
+     REQUIRE(returnNode != nullptr);
+     const auto* fieldLoad = FindNode<ecpps::ir::SSADerefNode>(main->Body());
+     REQUIRE(fieldLoad != nullptr);
+     CHECK(returnNode->Operand() == &fieldLoad->Result());
+     CHECK(std::ranges::any_of(main->Body(),
+                               [](const auto& node)
+                               {
+                                    const auto* immediate = dynamic_cast<const ecpps::ir::SSAImmNode*>(node.get());
+                                    return immediate != nullptr && immediate->Value() == 42;
+                               }));
+}
+
+TEST_CASE("IR - Partial class specialisation supplies members at use", "[unit][ir][templates][specialisations]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename T> struct A {};
+          template <typename T> struct A<T&> { int meow = 42; };
+
+          int main()
+          {
+               A<int&> a{};
+               return a.meow;
+          }
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* returnNode = FindNode<ecpps::ir::SSAReturnNode>(main->Body());
+     REQUIRE(returnNode != nullptr);
+     const auto* fieldLoad = FindNode<ecpps::ir::SSADerefNode>(main->Body());
+     REQUIRE(fieldLoad != nullptr);
+     CHECK(returnNode->Operand() == &fieldLoad->Result());
+     CHECK(std::ranges::any_of(main->Body(),
+                               [](const auto& node)
+                               {
+                                    const auto* immediate = dynamic_cast<const ecpps::ir::SSAImmNode*>(node.get());
+                                    return immediate != nullptr && immediate->Value() == 42;
+                               }));
+}
+
+TEST_CASE("IR - Partial class specialisation exposes its nested type alias", "[unit][ir][templates][specialisations]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template <typename T> struct A
+          {
+               using type = T;
+          };
+          template <typename T> struct A<T&>
+          {
+               using type = T;
+          };
+
+          int main()
+          {
+               using hehe = A<int&>::type;
+               hehe meow = 42;
+               return meow;
+          }
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+
+     const auto* main = FindProcedure(nodes, "main");
+     REQUIRE(main != nullptr);
+     const auto* returnNode = FindNode<ecpps::ir::SSAReturnNode>(main->Body());
+     REQUIRE(returnNode != nullptr);
+     CHECK(returnNode->HasOperand());
+}
+
+TEST_CASE("IR - Invalid specialisations are diagnosed", "[unit][ir][templates][specialisations]")
+{
+     SECTION("A partial function specialisation is rejected")
+     {
+          Fixture fixture{};
+          const auto nodes =
+               ParseTemplateSource(fixture, "template<class T> void f(T x); template<class U> void f<U*>(U* x);");
+          REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(fixture.diagnostics.diagnosticsList.front()->Message().contains("cannot be partially specialised"));
+     }
+     const auto check = [](const std::string& source, const std::string& message)
+     {
+          CAPTURE(source);
+          Fixture fixture{};
+          const auto nodes = ParseTemplateSource(fixture, source);
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, message));
+     };
+     check("template<class T> void f(T x) noexcept; template<> void f(int x);", "No matching primary");
+     check("template<class T> struct A {}; namespace other { template<> struct ::A<int>; }", "Invalid scope");
+     check("template<> struct Missing<int>;", "No matching primary");
+     check("template<class T> struct A {}; template<> struct A<int,int>;", "No matching primary");
+     check("template<class T> struct A {}; template<> struct A<1>;", "No matching primary");
+     check("template<class T> struct A {}; namespace other { template<> struct A<int>; }", "No matching primary");
+     check("template<class T> struct A {}; template<> struct A<int> {}; template<> struct A<int> {};", "Redefinition");
+     check("template<class T> struct A {}; template<class X> struct A<X*> {}; template<class Y> struct A<Y*> {};",
+           "Redefinition");
+     check("template<class T> struct A {}; template<class U> struct A<U> {};", "more specialised");
+     check("template<class T> struct A {}; template<class U> struct A<int> {};", "Non-deducible");
+     check("template<class T> int f(T x); template<> void f(int x);", "No matching primary");
+     check("template<class T> int f(T x); template<> int f(int x = 1);", "Default function argument");
+     check("template<class T> int f(T x); template<> static int f(int x);", "storage class");
+     check("template<class T> void f(T* a, int* b); template<class U> void f(int* a, U* b); template<> void f(int* a, "
+           "int* b);",
+           "Ambiguous");
+     check("template<class T> struct A { T x; }; void use() { A<int> a; } template<> struct A<int>;",
+           "after instantiation");
+}
