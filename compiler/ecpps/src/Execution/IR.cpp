@@ -1163,20 +1163,27 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      }
 
      const bool isTemplateInstantiation = !ir.GetContext().templateInstantiationTrace.empty();
-     const auto* failedStatement = std::ranges::find_if(
+     bool hasTemplateInstantiationError{};
+     std::ranges::for_each(
           node.Body(),
-          [&ir, isTemplateInstantiation](const auto& line)
+          [&ir, isTemplateInstantiation, &hasTemplateInstantiationError](const auto& statement)
           {
+               if (isTemplateInstantiation && hasTemplateInstantiationError &&
+                   dynamic_cast<const ast::ReturnNode*>(statement.get()) != nullptr)
+                    return;
+
                const auto diagnosticsBefore = DiagnosticSink::Count(ir.GetContext());
-               ir.ParseNode(line);
-               return isTemplateInstantiation &&
-                      std::ranges::any_of(DiagnosticSink::List(ir.GetContext()) | std::views::drop(diagnosticsBefore),
-                                          [](const auto& diagnostic)
-                                          {
-                                               return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
-                                          });
+               ir.ParseNode(statement);
+               hasTemplateInstantiationError =
+                    hasTemplateInstantiationError ||
+                    (isTemplateInstantiation &&
+                     std::ranges::any_of(DiagnosticSink::List(ir.GetContext()) | std::views::drop(diagnosticsBefore),
+                                         [](const auto& diagnostic)
+                                         {
+                                              return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                         }));
           });
-     if (failedStatement != node.Body().end())
+     if (hasTemplateInstantiationError)
      {
           ir.GetContext().contextSequence.pop_back();
           return;
