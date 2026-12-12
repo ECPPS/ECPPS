@@ -3,6 +3,9 @@ name: Standard library tests
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   stdlib:
     name: Standard library tests (${{ matrix.compiler }})

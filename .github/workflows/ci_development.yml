@@ -45,6 +45,8 @@ jobs:
       llvm-version: "23.1.4"
 
   stdlib:
+    permissions:
+      contents: read
     needs: build-linux
     uses: ./.github/workflows/_stdlib.yml
 
