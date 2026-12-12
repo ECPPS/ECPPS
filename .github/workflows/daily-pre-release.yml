@@ -94,11 +94,25 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+      pull-requests: read
       id-token: write
       attestations: write
       artifact-metadata: write
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Generate nightly changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.gate.outputs.source_sha }}
+          RELEASE_TAG: ${{ needs.gate.outputs.release_tag }}
+        run: python3 scripts/nightly_changelog.py "$SOURCE_SHA" "$RELEASE_TAG" > nightly-changelog.md
+
       - name: Download Windows compiler package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -142,7 +156,7 @@ jobs:
           prerelease: true
           draft: true
           make_latest: false
-          body: "Automated nightly build."
+          body_path: nightly-changelog.md
           files: |
             dist/windows/ecpps-windows-x64-clang.zip
             dist/linux/ecpps-linux-x64-clang.zip
