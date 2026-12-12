@@ -203,6 +203,7 @@ namespace ecpps::ast
      struct TemplateHead
      {
           bool hasError = false;
+          bool isExplicitSpecialisation = false;
           std::vector<TemplateParameter> parameters{};
           // TODO: requires-clause
           [[nodiscard]] static TemplateHead ErrorHead(void)
@@ -408,12 +409,28 @@ namespace ecpps::ast
           {
                return this->_declarationNode;
           }
+          [[nodiscard]] bool IsExplicitSpecialisation(void) const noexcept
+          {
+               return this->_head.isExplicitSpecialisation;
+          }
 
           [[nodiscard]] std::string ToString(std::size_t indent) const override;
 
      private:
           TemplateHead _head;
           NodePointer _declarationNode;
+     };
+
+     class ExplicitSpecialisationNode final : public TemplateNode
+     {
+     public:
+          using TemplateNode::TemplateNode;
+     };
+
+     class PartialSpecialisationNode final : public TemplateNode
+     {
+     public:
+          using TemplateNode::TemplateNode;
      };
 
      // Not a template

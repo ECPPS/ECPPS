@@ -658,6 +658,97 @@ TEST_CASE("AST - In-class function templates wrap member declarations", "[unit][
      }
 }
 
+TEST_CASE("AST - Specialisation declarations retain their heads and declared ids", "[unit][parsing][ast][templates]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     const auto parse = [&](const std::string& source)
+     {
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.allocator};
+          const auto tokens = preprocessor.Parse(source, macros, "");
+          return fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+     };
+
+     SECTION("Primary, explicit forward declaration and partial definition")
+     {
+          const auto nodes = parse(R"(
+               template<class T> struct Box;
+               template<> struct Box<int>;
+               template<class T> struct Box<T*> { T value; };
+               template<> struct ns::Box<> {};
+               template<> struct Box<Inner<>>;
+          )");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(nodes.size() == 5);
+          const auto* primary = dynamic_cast<const TemplateNode*>(nodes[0].get());
+          REQUIRE(primary);
+          CHECK_FALSE(primary->IsExplicitSpecialisation());
+          CHECK_FALSE(dynamic_cast<const PartialSpecialisationNode*>(primary));
+          const auto* full = dynamic_cast<const ExplicitSpecialisationNode*>(nodes[1].get());
+          REQUIRE(full);
+          CHECK(full->Head().parameters.empty());
+          CHECK(full->IsExplicitSpecialisation());
+          CHECK(full->ToString(0).contains("Box<int>"));
+          const auto* partial = dynamic_cast<const PartialSpecialisationNode*>(nodes[2].get());
+          REQUIRE(partial);
+          REQUIRE(partial->Head().parameters.size() == 1);
+          const auto* body = dynamic_cast<const ClassDefNode*>(partial->Declaration().get());
+          REQUIRE(body);
+          CHECK(body->Value() == "Box");
+          CHECK(body->MemberSpecifiers().size() == 1);
+          const auto* id = dynamic_cast<const SimpleTemplateIdNode*>(body->DeclaredId().get());
+          REQUIRE(id);
+          REQUIRE(id->Arguments().size() == 1);
+          CHECK(dynamic_cast<const PointerType*>(id->Arguments().front().get()));
+          CHECK(nodes[3]->ToString(0).contains("ns::Box<>"));
+          CHECK(nodes[4]->ToString(0).contains("Box<Inner<>>"));
+     }
+
+     SECTION("Function, variable and qualified member declarations")
+     {
+          const auto nodes = parse(R"(
+               template<> int f<int>(int x) { return x; }
+               template<> int f(double x);
+               template<> int value<int> = 1;
+               template<class T> int value<T*> = 2;
+               template<> void Box<int>::run();
+               template<> template<> void Box<int>::get<double>();
+          )");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(nodes.size() == 6);
+          for (const auto i : {0uz, 1uz, 2uz, 4uz, 5uz})
+               CHECK(dynamic_cast<const ExplicitSpecialisationNode*>(nodes[i].get()));
+          CHECK(dynamic_cast<const PartialSpecialisationNode*>(nodes[3].get()));
+          CHECK(nodes[0]->ToString(0).contains("f<int>"));
+          CHECK(nodes[3]->ToString(0).contains("value<T*>"));
+          CHECK(nodes[4]->ToString(0).contains("Box<int>::run"));
+          const auto* outer = dynamic_cast<const ExplicitSpecialisationNode*>(nodes[5].get());
+          REQUIRE(outer);
+          CHECK(dynamic_cast<const ExplicitSpecialisationNode*>(outer->Declaration().get()));
+     }
+
+     SECTION("In-class specialisations")
+     {
+          const auto nodes = parse("struct C { template<class T> struct Inner<T*> {}; template<> void f<int>(); };");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          REQUIRE(nodes.size() == 1);
+          const auto* body = dynamic_cast<const ClassDefNode*>(nodes.front().get());
+          REQUIRE(body);
+          REQUIRE(body->MemberSpecifiers().size() == 2);
+          CHECK(dynamic_cast<const PartialSpecialisationNode*>(body->MemberSpecifiers()[0].get()));
+          CHECK(dynamic_cast<const ExplicitSpecialisationNode*>(body->MemberSpecifiers()[1].get()));
+     }
+
+     SECTION("Recovery after an incomplete declaration")
+     {
+          const auto nodes = parse("template<> ; template<> struct Box<int; int after;");
+          REQUIRE(fixture.diagnostics.diagnosticsList.size() >= 2);
+          REQUIRE(nodes.size() == 1);
+          CHECK(nodes.back()->ToString(0).contains("after"));
+     }
+}
+
 TEST_CASE("AST - Function calls with constant template arguments parse", "[unit][parsing][ast]")
 {
      Fixture fixture{};
