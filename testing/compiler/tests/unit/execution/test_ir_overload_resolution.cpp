@@ -307,6 +307,35 @@ TEST_CASE("IR - Integral static_cast widens using the source signedness", "[unit
                                }));
 }
 
+TEST_CASE("IR - Copy-initialisation reads an integral rvalue reference", "[unit][ir][initialisation]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(
+          fixture, "int copy() { int value = 7; int result = static_cast<int&&>(value); return result; }");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "copy");
+     REQUIRE(procedure != nullptr);
+     const auto& body = procedure->Body();
+     const auto load = std::ranges::find_if(body,
+                                            [](const auto& node)
+                                            {
+                                                 return node->Kind() == ecpps::ir::NodeKind::Load;
+                                            });
+     const auto store =
+          std::ranges::find_if(body,
+                               [](const auto& node)
+                               {
+                                    return dynamic_cast<const ecpps::ir::SSAStoreNode*>(node.get()) != nullptr;
+                               });
+     REQUIRE(load != body.end());
+     REQUIRE(store != body.end());
+     const auto* loadNode = dynamic_cast<const ecpps::ir::SSALoadNode*>(load->get());
+     const auto* storeNode = dynamic_cast<const ecpps::ir::SSAStoreNode*>(store->get());
+     REQUIRE(loadNode != nullptr);
+     REQUIRE(storeNode != nullptr);
+     CHECK(&storeNode->Src() == &loadNode->Result());
+}
+
 TEST_CASE("IR - Unsupported named casts are diagnosed", "[unit][ir][cast]")
 {
      Fixture fixture{};

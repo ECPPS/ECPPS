@@ -543,9 +543,12 @@ Expression ecpps::ir::IR::ParseCopyInitialisation(const ecpps::ast::NodePointer&
                                                   ecpps::typeSystem::NonowningTypePointer desiredType)
 {
      runtime_assert(desiredType != nullptr, "Invalid variable type");
+
      if (desiredType == nullptr || expression == nullptr) return nullptr;
+
      if (dynamic_cast<const ast::InitialiserListNode*>(expression.get()) != nullptr)
           return this->ParseListInitialisation(expression, desiredType);
+
      auto operand = ParseExpression(expression, desiredType);
      if (operand == nullptr) return nullptr;
 

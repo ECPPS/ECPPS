@@ -3509,8 +3509,22 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                                                         const Location& source) const
 {
      if (operand == nullptr || target == nullptr) return std::unexpected(CastFailure::Invalid);
+
+     if (IsReference(target))
+     {
+          const auto* toReference = target->CastTo<typeSystem::ReferenceType>();
+          const auto* referencee = toReference->BaseType();
+          if (toReference->GetKind() == typeSystem::ReferenceType::Kind::RValue &&
+              referencee->IsSimilar(operand->Type()))
+          {
+               const auto wasConstexpr = operand->IsConstantExpression();
+               return std::make_unique<XValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+          }
+     }
+
      const auto* toPointer = target->CastTo<typeSystem::PointerType>();
      const auto* fromPointer = operand->Type()->CastTo<typeSystem::PointerType>();
+
      if (toPointer != nullptr && fromPointer != nullptr)
      {
           const auto* to = toPointer->BaseType();
