@@ -28,6 +28,40 @@ using ecpps::Expression;
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
 {
      const auto& head = node.Head();
+     if (const auto* deletedDefinition = dynamic_cast<const ast::FunctionDefinitionNode*>(node.Declaration().get());
+         deletedDefinition != nullptr && deletedDefinition->BodyKind() == ast::FunctionBodyKind::Deleted)
+     {
+          const auto& signature = deletedDefinition->Signature();
+          for (const auto& previous : GetTypeContext().Templates())
+          {
+               if (previous.syntax == nullptr) continue;
+
+               const auto previousDefinition = this->GetContext().templateTable->definitionScopes.find(previous.id);
+               if (previousDefinition == this->GetContext().templateTable->definitionScopes.end() ||
+                   previousDefinition->second.empty() ||
+                   &previousDefinition->second.back()->GetScope() !=
+                        &this->GetContext().contextSequence.back()->GetScope())
+                    continue;
+
+               const auto* previousDefinitionNode =
+                    dynamic_cast<const ast::FunctionDefinitionNode*>(previous.syntax->Declaration().get());
+               const auto* previousDeclarationNode =
+                    dynamic_cast<const ast::FunctionDeclarationNode*>(previous.syntax->Declaration().get());
+               const ast::FunctionSignature* previousSignature =
+                    previousDefinitionNode != nullptr    ? &previousDefinitionNode->Signature()
+                    : previousDeclarationNode != nullptr ? &previousDeclarationNode->Signature()
+                                                         : nullptr;
+               if (previousSignature != nullptr && signature.ToString() == previousSignature->ToString())
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              "A deleted definition of a function shall be the first declaration of the function",
+                              node.Source()));
+                    return;
+               }
+          }
+     }
      std::vector<typeSystem::TemplateParameter> parameters =
           head.parameters |
           std::views::transform(
@@ -907,7 +941,11 @@ ecpps::ir::Context::Instantiation ecpps::ir::IR::ParseTemplateSpecialisation(con
           {
                ParseFunctionDeclaration(function->Signature(), function->Source());
                const auto& functions = scope.functions;
-               if (!functions.empty()) return functions.back();
+               if (!functions.empty())
+               {
+                    functions.back()->isDeleted = function->BodyKind() == ast::FunctionBodyKind::Deleted;
+                    return functions.back();
+               }
                return {};
           }
      ParseNode(declaration);

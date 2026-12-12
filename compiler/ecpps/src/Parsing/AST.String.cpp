@@ -144,6 +144,7 @@ namespace ecpps::ast
      {
           std::string built = std::string(indent * PrettyIndent, ' ') + this->_signature.ToString();
           if (this->_bodyKind == FunctionBodyKind::Defaulted) return built + " = default;";
+          if (this->_bodyKind == FunctionBodyKind::Deleted) return built + " = delete;";
           built += "\n" + std::string(indent * PrettyIndent, ' ') + "{";
 
           for (const auto& line : this->_body)

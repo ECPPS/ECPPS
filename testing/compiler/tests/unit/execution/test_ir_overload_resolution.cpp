@@ -395,6 +395,92 @@ TEST_CASE("IR - Initialising a const class reference from static_cast", "[unit][
      CHECK(FindProcedure(nodes, "main") != nullptr);
 }
 
+TEST_CASE("IR - Deleted ordinary function overloads are diagnosed only when selected",
+          "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int select(int) = delete;
+          int select(long) { return 1; }
+          void good() { select(static_cast<long>(1)); }
+          void bad() { select(1); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Selected overload 'int select(int) -> int' is deleted"));
+     CHECK(FindProcedure(nodes, "good") != nullptr);
+     CHECK(FindProcedure(nodes, "bad") != nullptr);
+     CHECK(FindProcedure(nodes, "select") != nullptr);
+     CHECK(fixture.context.globalScope->functions.size() == 4);
+     CHECK(nodes.size() == 3);
+     const auto deleted = std::ranges::find_if(fixture.context.globalScope->functions,
+                                               [](const auto& function)
+                                               {
+                                                    return function->Name() == "select" && function->isDeleted;
+                                               });
+     REQUIRE(deleted != fixture.context.globalScope->functions.end());
+     CHECK((*deleted)->isInline);
+}
+
+TEST_CASE("IR - A deleted ordinary function definition must be its first declaration", "[unit][ir][declarations]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, "void blocked(); void blocked() = delete;");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics,
+                                  "A deleted definition of a function shall be the first declaration of the function"));
+}
+
+TEST_CASE("IR - A deleted function template is its first declaration", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> int deleted(T) = delete;
+          void call() { deleted(1); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "is deleted"));
+     CHECK_FALSE(HasTypeErrorContaining(fixture.diagnostics,
+                                        "A deleted definition of a function shall be the first declaration"));
+     CHECK(FindProcedure(nodes, "call") != nullptr);
+}
+
+TEST_CASE("IR - A deleted function template cannot follow a prior declaration", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> constexpr const T& as_const(const T&&);
+          template<class T> constexpr const T& as_const(const T&&) = delete;
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics,
+                                  "A deleted definition of a function shall be the first declaration of the function"));
+}
+
+TEST_CASE("IR - A selected deleted function template is diagnosed", "[unit][ir][templates][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          namespace std
+          {
+               template <typename T> constexpr const T& as_const(T& value) noexcept { return value; }
+               template <typename T> constexpr const T& as_const(const T&&) = delete;
+               template <typename T> constexpr T&& move(T& value) { return static_cast<T&&>(value); }
+          }
+          struct Kitten
+          {
+               Kitten();
+               Kitten(const Kitten&);
+               Kitten(Kitten&&);
+          };
+          void main()
+          {
+               Kitten x{};
+               Kitten moved = std::as_const(std::move(x));
+          }
+     )");
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "is deleted"));
+}
+
 TEST_CASE("IR - static_cast to a non-const lvalue reference rejects prvalues", "[unit][ir][cast]")
 {
      Fixture fixture{};
