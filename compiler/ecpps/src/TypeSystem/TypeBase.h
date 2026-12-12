@@ -188,10 +188,6 @@ namespace ecpps::typeSystem
           {
                return std::format("'{}' aka '{}'", this->Name(), this->RawName());
           }
-          [[nodiscard]] virtual bool IsSimilar(const TypeBase* other) const
-          {
-               return other == this; // TODO: actual definition.. but ugh
-          }
 
      private:
           friend struct TypePointerHash;
