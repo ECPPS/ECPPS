@@ -18,22 +18,13 @@ namespace ecpps::ir
 
      class SpecialisationPatternBuilder
      {
+     public:
           using Pattern = SpecialisationPattern;
           using Kind = Pattern::Kind;
           using Patterns = SpecialisationPatterns;
           using Parameters = std::vector<ast::TemplateParameter>;
           using Type = typeSystem::NonowningTypePointer;
 
-          Context* _context{};
-          TemplateSideTable* _table{};
-
-          [[nodiscard]] static const ast::NodePointer& ParameterName(const ast::TemplateParameter& parameter);
-          [[nodiscard]] const typeSystem::TemplateInfo* FindClassTemplate(const Scope* scope, std::string_view name,
-                                                                          bool requireBody) const;
-          [[nodiscard]] std::optional<Pattern> PatternFor(const ast::NodePointer& syntax, const Parameters& parameters,
-                                                          IR& ir, Type expectedValue = nullptr) const;
-
-     public:
           SpecialisationPatternBuilder(Context& context, TemplateSideTable& table);
 
           [[nodiscard]] static std::string Name(const ast::Node* name);
@@ -52,6 +43,16 @@ namespace ecpps::ir
                                                           std::span<const ast::FunctionParameter> parameters,
                                                           const ast::Declarator* declarator,
                                                           const Parameters& templateParameters, IR& ir) const;
+
+     private:
+          Context* _context{};
+          TemplateSideTable* _table{};
+
+          [[nodiscard]] static const ast::NodePointer& ParameterName(const ast::TemplateParameter& parameter);
+          [[nodiscard]] const typeSystem::TemplateInfo* FindClassTemplate(const Scope* scope, std::string_view name,
+                                                                          bool requireBody) const;
+          [[nodiscard]] std::optional<Pattern> PatternFor(const ast::NodePointer& syntax, const Parameters& parameters,
+                                                          IR& ir, Type expectedValue = nullptr) const;
      };
 
      struct SpecialisationCandidate

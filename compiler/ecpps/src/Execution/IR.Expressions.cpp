@@ -2036,10 +2036,10 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                if (!classType->IsVolatile() && candidate->memberFunctionInfo.isVolatile) objectQualificationPenalty++;
           }
           std::vector<std::size_t> argumentCosts{};
-          const auto match = MatchFunction(candidate, arguments, &argumentCosts);
-          if (!match) continue;
+          const auto matchScore = MatchFunction(candidate, arguments, &argumentCosts);
+          if (!matchScore) continue;
           candidates.push_back({
-               .argumentScore = match,
+               .argumentScore = matchScore,
                .objectQualificationPenalty = objectQualificationPenalty,
                .argumentCosts = std::move(argumentCosts),
                .function = candidate,
@@ -2780,7 +2780,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           for (std::size_t i = +isFromGlobalNamespace; i + 1 < parts.size(); i++)
           {
                auto* part = dynamic_cast<ast::IdentifierNode*>(parts[i].get());
-               if (!part) return nullptr;
+               if (part == nullptr) return nullptr;
                qualifiers.emplace_back(part->Value().View());
           }
           if (isFromGlobalNamespace && parts.size() == 1)
@@ -3036,8 +3036,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                if (argumentParsingFailed) continue;
 
                std::vector<std::size_t> argumentCosts{};
-               const auto match = ecpps::ir::IR::MatchFunction(candidate, candidateArguments, &argumentCosts);
-               if (!match)
+               const auto matchScore = ecpps::ir::IR::MatchFunction(candidate, candidateArguments, &argumentCosts);
+               if (!matchScore)
                {
                     if (candidate->templateId != typeSystem::InvalidTemplateId &&
                         !std::ranges::contains(rejectedTemplateCandidates, candidate))
@@ -3045,7 +3045,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                     continue;
                }
                candidates.push_back({
-                    .argumentScore = match,
+                    .argumentScore = matchScore,
                     .objectQualificationPenalty = objectQualificationPenalty,
                     .argumentCosts = std::move(argumentCosts),
                     .function = candidate,

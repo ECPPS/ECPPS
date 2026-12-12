@@ -267,17 +267,17 @@ namespace ecpps::ir::detail
           if (!func->isConversionFunction && !isConstructor && !isDestructor)
                signature += FormatTypeName(func->returnType) + " ";
           signature += func->Name().value_or("__unknown") + "(";
-          bool first = true;
+          bool isFirst = true;
           for (const auto& param : func->parameters)
           {
-               if (!first) signature += ", ";
-               first = false;
+               if (!isFirst) signature += ", ";
+               isFirst = false;
                signature += FormatTypeName(param.type);
                if (!param.name.empty() && param.name != "<unnamed>") signature += " " + param.name;
           }
           if (func->isVariadic)
           {
-               if (!first) signature += ", ";
+               if (!isFirst) signature += ", ";
                signature += "...";
           }
           signature += ')';
@@ -534,9 +534,9 @@ namespace ecpps::ir::detail
                     continue;
                }
 
-               ecpps::typeSystem::ConversionSequence seq = toType->CompareTo(fromType);
+               ecpps::typeSystem::ConversionSequence sequence = toType->CompareTo(fromType);
 
-               if (!seq.IsValid())
+               if (!sequence.IsValid())
                {
                     std::string reason =
                          std::format("Argument {} of type '{}' cannot convert to parameter '{}' of type '{}'",

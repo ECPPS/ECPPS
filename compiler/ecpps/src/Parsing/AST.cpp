@@ -538,10 +538,11 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool 
      auto declaration = isMember ? ParseMemberDeclaration(context) : ParseNameDeclaration(context);
      this->_templateTypeParameters.resize(templateParameterCount);
 
-     if (!declaration) return nullptr;
+     if (declaration == nullptr) return nullptr;
      source.endPosition = Peek(-1).location.endPosition;
      if (head.isExplicitSpecialisation)
           return NodePointer(new (context) ExplicitSpecialisationNode(std::move(head), std::move(declaration), source));
+
      const auto hasFunctionTemplateId = [](const Node* node)
      {
           if (const auto* body = dynamic_cast<const FunctionDefinitionNode*>(node))

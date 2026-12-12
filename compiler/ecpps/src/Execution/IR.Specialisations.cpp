@@ -212,7 +212,7 @@ namespace ecpps::ir
                if (!bindings[index]) return false;
                const auto& parameter = parameters[index];
                const auto& name = ParameterName(parameter);
-               if (!name) continue;
+               if (name == nullptr) continue;
                const auto spelling = name->ToString(0);
                if (const auto* type = std::get_if<ast::TemplateTypeParameter>(&parameter))
                {
@@ -241,17 +241,17 @@ namespace ecpps::ir
                if (contexts.empty() || &contexts.back()->GetScope() != scope) continue;
                const auto& info = GetTypeContext().Template(id);
 
-               if (!info.syntax) continue;
+               if (info.syntax == nullptr) continue;
                const ast::Node* declaration = info.syntax->Declaration().get();
                if (const auto* member = dynamic_cast<const ast::MemberDeclarationNode*>(declaration))
                     declaration = member->Specifiers().definingTypeSpecifier.get();
 
                const auto* classType = dynamic_cast<const ast::ClassType*>(declaration);
 
-               if (!classType || Name(classType->DeclaredId().get()) != name) continue;
+               if (classType == nullptr || Name(classType->DeclaredId().get()) != name) continue;
 
                if (requireBody && !dynamic_cast<const ast::ClassDefNode*>(classType)) continue;
-               if (!result || id < result->id) result = &info;
+               if (result == nullptr || id < result->id) result = &info;
           }
           return result;
      }
@@ -259,7 +259,8 @@ namespace ecpps::ir
      std::optional<SpecialisationPatternBuilder::Pattern> SpecialisationPatternBuilder::PatternFor(
           const ast::NodePointer& syntax, const Parameters& parameters, IR& ir, const Type expectedValue) const
      {
-          if (!syntax) return {};
+          if (syntax == nullptr) return {};
+
           const auto* basic = dynamic_cast<const ast::BasicType*>(syntax.get());
           if (basic != nullptr || dynamic_cast<const ast::IdentifierNode*>(syntax.get()))
           {
@@ -291,16 +292,16 @@ namespace ecpps::ir
                     return {};
 
                auto expression = ir.ParseExpression(syntax);
-               if (!expression || !expression->IsConstantExpression() ||
+               if (expression == nullptr || !expression->IsConstantExpression() ||
                    ir.IsNarrowingConversion(expression, expectedValue))
                     return {};
 
                auto converted = ir.ConvertTo(std::move(expression), expectedValue);
-               if (!converted) return {};
+               if (converted == nullptr) return {};
 
                const auto evaluated = converted->Value()->TryConstantEvaluate(EvaluationContext{});
                const auto* value = evaluated ? std::get_if<std::uint64_t>(&evaluated->variant) : nullptr;
-               if (!value) return {};
+               if (value == nullptr) return {};
 
                return Pattern{.kind = Kind::Value, .type = expectedValue, .indexOrValue = *value};
           }
@@ -329,7 +330,7 @@ namespace ecpps::ir
                for (const auto& context : ir.GetContext().contextSequence | std::views::reverse)
                {
                     const auto* info = this->FindClassTemplate(&context->GetScope(), id->Value().View(), false);
-                    if (!info) continue;
+                    if (info == nullptr) continue;
                     auto children = this->Arguments(*info, *id, parameters, ir, false);
                     if (!children) return {};
                     return Pattern{
@@ -350,7 +351,7 @@ namespace ecpps::ir
           if (request.kind == TypeKind::Error) return {};
 
           const auto* type = GetTypeContext().Get(request);
-          if (!type) return {};
+          if (type == nullptr) return {};
 
           return Canonical(type);
      }
@@ -386,10 +387,10 @@ namespace ecpps::ir
                auto pattern = this->PatternFor(arg, parameters, ir, expected);
                if (!pattern || SpecialisationPatternMatcher::IsValue(*pattern) != (value != nullptr)) return {};
                const auto& name = ParameterName(param);
-               if (!value && name && parameters.empty() && pattern->kind != Kind::Template)
+               if (value == nullptr && name && parameters.empty() && pattern->kind != Kind::Template)
                {
                     const auto* type = GetTypeContext().Get(ir.TypeASTToRequest(arg, false));
-                    if (!type) return {};
+                    if (type == nullptr) return {};
                     local.typeAliases.emplace(name->ToString(0), type);
                }
                result.push_back(std::move(*pattern));
@@ -600,7 +601,8 @@ namespace ecpps::ir
           bool CanResolveOwner(const ast::Node* name)
           {
                const auto* path = dynamic_cast<const ast::QualifiedIdNode*>(name);
-               if (!path) return true;
+               if (path == nullptr) return true;
+
                for (const auto& part : path->Path())
                {
                     if (part.get() == Terminal(name)) break;
@@ -611,14 +613,18 @@ namespace ecpps::ir
                     }
                     if (const auto* id = dynamic_cast<const ast::SimpleTemplateIdNode*>(part.get()))
                     {
-                         if (!this->_heads) return false;
+                         if (this->_heads == 0) return false;
+
                          const auto request = this->_ir->TemplateTypeToRequest(*id, this->_scope, true);
                          if (request.kind == TypeKind::Error) return false;
+
                          const auto* type = GetTypeContext().Get(request);
                          const auto* classType = type ? type->CastTo<typeSystem::ClassType>() : nullptr;
                          if (classType == nullptr) return false;
+
                          auto found = this->_context->classTable->classes.find(classType->Info().id);
                          if (found == this->_context->classTable->classes.end() || !found->second.scope) return false;
+
                          this->_scope = found->second.scope;
                          this->_owner = nullptr;
                          for (const auto& item : this->_table->specialisations)
@@ -634,18 +640,22 @@ namespace ecpps::ir
                          this->_heads--;
                          continue;
                     }
+
                     const auto qualifier = SpecialisationPatternBuilder::Name(part.get());
                     if (const auto it = this->_scope->classes.find(qualifier); it != this->_scope->classes.end())
                     {
                          const auto record = this->_context->classTable->classes.find(it->second);
                          if (record == this->_context->classTable->classes.end() || !record->second.scope) return false;
+
                          this->_scope = record->second.scope;
                          continue;
                     }
                     const auto* ns = dynamic_cast<const NamespaceScope*>(this->_scope);
                     if (!ns) return false;
+
                     const auto nested = std::ranges::find(ns->subNamespaces, qualifier, NamespaceName{});
                     if (nested == ns->subNamespaces.end()) return false;
+
                     this->_scope = nested->get();
                }
                return true;
@@ -786,7 +796,7 @@ namespace ecpps::ir
                const auto& current = this->_context->contextSequence.back()->GetScope();
                const auto* enclosing = this->_scope;
                while (enclosing && enclosing != &current) enclosing = enclosing->parentScope;
-               if (!enclosing) return ReportFailure("Invalid scope for template specialisation");
+               if (enclosing == nullptr) return ReportFailure("Invalid scope for template specialisation");
                const auto* terminal = Terminal(decl.name);
                const auto* id = dynamic_cast<const ast::SimpleTemplateIdNode*>(terminal);
                const auto name = SpecialisationPatternBuilder::Name(terminal);
@@ -798,7 +808,7 @@ namespace ecpps::ir
                          dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
                     const auto* body = dynamic_cast<const ast::ClassDefNode*>(
                          nested ? nested->Specifiers().definingTypeSpecifier.get() : info.syntax->Declaration().get());
-                    if (!body || id) return ReportFailure("Invalid member specialisation head");
+                    if (body == nullptr || id) return ReportFailure("Invalid member specialisation head");
                     Context definition = *this->_context;
                     definition.contextSequence = this->_table->definitionScopes.at(info.id);
                     definition.contextSequence.push_back(std::make_shared<NamespaceContext>(this->_owner->scope.get()));

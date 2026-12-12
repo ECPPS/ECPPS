@@ -46,7 +46,7 @@ namespace
      }
 
      [[nodiscard]] ecpps::ir::overloadDiagnostics::Candidate ConstructorCandidateDiagnostic(
-          const ecpps::ir::ClassConstructor& constructor, const bool accessible)
+          const ecpps::ir::ClassConstructor& constructor, const bool isAccessible)
      {
           ecpps::ir::overloadDiagnostics::Candidate candidate{
                .signature = ecpps::ir::detail::FormatFunctionSignature(constructor.function),
@@ -54,7 +54,7 @@ namespace
                .isDeleted = constructor.bodyKind == ecpps::ast::FunctionBodyKind::Deleted,
                .wasImplicitlyDeclared = constructor.isImplicitlyDeclared,
           };
-          if (!accessible) candidate.access = ConstructorAccessName(constructor.access);
+          if (!isAccessible) candidate.access = ConstructorAccessName(constructor.access);
           return candidate;
      }
 
@@ -1861,20 +1861,20 @@ std::optional<std::size_t> ecpps::ir::IR::ConstructorArgumentCost(typeSystem::No
      {
           const auto* target = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
           const auto* sourceType = argument->Type()->CastTo<typeSystem::QualifiedType>();
-          const bool same = typeSystem::IsReferenceRelated(reference->BaseType(), argument->Type());
-          if (same && sourceType != nullptr &&
+          const bool isReferenceRelated = typeSystem::IsReferenceRelated(reference->BaseType(), argument->Type());
+          if (isReferenceRelated && sourceType != nullptr &&
               ((sourceType->IsConst() && (target == nullptr || !target->IsConst())) ||
                (sourceType->IsVolatile() && (target == nullptr || !target->IsVolatile()))))
                return std::nullopt;
 
-          const bool lvalueReference = reference->GetKind() == typeSystem::ReferenceType::Kind::LValue;
-          const bool directCategory = lvalueReference ? argument->IsLValue() : argument->IsRValue();
+          const bool isLvalueReference = reference->GetKind() == typeSystem::ReferenceType::Kind::LValue;
+          const bool isDirectCategory = isLvalueReference ? argument->IsLValue() : argument->IsRValue();
           const auto qualifierCost = static_cast<std::size_t>(target != nullptr && target->IsConst() &&
                                                               (sourceType == nullptr || !sourceType->IsConst())) +
                                      static_cast<std::size_t>(target != nullptr && target->IsVolatile() &&
                                                               (sourceType == nullptr || !sourceType->IsVolatile()));
           std::optional<std::size_t> conversionCost{};
-          if (!same)
+          if (!isReferenceRelated)
           {
                if (typeSystem::IsClass(reference->BaseType()))
                {
@@ -1897,12 +1897,12 @@ std::optional<std::size_t> ecpps::ir::IR::ConstructorArgumentCost(typeSystem::No
                     }
                }
           }
-          if (same && directCategory) return qualifierCost;
-          if (lvalueReference && (target == nullptr || !target->IsConst()) && !argument->IsRValue())
+          if (isReferenceRelated && isDirectCategory) return qualifierCost;
+          if (isLvalueReference && (target == nullptr || !target->IsConst()) && !argument->IsRValue())
                return std::nullopt;
-          if (!lvalueReference && !argument->IsRValue() && !conversionCost.has_value()) return std::nullopt;
-          if (lvalueReference && (target == nullptr || !target->IsConst())) return std::nullopt;
-          if (!same && !conversionCost.has_value()) return std::nullopt;
+          if (!isLvalueReference && !argument->IsRValue() && !conversionCost.has_value()) return std::nullopt;
+          if (isLvalueReference && (target == nullptr || !target->IsConst())) return std::nullopt;
+          if (!isReferenceRelated && !conversionCost.has_value()) return std::nullopt;
           return conversionCost.value_or(0) + 2 + qualifierCost;
      }
 
@@ -2028,18 +2028,18 @@ std::optional<ecpps::ir::IR::ConstructorSelection> ecpps::ir::IR::SelectConstruc
           if (!allowExplicit && candidate->isExplicit) continue;
           if (candidate->parameters.size() != arguments.size()) continue;
           std::size_t score = 0;
-          bool viable = true;
+          bool isViable = true;
           for (std::size_t index = 0; index < arguments.size(); index++)
           {
                const auto conversionCost = ConstructorArgumentCost(candidate->parameters[index].type, arguments[index]);
                if (!conversionCost.has_value())
                {
-                    viable = false;
+                    isViable = false;
                     break;
                }
                score += *conversionCost;
           }
-          if (!viable) continue;
+          if (!isViable) continue;
           if (score < bestScore)
           {
                selected = candidate;
