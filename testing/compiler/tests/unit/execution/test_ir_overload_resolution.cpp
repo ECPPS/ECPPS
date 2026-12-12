@@ -307,6 +307,166 @@ TEST_CASE("IR - Integral static_cast widens using the source signedness", "[unit
                                }));
 }
 
+TEST_CASE("IR - Copy-initialisation reads an integral rvalue reference", "[unit][ir][initialisation]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(
+          fixture, "int copy() { int value = 7; int result = static_cast<int&&>(value); return result; }");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "copy");
+     REQUIRE(procedure != nullptr);
+     const auto& body = procedure->Body();
+     const auto load = std::ranges::find_if(body,
+                                            [](const auto& node)
+                                            {
+                                                 return node->Kind() == ecpps::ir::NodeKind::Load;
+                                            });
+     const auto store =
+          std::ranges::find_if(body,
+                               [](const auto& node)
+                               {
+                                    return dynamic_cast<const ecpps::ir::SSAStoreNode*>(node.get()) != nullptr;
+                               });
+     REQUIRE(load != body.end());
+     REQUIRE(store != body.end());
+     const auto* loadNode = dynamic_cast<const ecpps::ir::SSALoadNode*>(load->get());
+     const auto* storeNode = dynamic_cast<const ecpps::ir::SSAStoreNode*>(store->get());
+     REQUIRE(loadNode != nullptr);
+     REQUIRE(storeNode != nullptr);
+     CHECK(&storeNode->Src() == &loadNode->Result());
+}
+
+TEST_CASE("IR - Class xvalues select rvalue-reference overloads", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat {};
+          int pick(const Cat&) { return 1; }
+          int pick(Cat&&) { return 2; }
+          int call() { Cat cat; return pick(static_cast<Cat&&>(cat)); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "Cat&&");
+}
+
+TEST_CASE("IR - Class lvalues select lvalue-reference overloads after static_cast", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat {};
+          int pick(Cat&) { return 1; }
+          int pick(Cat&&) { return 2; }
+          int call() { Cat cat; return pick(static_cast<Cat&>(cat)); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "Cat&");
+}
+
+TEST_CASE("IR - Initialising a const class reference from static_cast", "[unit][ir][classes][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct X {
+               X(int);
+               X(const X&);
+               X(X&&);
+               ~X();
+          };
+          int main() {
+               X x = 0;
+               const X& y = static_cast<const X&>(x);
+               return 0;
+          }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
+TEST_CASE("IR - static_cast to a non-const lvalue reference rejects prvalues", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, "int cast() { return static_cast<int&>(1); }");
+     REQUIRE(!fixture.diagnostics.diagnosticsList.empty());
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+}
+
+TEST_CASE("IR - Copy-initialising a class from an xvalue selects its move constructor", "[unit][ir][classes]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct X {
+               X();
+               X(int);
+               X(const X&);
+               X(X&&);
+               ~X();
+          };
+          int main() {
+               X x = 0;
+               X y = static_cast<X&&>(x);
+               return 0;
+          }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "main");
+     REQUIRE(procedure != nullptr);
+     const auto moveConstructorCalls = std::ranges::count_if(
+          procedure->Body(),
+          [](const auto& node)
+          {
+               const auto* call = dynamic_cast<const ecpps::ir::SSACallNode*>(node.get());
+               if (call == nullptr || call->Function().Name() != "X" || call->Function().parameters.size() != 1)
+                    return false;
+               const auto* reference =
+                    call->Function().parameters.front().type->CastTo<ecpps::typeSystem::ReferenceType>();
+               return reference != nullptr && reference->GetKind() == ecpps::typeSystem::ReferenceType::Kind::RValue;
+          });
+     CHECK(moveConstructorCalls == 1);
+}
+
+TEST_CASE("IR - Class xvalue initialisation diagnoses an inaccessible move constructor",
+          "[unit][ir][classes][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          struct X {
+               X(int);
+               X(const X&);
+          private:
+               X(X&&);
+          public:
+               ~X();
+          };
+          int main() {
+               X x = 0;
+               X y = static_cast<X&&>(x);
+               return 0;
+          }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(diagnostic.Message() == "Selected constructor is not accessible");
+     REQUIRE(diagnostic.SubDiagnostics().size() == 1);
+     CHECK(diagnostic.SubDiagnostics().front()->Message().contains("X&&"));
+     REQUIRE(diagnostic.SubDiagnostics().front()->SubDiagnostics().size() == 1);
+     CHECK(diagnostic.SubDiagnostics().front()->SubDiagnostics().front()->Message().contains("private"));
+}
+
 TEST_CASE("IR - Unsupported named casts are diagnosed", "[unit][ir][cast]")
 {
      Fixture fixture{};

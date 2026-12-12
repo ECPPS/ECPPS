@@ -437,6 +437,7 @@ ecpps::typeSystem::NonowningTypePointer ecpps::ir::IR::ParseType(const ast::Node
 Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const
 {
      if (expression == nullptr || toType == nullptr) return nullptr;
+
      if (const auto* functionType = expression->Type()->CastTo<typeSystem::FunctionType>();
          functionType != nullptr && toType->CastTo<typeSystem::BooleanType>() != nullptr)
      {

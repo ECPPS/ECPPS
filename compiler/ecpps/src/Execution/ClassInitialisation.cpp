@@ -96,35 +96,6 @@ namespace
           return isConst ? Qualifiers::Const : isVolatile ? Qualifiers::Volatile : Qualifiers::None;
      }
 
-     [[nodiscard]] bool IsSameUnqualifiedType(ecpps::typeSystem::NonowningTypePointer left,
-                                              ecpps::typeSystem::NonowningTypePointer right)
-     {
-          if (left == right) return true;
-
-          const auto* leftIntegral = left->CastTo<ecpps::typeSystem::IntegralType>();
-          const auto* rightIntegral = right->CastTo<ecpps::typeSystem::IntegralType>();
-
-          if (leftIntegral != nullptr || rightIntegral != nullptr)
-               return leftIntegral != nullptr && rightIntegral != nullptr &&
-                      leftIntegral->Sign() == rightIntegral->Sign() && leftIntegral->Kind() == rightIntegral->Kind() &&
-                      ecpps::typeSystem::IsBoolean(left) == ecpps::typeSystem::IsBoolean(right);
-
-          const auto* leftClass = left->CastTo<ecpps::typeSystem::ClassType>();
-          const auto* rightClass = right->CastTo<ecpps::typeSystem::ClassType>();
-
-          if (leftClass != nullptr || rightClass != nullptr)
-               return leftClass != nullptr && rightClass != nullptr && leftClass->Info().id == rightClass->Info().id;
-
-          const auto* leftPointer = left->CastTo<ecpps::typeSystem::PointerType>();
-          const auto* rightPointer = right->CastTo<ecpps::typeSystem::PointerType>();
-
-          if (leftPointer != nullptr || rightPointer != nullptr)
-               return leftPointer != nullptr && rightPointer != nullptr &&
-                      leftPointer->BaseType() == rightPointer->BaseType();
-
-          return false;
-     }
-
      struct ClassAssignmentRequirements
      {
           bool hasDeletedSubobject{};
@@ -1412,7 +1383,7 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::BindReferenceExpressio
      const auto* targetQualified = referenceType->BaseType()->CastTo<typeSystem::QualifiedType>();
      const auto* sourceQualified = referent->Type()->CastTo<typeSystem::QualifiedType>();
 
-     const bool sameUnqualified = IsSameUnqualifiedType(referenceType->BaseType(), referent->Type());
+     const bool sameUnqualified = typeSystem::IsReferenceRelated(referenceType->BaseType(), referent->Type());
      const bool dropsConst = sameUnqualified && sourceQualified != nullptr && sourceQualified->IsConst() &&
                              (targetQualified == nullptr || !targetQualified->IsConst());
      const bool dropsVolatile = sameUnqualified && sourceQualified != nullptr && sourceQualified->IsVolatile() &&
@@ -1890,7 +1861,7 @@ std::optional<std::size_t> ecpps::ir::IR::ConstructorArgumentCost(typeSystem::No
      {
           const auto* target = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
           const auto* sourceType = argument->Type()->CastTo<typeSystem::QualifiedType>();
-          const bool same = IsSameUnqualifiedType(reference->BaseType(), argument->Type());
+          const bool same = typeSystem::IsReferenceRelated(reference->BaseType(), argument->Type());
           if (same && sourceType != nullptr &&
               ((sourceType->IsConst() && (target == nullptr || !target->IsConst())) ||
                (sourceType->IsVolatile() && (target == nullptr || !target->IsVolatile()))))

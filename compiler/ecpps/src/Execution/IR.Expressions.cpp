@@ -3509,8 +3509,32 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                                                         const Location& source) const
 {
      if (operand == nullptr || target == nullptr) return std::unexpected(CastFailure::Invalid);
+
+     if (IsReference(target))
+     {
+          const auto* toReference = target->CastTo<typeSystem::ReferenceType>();
+          const auto* referencee = toReference->BaseType();
+          const auto* targetQualified = referencee->CastTo<typeSystem::QualifiedType>();
+          const auto* sourceQualified = operand->Type()->CastTo<typeSystem::QualifiedType>();
+          const bool castsAwayQualifiers = (sourceQualified != nullptr && sourceQualified->IsConst() &&
+                                            (targetQualified == nullptr || !targetQualified->IsConst())) ||
+                                           (sourceQualified != nullptr && sourceQualified->IsVolatile() &&
+                                            (targetQualified == nullptr || !targetQualified->IsVolatile()));
+
+          if (typeSystem::IsReferenceRelated(referencee, operand->Type()) && !castsAwayQualifiers)
+          {
+               const auto wasConstexpr = operand->IsConstantExpression();
+               if (toReference->GetKind() == typeSystem::ReferenceType::Kind::LValue && operand->IsLValue())
+                    return std::make_unique<LValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+               if (toReference->GetKind() == typeSystem::ReferenceType::Kind::RValue)
+                    return std::make_unique<XValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+               return std::unexpected(CastFailure::Invalid);
+          }
+     }
+
      const auto* toPointer = target->CastTo<typeSystem::PointerType>();
      const auto* fromPointer = operand->Type()->CastTo<typeSystem::PointerType>();
+
      if (toPointer != nullptr && fromPointer != nullptr)
      {
           const auto* to = toPointer->BaseType();
