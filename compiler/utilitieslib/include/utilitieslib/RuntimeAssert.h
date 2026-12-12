@@ -1,5 +1,10 @@
 #pragma once
 
+#ifdef NDEBUG
+#include <concepts>
+#include <type_traits>
+#endif
+
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -15,9 +20,10 @@ template <typename T> struct Empty
           requires std::is_constructible_v<T, decltype(o)>
      {
      }
-     void operator=(auto o)
+     Empty& operator=(auto o)
           requires std::assignable_from<T, decltype(o)>
      {
+          return *this;
      }
 };
 template <typename T> using DebugOnlyImpl = Empty<T>;
