@@ -1179,6 +1179,39 @@ namespace ecpps::ir
                bool operator==(const Argument&) const = default;
           };
 
+          struct Pattern
+          {
+               enum struct Kind : std::uint8_t
+               {
+                    Type,
+                    Value,
+                    TypeParameter,
+                    ValueParameter,
+                    Pointer,
+                    LValue,
+                    RValue,
+                    Template,
+               };
+               Kind kind{};
+               typeSystem::NonowningTypePointer type{};
+               std::uint64_t indexOrValue{};
+               bool isConst{};
+               bool isVolatile{};
+               std::vector<Pattern> children{};
+               bool operator==(const Pattern&) const = default;
+          };
+
+          struct DeclaredSpecialisation
+          {
+               typeSystem::TemplateId primary{};
+               const ast::Node* member{};
+               std::vector<Pattern> arguments;
+               std::shared_ptr<const ast::TemplateNode> declaration;
+               std::shared_ptr<const ast::TemplateNode> definition;
+               std::deque<ContextPointer> scopes;
+          };
+          std::deque<DeclaredSpecialisation> declaredSpecialisations{};
+
           struct Specialisation
           {
                typeSystem::TemplateId templateId;
@@ -1194,6 +1227,12 @@ namespace ecpps::ir
           std::vector<NodePointer> built{};
      };
 
+     struct TemplateInstantiationFrame
+     {
+          std::string name{};
+          Location source{};
+     };
+
      struct Context
      {
           std::reference_wrapper<Diagnostics> diagnostics;
@@ -1204,6 +1243,7 @@ namespace ecpps::ir
 
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
+          std::vector<TemplateInstantiationFrame> templateInstantiationTrace{};
 
           using Instantiation = TemplateSideTable::Instantiation;
           enum struct InstantiationMode : bool
@@ -1219,7 +1259,7 @@ namespace ecpps::ir
                                                      InstantiationMode mode = InstantiationMode::Definition);
           [[nodiscard]] Instantiation TryInstantiate(const typeSystem::TemplateInfo& info,
                                                      std::span<const TemplateSideTable::Argument> arguments,
-                                                     InstantiationMode mode);
+                                                     InstantiationMode mode, Location source = {});
           void CompleteTemplateClass(typeSystem::ClassId id);
 
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)

@@ -1162,7 +1162,32 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           ir.RegisterByValueParameterForDestruction(param.type, allocRegPtr, node.Source());
      }
 
-     for (const auto& line : node.Body()) ir.ParseNode(line);
+     const bool isTemplateInstantiation = !ir.GetContext().templateInstantiationTrace.empty();
+     bool hasTemplateInstantiationError{};
+     std::ranges::for_each(
+          node.Body(),
+          [&ir, isTemplateInstantiation, &hasTemplateInstantiationError](const auto& statement)
+          {
+               if (isTemplateInstantiation && hasTemplateInstantiationError &&
+                   dynamic_cast<const ast::ReturnNode*>(statement.get()) != nullptr)
+                    return;
+
+               const auto diagnosticsBefore = DiagnosticSink::Count(ir.GetContext());
+               ir.ParseNode(statement);
+               hasTemplateInstantiationError =
+                    hasTemplateInstantiationError ||
+                    (isTemplateInstantiation &&
+                     std::ranges::any_of(DiagnosticSink::List(ir.GetContext()) | std::views::drop(diagnosticsBefore),
+                                         [](const auto& diagnostic)
+                                         {
+                                              return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                         }));
+          });
+     if (hasTemplateInstantiationError)
+     {
+          ir.GetContext().contextSequence.pop_back();
+          return;
+     }
 
      const bool canReachEnd = CanReachFunctionEnd(ir._built);
      const bool endsWithReturn = !ir._built.empty() && ir._built.back()->Kind() == NodeKind::Return;

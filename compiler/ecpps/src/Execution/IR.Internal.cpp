@@ -267,17 +267,17 @@ namespace ecpps::ir::detail
           if (!func->isConversionFunction && !isConstructor && !isDestructor)
                signature += FormatTypeName(func->returnType) + " ";
           signature += func->Name().value_or("__unknown") + "(";
-          bool first = true;
+          bool isFirst = true;
           for (const auto& param : func->parameters)
           {
-               if (!first) signature += ", ";
-               first = false;
+               if (!isFirst) signature += ", ";
+               isFirst = false;
                signature += FormatTypeName(param.type);
                if (!param.name.empty() && param.name != "<unnamed>") signature += " " + param.name;
           }
           if (func->isVariadic)
           {
-               if (!first) signature += ", ";
+               if (!isFirst) signature += ", ";
                signature += "...";
           }
           signature += ')';
@@ -463,6 +463,40 @@ namespace ecpps::ir::detail
           return similar;
      }
 
+     static std::optional<std::string> ReferenceBindingFailure(const ecpps::Expression& argument,
+                                                               const ecpps::ir::FunctionScope::Parameter& parameter,
+                                                               const std::size_t argumentIndex)
+     {
+          if (argument == nullptr || parameter.type == nullptr) return std::nullopt;
+
+          const auto* target = parameter.type->CastTo<ecpps::typeSystem::ReferenceType>();
+          if (target == nullptr) return std::nullopt;
+
+          const auto* sourceType = argument->Type();
+          if (sourceType == nullptr) return std::nullopt;
+          if (const auto* source = sourceType->CastTo<ecpps::typeSystem::ReferenceType>(); source != nullptr)
+               sourceType = source->BaseType();
+          if (!ecpps::typeSystem::IsReferenceRelated(target->BaseType(), sourceType)) return std::nullopt;
+
+          if (target->GetKind() == ecpps::typeSystem::ReferenceType::Kind::RValue && argument->IsLValue())
+               return std::format("Argument {} is an lvalue and cannot bind to rvalue reference parameter '{}' of "
+                                  "type '{}'",
+                                  argumentIndex, parameter.name.empty() ? "<unnamed>" : parameter.name,
+                                  FormatTypeName(parameter.type));
+
+          if (target->GetKind() == ecpps::typeSystem::ReferenceType::Kind::LValue && argument->IsRValue())
+          {
+               const auto* qualified = target->BaseType()->CastTo<ecpps::typeSystem::QualifiedType>();
+               if (qualified == nullptr || !qualified->IsConst())
+                    return std::format("Argument {} is an rvalue and cannot bind to non-const lvalue reference "
+                                       "parameter '{}' of type '{}'",
+                                       argumentIndex, parameter.name.empty() ? "<unnamed>" : parameter.name,
+                                       FormatTypeName(parameter.type));
+          }
+
+          return std::nullopt;
+     }
+
      CandidateFailureInfo AnalyseCandidateFailure(const std::shared_ptr<ecpps::ir::FunctionScope>& function,
                                                   const std::vector<ecpps::Expression>& arguments)
      {
@@ -494,9 +528,15 @@ namespace ecpps::ir::detail
                const auto& fromType = argument->Type();
                const auto& toType = parameter.type;
 
-               ecpps::typeSystem::ConversionSequence seq = toType->CompareTo(fromType);
+               if (const auto reason = ReferenceBindingFailure(argument, parameter, argumentIndex); reason.has_value())
+               {
+                    info.parameterFailures.emplace_back(argumentIndex, *reason);
+                    continue;
+               }
 
-               if (!seq.IsValid())
+               ecpps::typeSystem::ConversionSequence sequence = toType->CompareTo(fromType);
+
+               if (!sequence.IsValid())
                {
                     std::string reason =
                          std::format("Argument {} of type '{}' cannot convert to parameter '{}' of type '{}'",

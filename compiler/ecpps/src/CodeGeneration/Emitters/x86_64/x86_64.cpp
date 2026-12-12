@@ -33,8 +33,8 @@ namespace
 
      void RegisterFunctionImport(const ecpps::ir::FunctionScope& function, const std::string& mangled)
      {
-          const auto [entry, inserted] = ecpps::codegen::g_functionImports.try_emplace(mangled);
-          if (!inserted) return;
+          const auto [entry, wasInserted] = ecpps::codegen::g_functionImports.try_emplace(mangled);
+          if (!wasInserted) return;
           const auto prefix = function.isDllImportExport ? ecpps::abi::ABI::Current().importPrefix : "";
           entry->second = prefix + (function.dllImportName.empty() ? mangled : function.dllImportName);
      }

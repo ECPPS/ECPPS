@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <print>
 #include <string>
@@ -209,17 +210,29 @@ namespace
           bool _finished{};
      };
 
-     class RendererContext
+     struct FileRenderState
      {
-     public:
-          explicit RendererContext(const std::string_view fileName)
-              : _fileName(fileName), _sourceLines(fileName), _useUnicode(IsUtf8Locale())
+          explicit FileRenderState(const std::string_view fileName) : sourceLines(fileName)
           {
           }
 
-          [[nodiscard]] const std::string& FileName(void) const noexcept
+          SourceLineCache sourceLines;
+          std::unordered_map<std::size_t, ExpandedSourceLine> expandedLines{};
+          std::unordered_map<std::size_t, std::size_t> sourceLineCounts{};
+          std::unordered_set<std::size_t> printedLines{};
+          std::size_t caretSuppressedLine{};
+     };
+
+     class RendererContext
+     {
+     public:
+          explicit RendererContext(const std::string_view fileName) : _fileName(fileName), _useUnicode(IsUtf8Locale())
           {
-               return this->_fileName;
+          }
+
+          [[nodiscard]] std::string_view FileName(const ecpps::Location& source) const noexcept
+          {
+               return source.fileName != nullptr && !source.fileName->empty() ? *source.fileName : this->_fileName;
           }
 
           [[nodiscard]] bool UseUnicode(void) const noexcept
@@ -227,57 +240,64 @@ namespace
                return this->_useUnicode;
           }
 
-          [[nodiscard]] const ExpandedSourceLine* GetExpandedLine(const std::size_t line)
+          [[nodiscard]] const ExpandedSourceLine* GetExpandedLine(const ecpps::Location& source)
           {
-               if (const auto found = this->_expandedLines.find(line); found != this->_expandedLines.end())
+               auto& state = this->StateFor(source);
+               if (const auto found = state.expandedLines.find(source.line); found != state.expandedLines.end())
                     return &found->second;
 
-               const auto* sourceLine = this->_sourceLines.Get(line);
+               const auto* sourceLine = state.sourceLines.Get(source.line);
                if (sourceLine == nullptr) return nullptr;
 
-               const auto insertedLine = this->_expandedLines.try_emplace(line, ExpandSourceLine(*sourceLine)).first;
+               const auto insertedLine =
+                    state.expandedLines.try_emplace(source.line, ExpandSourceLine(*sourceLine)).first;
                return &insertedLine->second;
           }
 
-          [[nodiscard]] bool HasPrintedLine(const std::size_t line) const
+          [[nodiscard]] bool HasPrintedLine(const ecpps::Location& source)
           {
-               return this->_printedLines.contains(line);
+               return this->StateFor(source).printedLines.contains(source.line);
           }
 
-          [[nodiscard]] bool IsRepeatedSourceLine(const std::size_t line) const
+          [[nodiscard]] bool IsRepeatedSourceLine(const ecpps::Location& source)
           {
-               if (const auto found = this->_sourceLineCounts.find(line); found != this->_sourceLineCounts.end())
+               const auto& sourceLineCounts = this->StateFor(source).sourceLineCounts;
+               if (const auto found = sourceLineCounts.find(source.line); found != sourceLineCounts.end())
                     return found->second > 1;
                return false;
           }
 
-          void SuppressCaretLine(const std::size_t line)
+          void SuppressCaretLine(const ecpps::Location& source)
           {
-               this->_caretSuppressedLine = line;
+               this->StateFor(source).caretSuppressedLine = source.line;
           }
 
-          [[nodiscard]] bool IsCaretSuppressed(const std::size_t line) const
+          [[nodiscard]] bool IsCaretSuppressed(const ecpps::Location& source)
           {
-               return line != 0 && line == this->_caretSuppressedLine;
+               return source.line != 0 && source.line == this->StateFor(source).caretSuppressedLine;
           }
 
-          void CountSourceLine(const std::size_t line)
+          void CountSourceLine(const ecpps::Location& source)
           {
-               if (line != 0) this->_sourceLineCounts[line]++;
+               if (source.line != 0) this->StateFor(source).sourceLineCounts[source.line]++;
           }
 
-          void MarkLinePrinted(const std::size_t line)
+          void MarkLinePrinted(const ecpps::Location& source)
           {
-               this->_printedLines.insert(line);
+               this->StateFor(source).printedLines.insert(source.line);
           }
 
      private:
+          [[nodiscard]] FileRenderState& StateFor(const ecpps::Location& source)
+          {
+               const auto fileName = this->FileName(source);
+               auto [state, inserted] = this->_files.try_emplace(std::string{fileName});
+               if (inserted) state->second = std::make_unique<FileRenderState>(fileName);
+               return *state->second;
+          }
+
           std::string _fileName;
-          SourceLineCache _sourceLines;
-          std::unordered_map<std::size_t, ExpandedSourceLine> _expandedLines{};
-          std::unordered_map<std::size_t, std::size_t> _sourceLineCounts{};
-          std::unordered_set<std::size_t> _printedLines{};
-          std::size_t _caretSuppressedLine{};
+          std::unordered_map<std::string, std::unique_ptr<FileRenderState>> _files{};
           bool _useUnicode{};
      };
 
@@ -410,16 +430,15 @@ namespace
                            const TreePath& path, RendererContext& context)
      {
           const auto lineNumber = std::to_string(source.line);
-          const auto alreadyPrinted = context.HasPrintedLine(source.line);
+          const auto alreadyPrinted = context.HasPrintedLine(source);
           if (!alreadyPrinted)
           {
                PrintFramePrefix(path, depth, context.UseUnicode());
                std::print(stderr, "{}| {}\n", lineNumber, line.text);
-               context.MarkLinePrinted(source.line);
+               context.MarkLinePrinted(source);
           }
 
-          if (alreadyPrinted || context.IsRepeatedSourceLine(source.line) || context.IsCaretSuppressed(source.line))
-               return;
+          if (alreadyPrinted || context.IsRepeatedSourceLine(source) || context.IsCaretSuppressed(source)) return;
 
           const auto range = MakeCaretRange(line, source);
           if (!range) return;
@@ -432,19 +451,22 @@ namespace
 
      void CountSourceLines(const ecpps::diagnostics::DiagnosticsMessage& diagnostic, RendererContext& context)
      {
-          context.CountSourceLine(diagnostic->Source().line);
+          context.CountSourceLine(diagnostic->Source());
           for (const auto& subDiagnostic : diagnostic->SubDiagnostics()) CountSourceLines(subDiagnostic, context);
      }
 
-     [[nodiscard]] bool ShareSourceLine(const std::vector<ecpps::diagnostics::DiagnosticsMessage>& diagnostics)
+     [[nodiscard]] bool ShareSourceLine(const std::vector<ecpps::diagnostics::DiagnosticsMessage>& diagnostics,
+                                        const RendererContext& context)
      {
           if (diagnostics.size() < 2) return false;
-          const auto line = diagnostics.front()->Source().line;
-          if (line == 0) return false;
+          const auto& source = diagnostics.front()->Source();
+          if (source.line == 0) return false;
           return std::ranges::all_of(diagnostics,
-                                     [line](const auto& diagnostic)
+                                     [&context, &source](const auto& diagnostic)
                                      {
-                                          return diagnostic->Source().line == line;
+                                          const auto& candidate = diagnostic->Source();
+                                          return candidate.line == source.line &&
+                                                 context.FileName(candidate) == context.FileName(source);
                                      });
      }
 
@@ -461,8 +483,8 @@ namespace
      {
           const auto level = diagnostic->Level();
           const auto source = diagnostic->Source();
-          const auto* expandedLine = source.line == 0 ? nullptr : context.GetExpandedLine(source.line);
-          const auto location = FormatLocation(context.FileName(), source, expandedLine);
+          const auto* expandedLine = source.line == 0 ? nullptr : context.GetExpandedLine(source);
+          const auto location = FormatLocation(context.FileName(source), source, expandedLine);
           const auto colour = ColourFor(level);
 
           if (prefixKind == PrefixKind::Root) std::print(stderr, "{} ", RailGlyph(context.UseUnicode()));
@@ -482,7 +504,7 @@ namespace
           if (expandedLine != nullptr) PrintSourceFrame(*expandedLine, source, level, depth, path, context);
 
           const auto& subDiagnostics = diagnostic->SubDiagnostics();
-          if (ShareSourceLine(subDiagnostics))
+          if (ShareSourceLine(subDiagnostics, context))
           {
                for (std::size_t index = 0; index < subDiagnostics.size(); index++)
                {
@@ -515,6 +537,14 @@ namespace
           }
      }
 } // namespace
+
+const std::string* ecpps::InternSourceFileName(const std::string_view fileName)
+{
+     static std::mutex mutex;
+     static std::unordered_set<std::string> sourceFileNames{};
+     const std::lock_guard lock{mutex};
+     return &*sourceFileNames.emplace(fileName).first;
+}
 
 ecpps::diagnostics::IDiagnosticsBase::~IDiagnosticsBase(void) = default;
 
@@ -552,9 +582,9 @@ void ecpps::diagnostics::PrintDiagnostic(const std::string& fileName, const Diag
                                          const std::size_t indent, const std::size_t lastPrintedLine)
 {
      RendererContext context{fileName};
-     if (!diagnostic->SubDiagnostics().empty()) context.SuppressCaretLine(diagnostic->Source().line);
+     if (!diagnostic->SubDiagnostics().empty()) context.SuppressCaretLine(diagnostic->Source());
      CountSourceLines(diagnostic, context);
-     if (lastPrintedLine != 0) context.MarkLinePrinted(lastPrintedLine);
+     if (lastPrintedLine != 0) context.MarkLinePrinted(Location{lastPrintedLine, 0, 0});
 
      const TreePath path(indent, false);
      PrintDiagnosticNode(diagnostic, indent, path, indent == 0 ? PrefixKind::Root : PrefixKind::Branch, true, context);
