@@ -26,6 +26,85 @@ using IRNodePointer = ecpps::ir::NodePointer;
 using ASTNodePointer = ecpps::ast::NodePointer;
 using ecpps::Expression;
 
+namespace ecpps::ir
+{
+     static void AppendTemplateInstantiationArgument(std::string& name, const TemplateSideTable::Argument& argument,
+                                                     bool& isFirst)
+     {
+          if (!isFirst) name += ", ";
+          isFirst = false;
+          if (argument.first == nullptr)
+          {
+               name += '?';
+               return;
+          }
+          name += argument.first->Name();
+          if (argument.second.has_value()) name += std::format("={}", *argument.second);
+     }
+
+     static std::string TemplateInstantiationName(const std::string_view name,
+                                                  const std::span<const TemplateSideTable::Argument> arguments)
+     {
+          std::string result{name};
+          result += '<';
+          bool isFirst = true;
+          for (const auto& argument : arguments)
+          {
+               if (!argument.isPack)
+               {
+                    AppendTemplateInstantiationArgument(result, argument, isFirst);
+                    continue;
+               }
+               if (argument.pack.empty())
+               {
+                    if (!isFirst) result += ", ";
+                    isFirst = false;
+                    result += "...";
+                    continue;
+               }
+               for (const auto& packedArgument : argument.pack)
+                    AppendTemplateInstantiationArgument(result, packedArgument, isFirst);
+          }
+          result += '>';
+          return result;
+     }
+
+     static std::string QualifiedTemplateInstantiationName(const std::string_view name,
+                                                           const std::deque<ContextPointer>& scopes)
+     {
+          std::string result{};
+          for (const auto& context : scopes)
+               if (const auto* nameSpace = dynamic_cast<const NamespaceScope*>(&context->GetScope());
+                   nameSpace != nullptr && nameSpace->Name().has_value())
+                    result += *nameSpace->Name() + "::";
+          result += name;
+          return result;
+     }
+
+     class TemplateInstantiationScope final
+     {
+          Context* _context{};
+          bool _active{};
+
+     public:
+          TemplateInstantiationScope(Context& context, std::string name, const Location source, const bool active)
+              : _context(&context), _active(active && source.line != 0)
+          {
+               if (this->_active)
+                    this->_context->templateInstantiationTrace.push_back(
+                         TemplateInstantiationFrame{.name = std::move(name), .source = source});
+          }
+
+          TemplateInstantiationScope(const TemplateInstantiationScope&) = delete;
+          TemplateInstantiationScope& operator=(const TemplateInstantiationScope&) = delete;
+
+          ~TemplateInstantiationScope(void)
+          {
+               if (this->_active) this->_context->templateInstantiationTrace.pop_back();
+          }
+     };
+} // namespace ecpps::ir
+
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
 {
      if (node.IsExplicitSpecialisation() || dynamic_cast<const ast::PartialSpecialisationNode*>(&node) ||
@@ -666,8 +745,14 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
           }
      }
 
-     if (dynamic_cast<const ast::MemberDeclarationNode*>(declarationAst.get()) != nullptr)
-          return TryInstantiate(info, bindings, mode);
+     const bool isMemberTemplate = dynamic_cast<const ast::MemberDeclarationNode*>(declarationAst.get()) != nullptr;
+     const auto qualifiedName =
+          QualifiedTemplateInstantiationName(TemplateName(info.syntax->Declaration().get()), definition->second);
+     const TemplateInstantiationScope instantiationScope{*this, TemplateInstantiationName(qualifiedName, bindings),
+                                                         node.Source(),
+                                                         mode == InstantiationMode::Definition && !isMemberTemplate};
+
+     if (isMemberTemplate) return TryInstantiate(info, bindings, mode, node.Source());
 
      const auto cached = std::ranges::find_if(templateTable->specialisations,
                                               [&](const auto& entry)
@@ -721,9 +806,17 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
 
 ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
      const typeSystem::TemplateInfo& info, std::span<const TemplateSideTable::Argument> arguments,
-     InstantiationMode mode)
+     InstantiationMode mode, const Location source)
 {
      if (info.syntax == nullptr || info.syntax->Head().parameters.size() != arguments.size()) return {};
+
+     const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
+     const auto definition = templateTable->definitionScopes.find(info.id);
+     if (definition == templateTable->definitionScopes.end() || definition->second.empty()) return {};
+     const auto qualifiedName =
+          QualifiedTemplateInstantiationName(TemplateName(info.syntax->Declaration().get()), definition->second);
+     const TemplateInstantiationScope instantiationScope{*this, TemplateInstantiationName(qualifiedName, arguments),
+                                                         source, mode == InstantiationMode::Definition};
 
      const auto bindArguments = [&](NamespaceScope& scope)
      {
@@ -791,18 +884,13 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
           return true;
      };
 
-     const auto* declaration = dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
-     const auto definition = templateTable->definitionScopes.find(info.id);
-
      if (declaration == nullptr)
      {
           const auto* functionDefinition =
                dynamic_cast<const ast::FunctionDefinitionNode*>(info.syntax->Declaration().get());
           const auto* functionDeclaration =
                dynamic_cast<const ast::FunctionDeclarationNode*>(info.syntax->Declaration().get());
-          if ((functionDefinition == nullptr && functionDeclaration == nullptr) ||
-              definition == templateTable->definitionScopes.end() || definition->second.empty())
-               return {};
+          if (functionDefinition == nullptr && functionDeclaration == nullptr) return {};
 
           const auto cached = std::ranges::find_if(templateTable->specialisations,
                                                    [&](const auto& entry)
@@ -866,9 +954,7 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(
           return ResultCopy(specialisation->result);
      }
 
-     if (declaration->Declarators().size() != 1 || definition == templateTable->definitionScopes.end() ||
-         definition->second.empty())
-          return {};
+     if (declaration->Declarators().size() != 1) return {};
 
      const auto& definitionContexts = definition->second;
      const auto* owner = dynamic_cast<const ClassContext*>(definitionContexts.back().get());

@@ -1227,6 +1227,12 @@ namespace ecpps::ir
           std::vector<NodePointer> built{};
      };
 
+     struct TemplateInstantiationFrame
+     {
+          std::string name{};
+          Location source{};
+     };
+
      struct Context
      {
           std::reference_wrapper<Diagnostics> diagnostics;
@@ -1237,6 +1243,7 @@ namespace ecpps::ir
 
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
+          std::vector<TemplateInstantiationFrame> templateInstantiationTrace{};
 
           using Instantiation = TemplateSideTable::Instantiation;
           enum struct InstantiationMode : bool
@@ -1252,7 +1259,7 @@ namespace ecpps::ir
                                                      InstantiationMode mode = InstantiationMode::Definition);
           [[nodiscard]] Instantiation TryInstantiate(const typeSystem::TemplateInfo& info,
                                                      std::span<const TemplateSideTable::Argument> arguments,
-                                                     InstantiationMode mode);
+                                                     InstantiationMode mode, Location source = {});
           void CompleteTemplateClass(typeSystem::ClassId id);
 
           explicit Context(Diagnostics& diagnostics, BumpAllocator& allocator)

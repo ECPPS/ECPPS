@@ -1162,7 +1162,25 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           ir.RegisterByValueParameterForDestruction(param.type, allocRegPtr, node.Source());
      }
 
-     for (const auto& line : node.Body()) ir.ParseNode(line);
+     const bool isTemplateInstantiation = !ir.GetContext().templateInstantiationTrace.empty();
+     const auto* failedStatement = std::ranges::find_if(
+          node.Body(),
+          [&ir, isTemplateInstantiation](const auto& line)
+          {
+               const auto diagnosticsBefore = DiagnosticSink::Count(ir.GetContext());
+               ir.ParseNode(line);
+               return isTemplateInstantiation &&
+                      std::ranges::any_of(DiagnosticSink::List(ir.GetContext()) | std::views::drop(diagnosticsBefore),
+                                          [](const auto& diagnostic)
+                                          {
+                                               return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                          });
+          });
+     if (failedStatement != node.Body().end())
+     {
+          ir.GetContext().contextSequence.pop_back();
+          return;
+     }
 
      const bool canReachEnd = CanReachFunctionEnd(ir._built);
      const bool endsWithReturn = !ir._built.empty() && ir._built.back()->Kind() == NodeKind::Return;

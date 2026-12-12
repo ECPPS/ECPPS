@@ -3,20 +3,29 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace ecpps
 {
+     [[nodiscard]] const std::string* InternSourceFileName(std::string_view fileName);
+
      struct Location
      {
           std::size_t line;
           std::size_t position;
           std::size_t endPosition;
+          const std::string* fileName{};
 
           constexpr explicit Location(const std::size_t line, const std::size_t position, const std::size_t endPosition)
               : line(line), position(position), endPosition(endPosition)
+          {
+          }
+          constexpr explicit Location(const std::size_t line, const std::size_t position, const std::size_t endPosition,
+                                      const std::string* fileName)
+              : line(line), position(position), endPosition(endPosition), fileName(fileName)
           {
           }
           constexpr explicit(false) Location(void) : line(0), position(0), endPosition(0)

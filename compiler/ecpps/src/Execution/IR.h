@@ -305,6 +305,7 @@ namespace ecpps::ir
           {
                Unsupported,
                Invalid,
+               CastsAwayQualifiers,
           };
           using CastAttempt = std::expected<Expression, CastFailure>;
           CastAttempt TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,

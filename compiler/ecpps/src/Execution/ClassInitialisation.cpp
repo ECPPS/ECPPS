@@ -1777,8 +1777,8 @@ void ecpps::ir::IR::InitialiseClassAtAddress(typeSystem::NonowningTypePointer ty
          dynamic_cast<const ast::InitialiserListNode*>(initialiser->get()) == nullptr)
      {
           auto expression = ParseExpression(*initialiser);
-          const auto* sourceClass =
-               expression != nullptr ? expression->Type()->CastTo<typeSystem::ClassType>() : nullptr;
+          if (expression == nullptr) return;
+          const auto* sourceClass = expression->Type()->CastTo<typeSystem::ClassType>();
           if (sourceClass != nullptr && sourceClass->Info().id == classType->Info().id)
           {
                InitialiseClassFromExpression(type, address, std::move(expression), source,
@@ -2192,9 +2192,9 @@ void ecpps::ir::IR::InitialiseClassWithConstructors(typeSystem::NonowningTypePoi
                     return entry.templateId == function->templateId && result != nullptr && *result == function;
                });
           if (specialisation == specialisations.end()) return;
-          const auto instantiated =
-               this->GetContext().TryInstantiate(GetTypeContext().Template(function->templateId),
-                                                 specialisation->arguments, Context::InstantiationMode::Definition);
+          const auto instantiated = this->GetContext().TryInstantiate(GetTypeContext().Template(function->templateId),
+                                                                      specialisation->arguments,
+                                                                      Context::InstantiationMode::Definition, source);
           if (std::holds_alternative<std::monostate>(instantiated)) return;
      }
 

@@ -2184,9 +2184,9 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                                                      *function == candidate;
                                          });
                if (specialisation == this->GetContext().templateTable->specialisations.end()) return nullptr;
-               const auto result = this->GetContext().TryInstantiate(GetTypeContext().Template(candidate->templateId),
-                                                                     specialisation->arguments,
-                                                                     Context::InstantiationMode::Definition);
+               const auto result = this->GetContext().TryInstantiate(
+                    GetTypeContext().Template(candidate->templateId), specialisation->arguments,
+                    Context::InstantiationMode::Definition, memberSource);
                if (std::holds_alternative<std::monostate>(result)) return nullptr;
           }
      }
@@ -2810,6 +2810,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
      const auto calleeSource = templateId != nullptr ? templateId->Source() : identifierFunction->Source();
      using FunctionCandidate = CompareByPriority::Candidate;
      std::vector<FunctionCandidate> candidates{};
+     std::vector<std::shared_ptr<FunctionScope>> rejectedTemplateCandidates{};
+     std::vector<Expression> argumentsForAnalysis{};
 
      bool didMatchName = false;
      for (const auto& context : (isFromGlobalNamespace ? std::deque{this->GetContext().contextSequence.front()}
@@ -2918,6 +2920,16 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                argumentIndex++;
           }
 
+          argumentsForAnalysis =
+               arguments |
+               std::views::transform(
+                    [this](const Expression& argument)
+                    {
+                         return MakeExpressionProbe(argument, argument != nullptr ? argument->Type() : nullptr,
+                                                    *this->GetContext().nodeAllocator);
+                    }) |
+               ecpps::detail::ToVector;
+
           std::vector<std::shared_ptr<FunctionScope>> functions{};
           if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
           else
@@ -3025,7 +3037,13 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
 
                std::vector<std::size_t> argumentCosts{};
                const auto match = ecpps::ir::IR::MatchFunction(candidate, candidateArguments, &argumentCosts);
-               if (!match) continue;
+               if (!match)
+               {
+                    if (candidate->templateId != typeSystem::InvalidTemplateId &&
+                        !std::ranges::contains(rejectedTemplateCandidates, candidate))
+                         rejectedTemplateCandidates.push_back(candidate);
+                    continue;
+               }
                candidates.push_back({
                     .argumentScore = match,
                     .objectQualificationPenalty = objectQualificationPenalty,
@@ -3087,9 +3105,9 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
                                                      *function == candidate;
                                          });
                if (specialisation == this->GetContext().templateTable->specialisations.end()) return nullptr;
-               const auto result = this->GetContext().TryInstantiate(GetTypeContext().Template(candidate->templateId),
-                                                                     specialisation->arguments,
-                                                                     Context::InstantiationMode::Definition);
+               const auto result = this->GetContext().TryInstantiate(
+                    GetTypeContext().Template(candidate->templateId), specialisation->arguments,
+                    Context::InstantiationMode::Definition, node.Source());
                if (std::holds_alternative<std::monostate>(result)) return nullptr;
           }
 
@@ -3177,19 +3195,15 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           return BuildFunctionCallResult(candidate->returnType, std::move(call), node.Source());
      }
 
-     std::vector<Expression> argumentsForAnalysis =
-          node.Arguments() |
-          std::views::transform(
-               [this](const ast::NodePointer& argument)
-               {
-                    if (dynamic_cast<const ast::InitialiserListNode*>(argument.get()) != nullptr) return Expression{};
-                    return this->ParseExpression(argument);
-               }) |
-          ecpps::detail::ToVector;
-
      auto exactMatches = instantiatedFunction != nullptr
                               ? std::vector{instantiatedFunction}
                               : CollectExactMatches(name, this->GetContext().contextSequence);
+     std::ranges::copy(rejectedTemplateCandidates | std::views::filter(
+                                                         [&exactMatches](const auto& candidate)
+                                                         {
+                                                              return !std::ranges::contains(exactMatches, candidate);
+                                                         }),
+                       std::back_inserter(exactMatches));
      const auto makeCandidateDiagnostic = [&](const std::shared_ptr<FunctionScope>& function)
      {
           OverloadCandidateDiagnostic candidate{
@@ -3485,6 +3499,31 @@ Expression ecpps::ir::IR::ParseCastExpression(const ast::CastNode& expression)
           break;
      }
      if (attempt) return std::move(*attempt);
+     if (attempt.error() == CastFailure::CastsAwayQualifiers)
+     {
+          const auto* sourceType = operand->Type()->CastTo<typeSystem::QualifiedType>();
+          const auto* targetReference = target->CastTo<typeSystem::ReferenceType>();
+          const auto* targetType = targetReference->BaseType()->CastTo<typeSystem::QualifiedType>();
+          std::string removedQualifiers{};
+          if (sourceType->IsConst() && (targetType == nullptr || !targetType->IsConst())) removedQualifiers = "const";
+          if (sourceType->IsVolatile() && (targetType == nullptr || !targetType->IsVolatile()))
+               removedQualifiers += removedQualifiers.empty() ? "volatile" : " and volatile";
+          const auto* valueCategory = operand->IsLValue() ? "lvalue" : operand->IsXValue() ? "xvalue" : "prvalue";
+          const auto* referenceCategory =
+               targetReference->GetKind() == typeSystem::ReferenceType::Kind::LValue ? "lvalue" : "rvalue";
+          auto diagnostic = diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+               std::format("{} from '{}' to '{}' cannot bind source {} to target {} reference: this would discard {} "
+                           "qualification",
+                           name, operand->Type()->Name(), target->Name(), valueCategory, referenceCategory,
+                           removedQualifiers),
+               source);
+          diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
+               "cast-expression", std::format("{} to a {} reference", expression.ToString(0), referenceCategory),
+               source));
+          DiagnosticSink::Report(this->GetContext(), std::move(diagnostic));
+          return nullptr;
+     }
+
      DiagnosticSink::Report<diagnostics::TypeError>(
           this->GetContext(),
           std::format("{} from '{}' to '{}' is {}", name, operand->Type()->Name(), target->Name(),
@@ -3521,7 +3560,9 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                                            (sourceQualified != nullptr && sourceQualified->IsVolatile() &&
                                             (targetQualified == nullptr || !targetQualified->IsVolatile()));
 
-          if (typeSystem::IsReferenceRelated(referencee, operand->Type()) && !castsAwayQualifiers)
+          const bool isReferenceRelated = typeSystem::IsReferenceRelated(referencee, operand->Type());
+          if (isReferenceRelated && castsAwayQualifiers) return std::unexpected(CastFailure::CastsAwayQualifiers);
+          if (isReferenceRelated)
           {
                const auto wasConstexpr = operand->IsConstantExpression();
                if (toReference->GetKind() == typeSystem::ReferenceType::Kind::LValue && operand->IsLValue())
