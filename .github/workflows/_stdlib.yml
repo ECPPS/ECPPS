@@ -1,0 +1,44 @@
+name: Standard library tests
+
+on:
+  workflow_call:
+
+jobs:
+  stdlib:
+    name: Standard library tests (${{ matrix.compiler }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [Clang, ECPPS]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 23
+        run: |
+          wget https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 23
+          echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
+
+      - name: Download Linux Debug compiler
+        if: matrix.compiler == 'ECPPS'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-linux-clang23-Debug
+          path: ${{ runner.temp }}/compiler-artifact
+
+      - name: Restore ECPPS executable
+        if: matrix.compiler == 'ECPPS'
+        run: |
+          compiler=compiler/ecpps/Debug/ecpps
+          binary=$(find "$RUNNER_TEMP/compiler-artifact" -type f -path "*/$compiler")
+          install -m755 "$binary" "$RUNNER_TEMP/ecpps"
+
+      - name: Run standard library tests with Clang
+        if: matrix.compiler == 'Clang'
+        run: python3 scripts/test_stdlib.py --clang "$(command -v clang++)"
+
+      - name: Run standard library tests with ECPPS
+        if: matrix.compiler == 'ECPPS'
+        continue-on-error: true
+        run: python3 scripts/test_stdlib.py --ecpps "$RUNNER_TEMP/ecpps"

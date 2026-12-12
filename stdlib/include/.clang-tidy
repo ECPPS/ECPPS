@@ -1,5 +1,8 @@
 InheritParentConfig: true
 
+Checks: >
+  -bugprone-std-namespace-modification
+
 CheckOptions:
   # Identifier naming rules
   - key: readability-identifier-naming.ClassCase

@@ -49,6 +49,10 @@ jobs:
     with:
       llvm-version: "23.1.4"
 
+  stdlib:
+    needs: build-linux
+    uses: ./.github/workflows/_stdlib.yml
+
   clang-tidy:
     name: "clang-tidy"
     needs:
@@ -78,6 +82,7 @@ jobs:
       - build-windows
       - build-linux
       - tests-build
+      - stdlib
       - clang-tidy
       - sanitisers
     runs-on: ubuntu-26.04
