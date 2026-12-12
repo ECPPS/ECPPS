@@ -542,7 +542,7 @@ const std::string* ecpps::InternSourceFileName(const std::string_view fileName)
 {
      static std::mutex mutex;
      static std::unordered_set<std::string> sourceFileNames{};
-     const std::lock_guard lock{mutex};
+     const std::scoped_lock lock{mutex};
      return &*sourceFileNames.emplace(fileName).first;
 }
 
