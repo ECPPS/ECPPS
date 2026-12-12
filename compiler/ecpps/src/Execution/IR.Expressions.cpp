@@ -3514,11 +3514,21 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
      {
           const auto* toReference = target->CastTo<typeSystem::ReferenceType>();
           const auto* referencee = toReference->BaseType();
-          if (toReference->GetKind() == typeSystem::ReferenceType::Kind::RValue &&
-              referencee->IsSimilar(operand->Type()))
+          const auto* targetQualified = referencee->CastTo<typeSystem::QualifiedType>();
+          const auto* sourceQualified = operand->Type()->CastTo<typeSystem::QualifiedType>();
+          const bool castsAwayQualifiers = (sourceQualified != nullptr && sourceQualified->IsConst() &&
+                                            (targetQualified == nullptr || !targetQualified->IsConst())) ||
+                                           (sourceQualified != nullptr && sourceQualified->IsVolatile() &&
+                                            (targetQualified == nullptr || !targetQualified->IsVolatile()));
+
+          if (typeSystem::IsReferenceRelated(referencee, operand->Type()) && !castsAwayQualifiers)
           {
                const auto wasConstexpr = operand->IsConstantExpression();
-               return std::make_unique<XValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+               if (toReference->GetKind() == typeSystem::ReferenceType::Kind::LValue && operand->IsLValue())
+                    return std::make_unique<LValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+               if (toReference->GetKind() == typeSystem::ReferenceType::Kind::RValue)
+                    return std::make_unique<XValue>(referencee, std::move(*operand).Value(), wasConstexpr);
+               return std::unexpected(CastFailure::Invalid);
           }
      }
 

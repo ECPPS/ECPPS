@@ -355,6 +355,54 @@ TEST_CASE("IR - Class xvalues select rvalue-reference overloads", "[unit][ir][ov
      CHECK(call->Function().parameters.front().type->RawName() == "Cat&&");
 }
 
+TEST_CASE("IR - Class lvalues select lvalue-reference overloads after static_cast", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct Cat {};
+          int pick(Cat&) { return 1; }
+          int pick(Cat&&) { return 2; }
+          int call() { Cat cat; return pick(static_cast<Cat&>(cat)); }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "Cat&");
+}
+
+TEST_CASE("IR - Initialising a const class reference from static_cast", "[unit][ir][classes][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          struct X {
+               X(int);
+               X(const X&);
+               X(X&&);
+               ~X();
+          };
+          int main() {
+               X x = 0;
+               const X& y = static_cast<const X&>(x);
+               return 0;
+          }
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
+TEST_CASE("IR - static_cast to a non-const lvalue reference rejects prvalues", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, "int cast() { return static_cast<int&>(1); }");
+     REQUIRE(!fixture.diagnostics.diagnosticsList.empty());
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+}
+
 TEST_CASE("IR - Copy-initialising a class from an xvalue selects its move constructor", "[unit][ir][classes]")
 {
      Fixture fixture{};

@@ -229,6 +229,8 @@ namespace ecpps::typeSystem
 
 #undef TraitCheckerFunction
 
+     [[nodiscard]] bool IsReferenceRelated(NonowningTypePointer left, NonowningTypePointer right) noexcept;
+
      struct TypePointerHash
      {
           using is_transparent = void;
