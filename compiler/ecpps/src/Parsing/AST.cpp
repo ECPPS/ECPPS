@@ -486,6 +486,35 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
      return ParseFunctionDefinition(context);
 }
 
+static const ecpps::ast::Node* TerminalId(const NodePointer& name)
+{
+     if (const auto* qualified = dynamic_cast<const ecpps::ast::QualifiedIdNode*>(name.get()))
+          return qualified->Path().back().get();
+     return name.get();
+}
+
+static bool IsPartialSpecialisation(const NodePointer& declaration)
+{
+     using namespace ecpps::ast;
+     const auto* type = declaration.get();
+     if (const auto* variable = dynamic_cast<const VariableDeclarationNode*>(type))
+          return variable->Declarators().size() == 1 &&
+                 dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(variable->Declarators().front().name)) != nullptr;
+     if (const auto* member = dynamic_cast<const MemberDeclarationNode*>(type))
+     {
+          if (!member->Declarators().empty())
+          {
+               const auto& declarator = member->Declarators().front();
+               return !declarator.IsFunction() &&
+                      dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(declarator.declaredIdExpression)) != nullptr;
+          }
+          type = member->Specifiers().definingTypeSpecifier.get();
+     }
+     const auto* classType = dynamic_cast<const ClassType*>(type);
+     return classType != nullptr &&
+            dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(classType->DeclaredId())) != nullptr;
+}
+
 NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool isMember)
 {
      auto source = Peek().location;
@@ -499,10 +528,44 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool 
                typeParameter == nullptr ? nullptr : dynamic_cast<const IdentifierNode*>(typeParameter->name.get());
           if (name != nullptr) this->_templateTypeParameters.push_back(name->Value());
      }
-     // TODO: concept-definition
-     auto declaration = isMember ? ParseMemberDeclaration(context) : ParseDeclaration(context);
+     if (AtEnd() || Peek().type == TokenType::SemiColon || Peek().type == TokenType::RightBrace)
+     {
+          this->_templateTypeParameters.resize(templateParameterCount);
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected a declaration after template head", source));
+          return nullptr;
+     }
+     auto declaration = isMember ? ParseMemberDeclaration(context) : ParseNameDeclaration(context);
      this->_templateTypeParameters.resize(templateParameterCount);
 
+     if (declaration == nullptr) return nullptr;
+     source.endPosition = Peek(-1).location.endPosition;
+     if (head.isExplicitSpecialisation)
+          return NodePointer(new (context) ExplicitSpecialisationNode(std::move(head), std::move(declaration), source));
+
+     const auto hasFunctionTemplateId = [](const Node* node)
+     {
+          if (const auto* body = dynamic_cast<const FunctionDefinitionNode*>(node))
+               return dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(body->Signature().name)) != nullptr;
+          if (const auto* prototype = dynamic_cast<const FunctionDeclarationNode*>(node))
+               return dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(prototype->Signature().name)) != nullptr;
+          if (const auto* member = dynamic_cast<const MemberDeclarationNode*>(node);
+              member && !member->Declarators().empty())
+          {
+               const auto& item = member->Declarators().front();
+               return item.IsFunction() &&
+                      dynamic_cast<const SimpleTemplateIdNode*>(TerminalId(item.declaredIdExpression)) != nullptr;
+          }
+          return false;
+     };
+     if (hasFunctionTemplateId(declaration.get()))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "Function templates cannot be partially specialised", source));
+          return nullptr;
+     }
+     if (!head.hasError && IsPartialSpecialisation(declaration))
+          return NodePointer(new (context) PartialSpecialisationNode(std::move(head), std::move(declaration), source));
      return std::unique_ptr<TemplateNode, ecpps::ast::ASTDeleter>(
           new (context) TemplateNode(std::move(head), std::move(declaration), source));
 }
@@ -544,6 +607,13 @@ ecpps::ast::TemplateHead ecpps::ast::AST::ParseTemplateHead(ASTContext& context)
      Advance(); // <
      TemplateHead head{};
 
+     if (Peek().type == TokenType::Operator && Peek().AsOperator() == ">")
+     {
+          Advance();
+          head.isExplicitSpecialisation = true;
+          return head;
+     }
+
      // clang-format off
      do
      {
@@ -574,28 +644,48 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
      else if (classKeyString == "union")
           key = ClassKey::Union;
      // TODO: Attributes
-     if (!Match(TokenType::Identifier))
+     if (Peek().type != TokenType::Identifier && !IsOperatorToken(Peek(), "::"))
      {
           this->_diagnostics.get().diagnosticsList.push_back(
                std::make_unique<diagnostics::SyntaxError>("Expected a class name", Peek().location));
-          return nullptr; // TODO: Attempt to recover
+          return nullptr;
      }
-     const auto& className = Peek(-1).AsIdentifier();
+     auto name = ParseIdExpression(context);
+     if (!name) return nullptr;
+     if (IsOperatorToken(Peek(), "<"))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Invalid class template argument list", Peek().location));
+          return nullptr;
+     }
+     const auto* terminal = TerminalId(name);
+     const auto* id = dynamic_cast<const SimpleTemplateIdNode*>(terminal);
+     const auto className = id ? id->Value() : dynamic_cast<const IdentifierNode&>(*terminal).Value();
      if (!Match(TokenType::LeftBrace))
      {
           source.endPosition = Peek().location.endPosition;
 
           return std::unique_ptr<ClassType, ecpps::ast::ASTDeleter>(
-               new (context) ClassType(className, key, isConst, isVolatile, source));
+               new (context) ClassType(className, key, isConst, isVolatile, source, std::move(name)));
      }
      std::vector<NodePointer> body{};
-     while (!Match(TokenType::RightBrace)) body.emplace_back(ParseMemberSpecification(context));
+     while (!Match(TokenType::RightBrace))
+     {
+          if (AtEnd())
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(
+                    std::make_unique<diagnostics::SyntaxError>("Expected '}' after class definition", source));
+               return nullptr;
+          }
+          body.emplace_back(ParseMemberSpecification(context));
+     }
+     source.endPosition = Peek(-1).location.endPosition;
      if (Peek().type != TokenType::SemiColon)
           this->_diagnostics.get().diagnosticsList.push_back(
                std::make_unique<diagnostics::SyntaxError>("Not implemented", Peek().location));
 
      return std::unique_ptr<ClassDefNode, ecpps::ast::ASTDeleter>(
-          new (context) ClassDefNode(className, key, std::move(body), isConst, isVolatile, source));
+          new (context) ClassDefNode(className, key, std::move(body), isConst, isVolatile, source, std::move(name)));
 }
 
 NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
@@ -637,6 +727,26 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      {
           constructorPath.emplace_back(Peek(constructorPathOffset).AsIdentifier().View());
           constructorPathOffset++;
+          if (IsOperatorToken(Peek(constructorPathOffset), "<"))
+          {
+               int depth = 1;
+               constructorPathOffset++;
+               while (depth > 0 &&
+                      CurrentPosition() + static_cast<std::size_t>(constructorPathOffset) < this->_tokens.size())
+               {
+                    const auto& token = Peek(constructorPathOffset++);
+                    if (IsOperatorToken(token, "<")) depth++;
+                    if (IsOperatorToken(token, ">")) depth--;
+                    if (IsOperatorToken(token, ">>")) depth -= 2;
+                    if (token.type == TokenType::SemiColon) break;
+               }
+          }
+          if (IsOperatorToken(Peek(constructorPathOffset), "::") &&
+              IsOperatorToken(Peek(constructorPathOffset + 1), "~"))
+          {
+               constructorPathOffset += 2;
+               continue;
+          }
           if (!IsOperatorToken(Peek(constructorPathOffset), "::") ||
               Peek(constructorPathOffset + 1).type != TokenType::Identifier)
                break;
@@ -743,7 +853,8 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      }
 
      auto& suffix = std::get<ParametersAndQualifiers>(declarator->suffixes.front());
-     if (suffix.isConst || suffix.isVolatile || suffix.refQualifier != RefQualifier::None)
+     if ((suffix.isConst || suffix.isVolatile || suffix.refQualifier != RefQualifier::None) &&
+         !dynamic_cast<const QualifiedIdNode*>(declarator->declaredIdExpression.get()))
           this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                "A non-member function cannot have cv-qualifiers or a ref-qualifier", suffix.location));
 
@@ -783,6 +894,9 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      signature.storageClassSpecifier = specifiers.storageSpecifier;
      signature.parameters.parameters = std::move(suffix.parameters);
      signature.isVariadic = suffix.isVariadic;
+     signature.isConst = suffix.isConst;
+     signature.isVolatile = suffix.isVolatile;
+     signature.refQualifier = suffix.refQualifier;
      signature.noexceptSpecifier = std::move(suffix.noexceptSpecifier);
 
      bool isOverride = false;
@@ -2267,13 +2381,16 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                Advance(); // <
                while (!AtEnd())
                {
-                    auto parsed = ParseTemplateArgument(context);
-                    if (parsed == nullptr || AtEnd()) break;
-                    templateArguments.push_back(std::move(parsed));
-                    if (IsOperatorToken(Peek(), ","))
+                    if (!templateArguments.empty() || (!IsOperatorToken(Peek(), ">") && !IsOperatorToken(Peek(), ">>")))
                     {
-                         Advance();
-                         continue;
+                         auto parsed = ParseTemplateArgument(context);
+                         if (parsed == nullptr || AtEnd()) break;
+                         templateArguments.push_back(std::move(parsed));
+                         if (IsOperatorToken(Peek(), ","))
+                         {
+                              Advance();
+                              continue;
+                         }
                     }
                     if (IsOperatorToken(Peek(), ">"))
                     {
@@ -2323,8 +2440,15 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           {
                Advance();
 
+               if (!AtEnd() && (IsOperatorToken(Peek(), "~") || IsWord(Peek(), "operator")))
+               {
+                    auto member = ParseDeclaratorId(context);
+                    if (!member) return nullptr;
+                    parts.push_back(std::move(member));
+                    break;
+               }
                if (AtEnd() || (Peek().type != TokenType::Identifier &&
-                               (Peek().AsKeyword() != "template" || Peek().type != TokenType::Keyword)))
+                               (Peek().type != TokenType::Keyword || Peek().AsKeyword() != "template")))
                {
                     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                          "Expected an identifier after '::' in qualified-id", Peek().location));

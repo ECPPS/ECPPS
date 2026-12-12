@@ -119,6 +119,9 @@ namespace ecpps::ir
 
      private:
           friend struct Context;
+          friend class SpecialisationRegistration;
+          friend class SpecialisationPatternBuilder;
+          void RegisterSpecialisation(const ast::TemplateNode& node);
 
           explicit IR(Context* context) : _context(context)
           {
@@ -302,6 +305,7 @@ namespace ecpps::ir
           {
                Unsupported,
                Invalid,
+               CastsAwayQualifiers,
           };
           using CastAttempt = std::expected<Expression, CastFailure>;
           CastAttempt TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,

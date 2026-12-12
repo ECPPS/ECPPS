@@ -1526,13 +1526,13 @@ void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, S
 
      for (const auto& node : intermediateRepresentation)
      {
-          auto* proc = dynamic_cast<ecpps::ir::ProcedureNode*>(node.get());
-          if (!proc) continue;
+          auto* procedure = dynamic_cast<ecpps::ir::ProcedureNode*>(node.get());
+          if (procedure == nullptr) continue;
 
           target->registerMap->Reset();
-          ir::CreateReferenceMap(*target->registerMap, proc->Body()); // per routine, not global
+          ir::CreateReferenceMap(*target->registerMap, procedure->Body()); // per routine, not global
 
-          auto routine = CompileRoutine(context, *proc, target, source.diagnostics.diagnosticsList,
+          auto routine = CompileRoutine(context, *procedure, target, source.diagnostics.diagnosticsList,
                                         config.optimisations.IsEnabled(Optimisation::OptimiseDeadJumps));
           optimisations::OptimiseVirtualInstructions(routine.virtualInstructions, *target->registerMap,
                                                      config.optimisations.IsEnabled(Optimisation::RemoveRedundantMovs),

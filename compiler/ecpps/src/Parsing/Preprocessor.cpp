@@ -65,7 +65,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                                                                   const std::vector<std::string>& includeDirectories)
 {
      std::vector<ecpps::PreprocessingToken> tokens{};
-     Location location{1, 0, 0};
+     Location location{1, 0, 0, InternSourceFileName(fileName)};
      auto Advance = [&](auto& it)
      {
           const char c = *it;

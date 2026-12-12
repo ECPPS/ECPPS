@@ -141,8 +141,9 @@ namespace ecpps::ast
      {
      public:
           explicit ClassType(InternedString name, ClassKey key, const bool isConst, const bool isVolatile,
-                             Location source) // TODO: attributes
-              : Node(source), _name(name), _key(key), _isConst(isConst), _isVolatile(isVolatile)
+                             Location source, NodePointer declaredId = nullptr) // TODO: attributes
+              : Node(source), _declaredId(std::move(declaredId)), _name(name), _key(key), _isConst(isConst),
+                _isVolatile(isVolatile)
           {
           }
 
@@ -158,7 +159,12 @@ namespace ecpps::ast
                case ClassKey::Struct: keyStr = "struct "; break;
                case ClassKey::Union: keyStr = "union "; break;
                }
-               return std::string(indent * PrettyIndent, ' ') + cv + keyStr + std::string(this->_name.View());
+               return std::string(indent * PrettyIndent, ' ') + cv + keyStr +
+                      (this->_declaredId ? this->_declaredId->ToString(0) : std::string(this->_name.View()));
+          }
+          [[nodiscard]] const NodePointer& DeclaredId(void) const noexcept
+          {
+               return this->_declaredId;
           }
           [[nodiscard]] InternedString Value(void) const noexcept
           {
@@ -186,6 +192,7 @@ namespace ecpps::ast
           }
 
      private:
+          NodePointer _declaredId;
           InternedString _name;
           ClassKey _key;
           bool _isConst;
@@ -224,9 +231,10 @@ namespace ecpps::ast
      {
      public:
           explicit ClassDefNode(InternedString name, ClassKey key, std::vector<NodePointer> memberSpecifiers,
-                                const bool isConst, const bool isVolatile,
-                                Location source) // TODO: base classes, final & attributes
-              : ClassType(name, key, isConst, isVolatile, source), _memberSpecifiers(std::move(memberSpecifiers))
+                                const bool isConst, const bool isVolatile, Location source,
+                                NodePointer declaredId = nullptr) // TODO: base classes, final & attributes
+              : ClassType(name, key, isConst, isVolatile, source, std::move(declaredId)),
+                _memberSpecifiers(std::move(memberSpecifiers))
           {
           }
 

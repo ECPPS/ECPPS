@@ -313,27 +313,27 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
                variableType = GetTypeContext().Get(arrayRequest);
           }
 
-          bool duplicate = false;
+          bool isDuplicate = false;
           for (const auto& v : fscope.Locals())
           {
                if (v.Name() == varName)
                {
-                    duplicate = true;
+                    isDuplicate = true;
                     break;
                }
           }
-          if (!duplicate)
+          if (!isDuplicate)
           {
                for (const auto& p : fscope.parameters)
                {
                     if (p.name == varName)
                     {
-                         duplicate = true;
+                         isDuplicate = true;
                          break;
                     }
                }
           }
-          if (duplicate)
+          if (isDuplicate)
           {
                DiagnosticSink::Report(this->GetContext(),
                                       diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
