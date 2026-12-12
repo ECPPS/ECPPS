@@ -1,11 +1,11 @@
 #define CATCH_CONFIG_MAIN
+#include <Parsing/Preprocessor.h>
 #include <Shared/Error.h>
 
 #include <catch_amalgamated.hpp>
 
 #include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -247,6 +247,32 @@ namespace
           return output;
      }
 } // namespace
+
+TEST_CASE("Diagnostics show nested include sites", "[unit][diagnostics]")
+{
+     TemporarySourceFile leaf{"bad\n"};
+     TemporarySourceFile header{"\n#include \"" + leaf.Path().filename().string() + "\"\n"};
+     const auto contents = "\n\n#include \"" + header.Path().filename().string() + "\"\n";
+     TemporarySourceFile source{contents};
+     ecpps::StringPool pool{};
+     std::vector<ecpps::MacroReplacement> macros{};
+     const auto tokens = ecpps::Preprocessor{pool}.Parse(contents, macros, source.Path().string());
+     REQUIRE_FALSE(tokens.empty());
+     ecpps::diagnostics::DiagnosticsMessage diagnostic{
+          std::make_unique<ecpps::diagnostics::TypeError>("bad type", tokens.front().source)};
+     REQUIRE(diagnostic->SubDiagnostics().size() == 1);
+     const auto& headerNote = diagnostic->SubDiagnostics().front();
+     CHECK(headerNote->Level() == ecpps::diagnostics::DiagnosticsLevel::Information);
+     REQUIRE(headerNote->SubDiagnostics().size() == 1);
+     const auto& sourceNote = headerNote->SubDiagnostics().front();
+     CHECK(sourceNote->Level() == ecpps::diagnostics::DiagnosticsLevel::Information);
+     CHECK(sourceNote->SubDiagnostics().empty());
+
+     const auto output = StripAnsi(Render(source.Path(), diagnostic));
+     CHECK(output.contains(canonical(leaf.Path()).string() + ":1:1 error: bad type"));
+     CHECK(output.contains(canonical(header.Path()).string() + ":2:1 note: included in this file"));
+     CHECK(output.contains(source.Path().string() + ":3:1 note: included in this file"));
+}
 
 TEST_CASE("Diagnostics omit carets for shared source lines", "[unit][diagnostics]")
 {

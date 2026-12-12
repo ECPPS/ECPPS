@@ -32,6 +32,8 @@ namespace ecpps
           {
           }
      };
+
+     [[nodiscard]] const std::string* InternSourceFileName(std::string_view fileName, Location includedFrom);
 } // namespace ecpps
 
 namespace ecpps::diagnostics
@@ -69,12 +71,15 @@ namespace ecpps::diagnostics
 
      using DiagnosticsMessage = std::unique_ptr<IDiagnosticsBase>;
 
+     [[nodiscard]] DiagnosticsMessage MakeIncludeNote(Location source);
+
      template <DiagnosticsLevel TLevel> class DiagnosticsBase : public IDiagnosticsBase
      {
      public:
           explicit DiagnosticsBase(std::string name, std::string message, Location source)
               : _name(std::move(name)), _message(std::move(message)), _source(source)
           {
+               if (auto note = MakeIncludeNote(source)) this->SubDiagnostics().push_back(std::move(note));
           }
           [[nodiscard]] DiagnosticsLevel Level(void) const noexcept override
           {

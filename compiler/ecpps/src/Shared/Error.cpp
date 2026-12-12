@@ -5,6 +5,7 @@
 #include <mutex>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -477,6 +478,29 @@ namespace
           Continuation,
      };
 
+     struct SourceFiles
+     {
+          std::mutex mutex;
+          std::unordered_multimap<std::string, ecpps::Location> entries;
+     };
+
+     SourceFiles& GetSourceFiles(void)
+     {
+          static SourceFiles files{};
+          return files;
+     }
+
+     [[nodiscard]] ecpps::Location IncludedFrom(const std::string* fileName)
+     {
+          if (fileName == nullptr) return {};
+          auto& files = GetSourceFiles();
+          const std::scoped_lock lock{files.mutex};
+          const auto [first, last] = files.entries.equal_range(*fileName);
+          for (const auto& [name, parent] : std::ranges::subrange(first, last))
+               if (&name == fileName) return parent;
+          return {};
+     }
+
      void PrintDiagnosticNode(const ecpps::diagnostics::DiagnosticsMessage& diagnostic, const std::size_t depth,
                               const TreePath& path, const PrefixKind prefixKind, const bool isLastSibling,
                               RendererContext& context)
@@ -540,10 +564,22 @@ namespace
 
 const std::string* ecpps::InternSourceFileName(const std::string_view fileName)
 {
-     static std::mutex mutex;
-     static std::unordered_set<std::string> sourceFileNames{};
-     const std::scoped_lock lock{mutex};
-     return &*sourceFileNames.emplace(fileName).first;
+     return InternSourceFileName(fileName, {});
+}
+
+const std::string* ecpps::InternSourceFileName(const std::string_view fileName, const Location includedFrom)
+{
+     auto& files = GetSourceFiles();
+     const std::scoped_lock lock{files.mutex};
+     const std::string name{fileName};
+     const auto [first, last] = files.entries.equal_range(name);
+     for (const auto& [path, parent] : std::ranges::subrange(first, last))
+     {
+          if (parent.fileName == includedFrom.fileName && parent.line == includedFrom.line &&
+              parent.position == includedFrom.position)
+               return &path;
+     }
+     return &files.entries.emplace(name, includedFrom)->first;
 }
 
 ecpps::diagnostics::IDiagnosticsBase::~IDiagnosticsBase(void) = default;
@@ -576,6 +612,13 @@ std::string ecpps::diagnostics::UnresolvedSymbolError::Message(void) const noexc
 std::string ecpps::diagnostics::SyntaxError::Message(void) const noexcept
 {
      return this->_message;
+}
+
+ecpps::diagnostics::DiagnosticsMessage ecpps::diagnostics::MakeIncludeNote(const Location source)
+{
+     const auto parent = IncludedFrom(source.fileName);
+     if (parent.line == 0) return nullptr;
+     return std::make_unique<Information>("include", "included in this file", parent);
 }
 
 void ecpps::diagnostics::PrintDiagnostic(const std::string& fileName, const DiagnosticsMessage& diagnostic,
