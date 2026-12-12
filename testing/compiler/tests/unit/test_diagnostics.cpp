@@ -449,3 +449,22 @@ TEST_CASE("Diagnostics retain a location when source text is unavailable", "[uni
      CHECK((!(readable.contains("1| "))));
      CHECK((!(output.contains('^'))));
 }
+
+TEST_CASE("Diagnostics read source locations from included files", "[unit][diagnostics]")
+{
+     TemporarySourceFile mainSource{"main source\n"};
+     TemporarySourceFile headerSource{"utility header source\n"};
+     const auto* headerFileName = ecpps::InternSourceFileName(headerSource.Path().string());
+
+     auto error =
+          std::make_unique<ecpps::diagnostics::TypeError>("header error", ecpps::Location{1, 1, 1, headerFileName});
+     error->SubDiagnostics().push_back(std::make_unique<ecpps::diagnostics::Information>(
+          "instantiation", "required from main", ecpps::Location{1, 1, 1}));
+
+     const auto output = StripAnsi(Render(mainSource.Path(), ecpps::diagnostics::DiagnosticsMessage{std::move(error)}));
+
+     CHECK((output.contains(headerSource.Path().string() + ":1:1 error: header error")));
+     CHECK((output.contains("1| utility header source")));
+     CHECK((output.contains(mainSource.Path().string() + ":1:1 note: required from main")));
+     CHECK((output.contains("1| main source")));
+}

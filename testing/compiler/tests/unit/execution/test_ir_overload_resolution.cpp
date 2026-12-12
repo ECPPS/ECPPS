@@ -228,6 +228,212 @@ TEST_CASE("IR - No matching overload is a type error with candidate failures", "
      CHECK(ContainsMessage(diagnostic, "Expected 1 argument, got 2"));
 }
 
+TEST_CASE("IR - Reference binding failures explain why an overload cannot match", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes =
+          ParseTemplateSource(fixture, "struct X {};\n"
+                                       "template <class T> void forward(X&& __t) {}\n"
+                                       "template <class T, class U> void exchange(T&, U&& newValue)\n"
+                                       "{\n"
+                                       "     forward<U>(newValue);\n"
+                                       "}\n"
+                                       "int main() { X meow{}; X hehe{}; exchange(meow, hehe); return 0; }\n");
+     REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(ContainsMessage(diagnostic, "No matching overload for call to 'forward'"));
+     CHECK(diagnostic.Source().line == 5);
+     REQUIRE(diagnostic.SubDiagnostics().size() == 2);
+
+     const auto& candidate = *diagnostic.SubDiagnostics().front();
+     CHECK(candidate.Message().contains("Candidate: void forward(X&& __t)"));
+     CHECK(candidate.Source().line == 2);
+     REQUIRE(candidate.SubDiagnostics().size() == 1);
+     CHECK(candidate.SubDiagnostics().front()->Message().contains(
+          "Argument 1 is an lvalue and cannot bind to rvalue reference parameter '__t'"));
+     CHECK(candidate.SubDiagnostics().front()->Source().line == 5);
+
+     const auto& instantiation = *diagnostic.SubDiagnostics().back();
+     CHECK(instantiation.Message().contains("in instantiation of 'exchange<"));
+     CHECK(instantiation.Message().contains("X&>"));
+     CHECK(instantiation.Source().line == 7);
+}
+
+TEST_CASE("IR - No-match diagnostics explain a pointer temporary binding failure", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes =
+          ParseTemplateSource(fixture, "struct X {};\n"
+                                       "namespace std {\n"
+                                       "     template <class T, class U> void exchange(T& __object, U&& newValue) {}\n"
+                                       "}\n"
+                                       "int main() {\n"
+                                       "     X meow{};\n"
+                                       "     X hehe{};\n"
+                                       "     std::exchange(&meow, hehe);\n"
+                                       "     return 0;\n"
+                                       "}\n");
+     for (const auto& error : fixture.diagnostics.diagnosticsList)
+          UNSCOPED_INFO(error->Name() << ": " << error->Message());
+     REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CAPTURE(diagnostic.Name(), diagnostic.Message(), diagnostic.Source().line);
+     CHECK(ContainsMessage(diagnostic, "No matching overload for call to 'std::exchange'"));
+     CHECK(diagnostic.Source().line == 8);
+     REQUIRE(diagnostic.SubDiagnostics().size() == 1);
+
+     const auto& candidate = *diagnostic.SubDiagnostics().front();
+     CHECK(candidate.Source().line == 3);
+     REQUIRE(candidate.SubDiagnostics().size() == 1);
+     CHECK(candidate.SubDiagnostics().front()->Message().contains(
+          "Argument 1 is an rvalue and cannot bind to non-const lvalue reference parameter '__object'"));
+     CHECK(candidate.SubDiagnostics().front()->Source().line == 8);
+}
+
+TEST_CASE("IR - Failed class initialiser analysis reports an error only once", "[unit][ir][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(
+          fixture, "struct X\n"
+                   "{ int value;\n"
+                   "     X();\n"
+                   "     X(const X&);\n"
+                   "     X(X&&) noexcept;\n"
+                   "     X& operator=(const X&);\n"
+                   "     X& operator=(X&&) noexcept;\n"
+                   "     ~X();\n"
+                   "};\n"
+                   "namespace std\n"
+                   "{\n"
+                   "     template <typename T> constexpr T&& move(T& value) { return static_cast<T&&>(value); }\n"
+                   "     template <typename T> constexpr T&& forward(T& value) { return static_cast<T&&>(value); }\n"
+                   "     template <typename T, typename U> constexpr T exchange(T& object, U&& newValue) noexcept\n"
+                   "     {\n"
+                   "          T oldValue = +std::move(object);\n"
+                   "          object = std::forward<U>(newValue);\n"
+                   "          return oldValue;\n"
+                   "     }\n"
+                   "}\n"
+                   "void trigger(X& meow)\n"
+                   "{\n"
+                   "     std::exchange(meow, meow);\n"
+                   "}\n");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(diagnostic.Message().contains("Unresolved symbol X::operator+"));
+     CHECK(diagnostic.Source().line == 16);
+     REQUIRE(diagnostic.SubDiagnostics().size() == 1);
+     CHECK(diagnostic.SubDiagnostics().front()->Message().contains("in instantiation of 'std::exchange<X, X&>'"));
+     CHECK(diagnostic.SubDiagnostics().front()->Source().line == 23);
+}
+
+TEST_CASE("IR - A failed template statement suppresses cascading return diagnostics",
+          "[unit][ir][templates][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(
+          fixture, "struct X\n"
+                   "{\n"
+                   "     int value;\n"
+                   "     X();\n"
+                   "     X(const X&);\n"
+                   "     X(X&&) noexcept = delete;\n"
+                   "};\n"
+                   "namespace std\n"
+                   "{\n"
+                   "     template <typename T> constexpr T&& move(T& value) { return static_cast<T&&>(value); }\n"
+                   "     template <typename T> constexpr T exchange(T& object)\n"
+                   "     {\n"
+                   "          T oldValue = std::move(object);\n"
+                   "          return oldValue;\n"
+                   "     }\n"
+                   "}\n"
+                   "void trigger(X& object)\n"
+                   "{\n"
+                   "     std::exchange(object);\n"
+                   "}\n");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(diagnostic.Message() == "The selected constructor is deleted");
+     CHECK(diagnostic.Source().line == 13);
+     REQUIRE(diagnostic.SubDiagnostics().size() == 2);
+     CHECK(diagnostic.SubDiagnostics().back()->Message().contains("in instantiation of 'std::exchange<X>'"));
+     CHECK(diagnostic.SubDiagnostics().back()->Source().line == 19);
+}
+
+TEST_CASE("IR - Failed template statements report separate initialization and assignment errors",
+          "[unit][ir][templates][overload-resolution]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+               struct X
+               {
+                    X();
+                    X(const X&);
+                    X(X&&) noexcept = delete;
+                    X& operator=(const X&) = delete;
+                    X& operator=(X&&) noexcept;
+                    ~X();
+               };
+               namespace std
+               {
+                    template <typename T> constexpr T&& move(T& value)
+                    {
+                         return static_cast<T&&>(value);
+                    }
+                    template <typename T> constexpr T&& forward(T& value)
+                    {
+                         return static_cast<T&&>(value);
+                    }
+                    template <typename T, typename U> constexpr T exchange(T& object, U&& newValue)
+                    {
+                         T oldValue = std::move(object);
+                         object = std::forward<U>(newValue);
+                         return oldValue;
+                    }
+               }
+               int main()
+               {
+                    X meow{};
+                    X hehe{};
+                    std::exchange(meow, hehe);
+                    return 0;
+               }
+          )");
+
+     for (const auto& diagnostic : fixture.diagnostics.diagnosticsList)
+          UNSCOPED_INFO(diagnostic->Message() << " at line " << diagnostic->Source().line);
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 2);
+     CAPTURE(fixture.diagnostics.diagnosticsList[1]->Message());
+     CHECK(fixture.diagnostics.diagnosticsList[0]->Message().contains("constructor is deleted"));
+     CHECK(fixture.diagnostics.diagnosticsList[0]->Source().line == 23);
+     CHECK(fixture.diagnostics.diagnosticsList[1]->Message().contains("operator=(const X&)"));
+     CHECK(fixture.diagnostics.diagnosticsList[1]->Message().contains("is deleted"));
+     CHECK(fixture.diagnostics.diagnosticsList[1]->Source().line == 24);
+}
+
+TEST_CASE("IR - static_cast diagnostics explain discarded qualifiers and show the cast expression", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(
+          fixture, "void bind(const int& value)\n{\n     int&& result = static_cast<int&&>(value);\n}\n");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     const auto& diagnostic = *fixture.diagnostics.diagnosticsList.front();
+     CHECK(diagnostic.Message().contains("cannot bind source lvalue"));
+     CHECK(diagnostic.Message().contains("from 'const int' to 'int&&'"));
+     CHECK(diagnostic.Message().contains("discard const qualification"));
+     CHECK(diagnostic.Source().line == 3);
+     REQUIRE(diagnostic.SubDiagnostics().size() == 1);
+     CHECK(diagnostic.SubDiagnostics().front()->Message().contains("static_cast<int&&>(value)"));
+     CHECK(diagnostic.SubDiagnostics().front()->Source().line == 3);
+}
+
 TEST_CASE("IR - Missing function template is diagnosed", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
