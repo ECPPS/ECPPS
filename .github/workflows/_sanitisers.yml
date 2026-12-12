@@ -43,7 +43,7 @@ jobs:
           $env:ASAN_OPTIONS = "abort_on_error=1:detect_leaks=0"
           ctest `
             --preset Win64-MSVC-ASan-Debug `
-            --parallel 2 `
+            --parallel 4 `
             --output-on-failure
 
 
@@ -124,7 +124,7 @@ jobs:
         run: |
           ctest \
             --preset Linux-Clang-ASan-UBSan-Debug \
-            --parallel 2 \
+            --parallel 4 \
             --output-on-failure
 
 
@@ -173,5 +173,5 @@ jobs:
         run: |
           ctest \
             --preset Linux-GCC-ASan-UBSan-Debug \
-            --parallel 2 \
+            --parallel 4 \
             --output-on-failure

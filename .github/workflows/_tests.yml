@@ -39,7 +39,7 @@ jobs:
         run: |
           ctest `
             --preset Win64-MSVC-Debug `
-            --parallel 2 `
+            --parallel 4 `
             --output-on-failure
 
   coverage-report:
@@ -79,7 +79,7 @@ jobs:
         run: cmake --build --preset Linux-Clang-Coverage-Debug --parallel
 
       - name: Run unit tests
-        run: ctest --test-dir out/build/Linux-Clang-Coverage -C Debug -L unit --parallel 2 --output-on-failure
+        run: ctest --test-dir out/build/Linux-Clang-Coverage -C Debug -L unit --parallel 4 --output-on-failure
 
       - name: Generate coverage report
         run: |
