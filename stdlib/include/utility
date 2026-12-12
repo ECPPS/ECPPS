@@ -1,0 +1,8 @@
+namespace std
+{
+     template <typename _T> constexpr const _T& as_const(_T& __t) noexcept
+     {
+          return __t;
+     }
+     template <typename _T> constexpr const _T& as_const(const _T&&) = delete;
+} // namespace std
