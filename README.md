@@ -32,11 +32,13 @@ cmake --build --preset Win64-Clang-RelWithDebInfo
 > This will be replaced with ecpps-link in the near future
 
 ```bash
-(whatever linker) meow.o -o meow.a
+(whatever linker) meow.o -o meow
 ```
-(or meow.obj and meow.exe on Windows)
-### 4. Link your C++ program
-Run & enjoy!
+*(or meow.obj and meow.exe on Windows)*
+### 4. Run & enjoy!
+```bash
+./meow
+```
 
 ## Support
 
@@ -48,3 +50,30 @@ Planned:
 - ARM64/ARM32/x64-32 linux
 - AVR8
 - RISC-V
+
+## Architecture
+
+This project utilises layered/isolated passes, making it relatively easy for multiple contributors to work together, and for new targets to be added.
+
+The flow is roughly
+```mermaid
+flowchart TD
+     Start(compiler driver) --> collect[Collect Sources]
+     collect --> preprocess[Run the preprocessor on each source]
+     preprocess --> tokenise[Convert pp-tokens to tokens]
+     tokenise --> ast[Consume the tokens and create an AST]
+     ast --> IRPass
+
+     subgraph IRPass [IR Generation & Lowering Pass]
+         direction LR
+         hir[Convert AST to High-level IR] -.->|inline| lir[Lower IR]
+     end
+
+     IRPass --> iroptimise[Iterate via optimisation passes]
+     iroptimise --> vinst[Convert the ssa IR into virtual instructions]
+     iroptimise -->|iterate| iroptimise
+     vinst --> encoding[Encode the virtual instructions using the selected encoder]
+     encoding --> emitter[Emit bytecode from the encoded nodes]
+     emitter --> linker[Link the emitted code by the selected linker]
+     linker --> Finish([Program image])
+```
