@@ -18,7 +18,8 @@ namespace ecpps::abi::encoders::x8664
      {
           [[nodiscard]] std::span<const std::string_view> AbiMacroNames(void) const noexcept final
           {
-               static constexpr std::array macros{std::string_view{"_WIN64"}, std::string_view{"_M_X64"}};
+               static constexpr std::array macros =
+                    std::to_array({std::string_view{"_WIN64"}, std::string_view{"_M_X64"}});
                return macros;
           }
 
