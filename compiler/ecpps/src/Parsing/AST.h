@@ -971,6 +971,27 @@ namespace ecpps::ast
           NodePointer _node;
           bool _canBeTypeId;
      };
+     class StaticAssertNode final : public Node
+     {
+     public:
+          explicit StaticAssertNode(NodePointer condition, NodePointer message, Location source)
+              : Node(source), _condition(std::move(condition)), _message(std::move(message))
+          {
+          }
+          [[nodiscard]] const NodePointer& Condition(void) const noexcept
+          {
+               return this->_condition;
+          }
+          [[nodiscard]] const NodePointer& Message(void) const noexcept
+          {
+               return this->_message;
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
+
+     private:
+          NodePointer _condition;
+          NodePointer _message;
+     };
 
      class InitialiserListNode final : public Node
      {
@@ -1173,6 +1194,7 @@ namespace ecpps::ast
           NodePointer ParseFunctionDefinition(ASTContext& context);
           NodePointer ParseMemberSpecification(ASTContext& context);
           NodePointer ParseMemberDeclaration(ASTContext& context);
+          NodePointer ParseStaticAssertDeclaration(ASTContext& context);
           bool IsDeclarationStart(ASTContext& context);
 
           NodePointer ParseInitialiserClause(ASTContext& context);

@@ -16,6 +16,7 @@
 #include "Machine/ABI.h"
 #include "Parsing/ASTContext.h"
 #include "Parsing/Tokeniser.h"
+#include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
 
 ecpps::ast::Node::~Node(void) = default;
@@ -426,6 +427,8 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
           }
           else if (keyword == "using")
                return ParseUsingDeclaration(context);
+          else if (keyword == "static_assert")
+               return ParseStaticAssertDeclaration(context);
      }
 
      return ParseSimpleDeclaration(context);
@@ -493,7 +496,7 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
      {
           const auto& keyword = std::get<InternedString>(Peek().value);
 
-          if (keyword == "using" || keyword == "namespace")
+          if (keyword == "using" || keyword == "namespace" || keyword == "static_assert")
           {
                return ParseBlockDeclaration(context);
           }
@@ -1001,7 +1004,6 @@ NodePointer ecpps::ast::AST::ParseMemberDeclaration(ASTContext& context)
      function-definition
      [*] using-declaration
      [*] using-enum-declaration
-     static_assert-declaration
      template-declaration
      explicit-specialization
      deduction-guide
@@ -1024,6 +1026,7 @@ NodePointer ecpps::ast::AST::ParseMemberDeclaration(ASTContext& context)
                }
                return ParseBlockDeclaration(context);
           }
+          if (keyword == "static_assert") return ParseStaticAssertDeclaration(context);
      }
 
      auto source = Peek().location;
@@ -1076,7 +1079,7 @@ bool ecpps::ast::AST::IsDeclarationStart([[maybe_unused]] ASTContext& context)
      {
           const auto& kw = std::get<InternedString>(Peek(i).value);
           if (std::ranges::contains(SimpleTypes, kw.View()) || kw == "struct" || kw == "class" || kw == "union" ||
-              kw == "typedef" || kw == "using" || kw == "namespace")
+              kw == "typedef" || kw == "using" || kw == "namespace" || kw == "static_assert")
                return true;
           if (kw == "typename") return true;
           if (kw != "const" && kw != "volatile" && kw != "extern" && kw != "static" && kw != "inline" &&
@@ -3599,4 +3602,49 @@ void ecpps::ast::AST::ParseBodyOrStatement(ASTContext& context, std::vector<Node
           return;
      }
      if (auto statement = ParseStatement(context); statement != nullptr) body.push_back(std::move(statement));
+}
+
+NodePointer ecpps::ast::AST::ParseStaticAssertDeclaration(ASTContext& context)
+{
+     auto source = Peek().location;
+     if (!Match(TokenType::Keyword) || Peek(-1).AsKeyword() != "static_assert")
+          throw TracedException("Expected a static_assert-declaration");
+
+     if (!Match(TokenType::LeftParenthesis))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("expected (", Peek().location));
+          return nullptr;
+     }
+     auto condition = ParseConditionalExpression(context);
+     NodePointer message = nullptr;
+     if (Peek().type == TokenType::Operator && Peek().AsOperator() == ",")
+     {
+          Advance();
+          // TODO: C++ed8 expression
+          if (Peek().type == TokenType::Literal && std::holds_alternative<StringLiteral>(Peek().value))
+          {
+               message = std::unique_ptr<StringLiteralNode, ecpps::ast::ASTDeleter>(
+                    new (context) StringLiteralNode(std::get<StringLiteral>(Peek().value).value, Peek().location));
+               Advance();
+          }
+          else
+               this->_diagnostics.get().diagnosticsList.push_back(
+                    std::make_unique<diagnostics::SyntaxError>("expected a string-lteral", Peek().location));
+     }
+     if (!Match(TokenType::RightParenthesis))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("expected )", Peek().location));
+          return nullptr;
+     }
+     source.endPosition = Peek().location.endPosition;
+     if (!Match(TokenType::SemiColon))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "expected ';' after a static_assert-declaration", Peek().location));
+          return nullptr;
+     }
+     return std::unique_ptr<StaticAssertNode, ecpps::ast::ASTDeleter>(
+          new (context) StaticAssertNode(std::move(condition), std::move(message), source));
 }
