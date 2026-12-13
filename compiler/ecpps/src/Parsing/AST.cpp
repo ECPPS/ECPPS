@@ -745,9 +745,50 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                          Advance();
                          continue;
                     }
+                    break;
                }
 
-               auto base = ParseIdExpression(context);
+               NodePointer base = nullptr;
+               if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "typename")
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "expected a valid class-or-decltype in base-specifier", Peek().location));
+               }
+               else
+               {
+                    base = ParseIdExpression(context);
+               }
+               if (base == nullptr)
+               {
+                    while (!AtEnd() && Peek().type != TokenType::LeftBrace && Peek().type != TokenType::SemiColon &&
+                           (Peek().type != TokenType::Operator || Peek().AsOperator() != ","))
+                    {
+                         Advance();
+                    }
+                    if (Peek().type == TokenType::Operator && Peek().AsOperator() == ",")
+                    {
+                         Advance();
+                         continue;
+                    }
+                    break;
+               }
+               if (!AtEnd() && Peek().type != TokenType::LeftBrace && Peek().type != TokenType::SemiColon &&
+                   (Peek().type != TokenType::Operator || Peek().AsOperator() != ","))
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Expected ',' or '{' after base-specifier", Peek().location));
+                    while (!AtEnd() && Peek().type != TokenType::LeftBrace && Peek().type != TokenType::SemiColon &&
+                           (Peek().type != TokenType::Operator || Peek().AsOperator() != ","))
+                    {
+                         Advance();
+                    }
+                    if (Peek().type == TokenType::Operator && Peek().AsOperator() == ",")
+                    {
+                         Advance();
+                         continue;
+                    }
+                    break;
+               }
                bases.emplace_back(accessSpecifier, std::move(base), isVirtual);
                if (Peek().type != TokenType::Operator || Peek().AsOperator() != ",") break;
                Advance(); // ,

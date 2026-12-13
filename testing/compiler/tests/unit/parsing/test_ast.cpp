@@ -702,6 +702,47 @@ TEST_CASE("AST - Class base clauses are rejected on declarations", "[unit][parsi
      CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "base classes can only appear on definitions");
 }
 
+TEST_CASE("AST - typename base specifiers diagnose and reach following declarations", "[unit][parsing][ast][classes]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> tokens{Keyword("struct"),
+                                      Identifier("Cat"),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Punctuation(ecpps::TokenType::RightBrace),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Keyword("struct"),
+                                      Identifier("Base"),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Punctuation(ecpps::TokenType::RightBrace),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Keyword("struct"),
+                                      Identifier("Derived"),
+                                      Punctuation(ecpps::TokenType::Colon),
+                                      Keyword("typename"),
+                                      Identifier("templat"),
+                                      Operator("<"),
+                                      Identifier("id"),
+                                      Operator(">"),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Punctuation(ecpps::TokenType::RightBrace),
+                                      Punctuation(ecpps::TokenType::SemiColon),
+                                      Keyword("struct"),
+                                      Identifier("After"),
+                                      Punctuation(ecpps::TokenType::LeftBrace),
+                                      Punctuation(ecpps::TokenType::RightBrace),
+                                      Punctuation(ecpps::TokenType::SemiColon)};
+     const auto nodes = fixture.Parse(std::move(tokens));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+           "expected a valid class-or-decltype in base-specifier");
+     REQUIRE(nodes.size() == 4);
+     const auto* derived = dynamic_cast<const ecpps::ast::ClassDefNode*>(nodes[2].get());
+     REQUIRE(derived != nullptr);
+     CHECK(derived->Bases().empty());
+     CHECK(nodes.back()->ToString(0).contains("struct After"));
+}
+
 TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast][classes]")
 {
      SECTION("Two access specifiers")
