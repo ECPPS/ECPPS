@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 #include "../Execution/Entities.h"
 #include "RuntimeAssert.h"
 
@@ -312,6 +313,15 @@ namespace ecpps::typeSystem
           Volatile = 1u << 1u,
           ConstVolatile = Const | Volatile,
      };
+
+     struct QualificationDecomposition
+     {
+          std::vector<NonowningTypePointer> pointerAndArrayTypes{};
+          std::vector<Qualifiers> qualifiers{};
+          NonowningTypePointer unqualifiedType{};
+     };
+
+     [[nodiscard]] std::vector<QualificationDecomposition> QualificationDecompositions(NonowningTypePointer type);
 
      class QualifiedType : public TypeBase
      {

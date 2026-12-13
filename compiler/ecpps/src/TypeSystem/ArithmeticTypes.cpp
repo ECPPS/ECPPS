@@ -349,7 +349,7 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
           const auto* elementType = otherArray->ElementType();
           runtime_assert(otherArray != nullptr, "Invalid array type");
 
-          if (!IsReferenceCompatible(elementType, this->BaseType())) return ConversionSequence{std::nullopt};
+          if (!IsReferenceCompatible(this->BaseType(), elementType)) return ConversionSequence{std::nullopt};
           return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::ArrayToPointer}};
      }
      if (const auto* functionType = other == nullptr ? nullptr : other->CastTo<FunctionType>(); functionType != nullptr)
@@ -397,7 +397,7 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
 
      if (this->_baseType == otherPointer->_baseType)
           return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
-     if (!IsReferenceCompatible(otherPointer->_baseType, this->_baseType)) return ConversionSequence{std::nullopt};
+     if (!IsReferenceCompatible(this->_baseType, otherPointer->_baseType)) return ConversionSequence{std::nullopt};
      return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::QualifierConversion}};
 }
 
@@ -431,8 +431,9 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::ReferenceType::CompareT
      if (other == nullptr) return ConversionSequence{std::nullopt};
      if (const auto* reference = other->CastTo<ReferenceType>()) other = reference->BaseType();
 
-     if (IsReferenceRelated(this->_baseType, other) && !IsReferenceCompatible(other, this->_baseType))
-          return ConversionSequence{std::nullopt};
+     const bool isRelatedButIncompatible =
+          IsReferenceRelated(this->_baseType, other) && !IsReferenceCompatible(this->_baseType, other);
+     if (isRelatedButIncompatible) return ConversionSequence{std::nullopt};
      if ((IsClass(this->_baseType) || IsClass(other)) && !IsReferenceRelated(this->_baseType, other))
           return ConversionSequence{std::nullopt};
 

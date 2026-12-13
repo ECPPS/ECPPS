@@ -3564,7 +3564,7 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
           if (isReferenceRelated && castsAwayQualifiers) return std::unexpected(CastFailure::CastsAwayQualifiers);
           if (isReferenceRelated)
           {
-               if (!typeSystem::IsReferenceCompatible(operand->Type(), referencee))
+               if (!typeSystem::IsReferenceCompatible(referencee, operand->Type()))
                     return std::unexpected(CastFailure::Invalid);
                const auto wasConstexpr = operand->IsConstantExpression();
                if (toReference->GetKind() == typeSystem::ReferenceType::Kind::LValue && operand->IsLValue())

@@ -21,8 +21,8 @@ TEST_CASE("Type Comparison - Similarity and qualification conversions", "[typesy
      const ArrayType qualifiedArray{2, &qualified};
      const ArrayType larger{3, &qualified};
      CHECK(IsSimilar(&array, &qualifiedArray));
-     CHECK(IsReferenceCompatible(&array, &qualifiedArray));
-     CHECK_FALSE(IsReferenceCompatible(&qualifiedArray, &array));
+     CHECK(IsReferenceCompatible(&qualifiedArray, &array));
+     CHECK_FALSE(IsReferenceCompatible(&array, &qualifiedArray));
      CHECK_FALSE(IsSimilar(&array, &larger));
      CHECK_FALSE(IsSimilar(&kitten, &signedChar));
      CHECK_FALSE(IsReferenceRelated(&signedChar, &kitten));

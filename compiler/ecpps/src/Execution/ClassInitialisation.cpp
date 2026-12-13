@@ -1383,7 +1383,7 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::BindReferenceExpressio
      const auto* targetQualified = referenceType->BaseType()->CastTo<typeSystem::QualifiedType>();
      const bool sameUnqualified = typeSystem::IsReferenceRelated(referenceType->BaseType(), referent->Type());
      const bool isIncompatible =
-          sameUnqualified && !typeSystem::IsReferenceCompatible(referent->Type(), referenceType->BaseType());
+          sameUnqualified && !typeSystem::IsReferenceCompatible(referenceType->BaseType(), referent->Type());
      const bool lvalueReference = referenceType->GetKind() == typeSystem::ReferenceType::Kind::LValue;
      const auto classConversionCost = !sameUnqualified && typeSystem::IsClass(referenceType->BaseType())
                                            ? ConstructorArgumentCost(referenceType->BaseType(), referent)
@@ -1858,7 +1858,7 @@ std::optional<std::size_t> ecpps::ir::IR::ConstructorArgumentCost(typeSystem::No
           const auto* target = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
           const auto* sourceType = argument->Type()->CastTo<typeSystem::QualifiedType>();
           const bool isReferenceRelated = typeSystem::IsReferenceRelated(reference->BaseType(), argument->Type());
-          if (isReferenceRelated && !typeSystem::IsReferenceCompatible(argument->Type(), reference->BaseType()))
+          if (isReferenceRelated && !typeSystem::IsReferenceCompatible(reference->BaseType(), argument->Type()))
                return std::nullopt;
 
           const bool isLvalueReference = reference->GetKind() == typeSystem::ReferenceType::Kind::LValue;

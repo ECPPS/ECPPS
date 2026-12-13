@@ -1,8 +1,49 @@
 #include "TypeBase.h"
 #include <memory>
+#include <ranges>
 #include "ArithmeticTypes.h"
 #include "ClassType.h"
 #include "CompoundTypes.h"
+
+std::vector<ecpps::typeSystem::QualificationDecomposition> ecpps::typeSystem::QualificationDecompositions(
+     NonowningTypePointer type)
+{
+     std::vector<QualificationDecomposition> decompositions{};
+     if (type == nullptr) return decompositions;
+
+     QualificationDecomposition decomposition{};
+     const auto* current = type;
+     const auto* qualified = current->CastTo<QualifiedType>();
+     decomposition.qualifiers.push_back(qualified != nullptr ? qualified->qualifiers() : Qualifiers::None);
+     decomposition.unqualifiedType = current;
+     decompositions.push_back(decomposition);
+
+     while (true)
+     {
+          if (const auto* pointer = current->CastTo<PointerType>())
+          {
+               decomposition.pointerAndArrayTypes.push_back(current);
+               current = pointer->BaseType();
+               qualified = current->CastTo<QualifiedType>();
+               decomposition.qualifiers.push_back(qualified != nullptr ? qualified->qualifiers() : Qualifiers::None);
+          }
+          else if (const auto* array = current->CastTo<ArrayType>())
+          {
+               decomposition.pointerAndArrayTypes.push_back(current);
+               current = array->ElementType();
+               qualified = current->CastTo<QualifiedType>();
+               const auto qualifiers = qualified != nullptr ? qualified->qualifiers() : Qualifiers::None;
+               decomposition.qualifiers.back() = qualifiers;
+               decomposition.qualifiers.push_back(qualifiers);
+          }
+          else
+               break;
+
+          decomposition.unqualifiedType = current;
+          decompositions.push_back(decomposition);
+     }
+     return decompositions;
+}
 
 template <>
 bool ecpps::typeSystem::TypeRelationshipChecker<ecpps::typeSystem::TypeRelationship::Similar>::operator()(
@@ -55,47 +96,54 @@ bool ecpps::typeSystem::TypeRelationshipChecker<ecpps::typeSystem::TypeRelations
 
 template <>
 bool ecpps::typeSystem::TypeRelationshipChecker<ecpps::typeSystem::TypeRelationship::ReferenceCompatible>::operator()(
-     NonowningTypePointer from, NonowningTypePointer to) noexcept
+     NonowningTypePointer left, NonowningTypePointer right) noexcept
 {
-     if (!IsSimilar(from, to)) return false;
+     const auto targetDecompositions = QualificationDecompositions(left);
+     const auto sourceDecompositions = QualificationDecompositions(right);
+     if (targetDecompositions.empty() || targetDecompositions.size() != sourceDecompositions.size()) return false;
 
-     bool isConstPath = true;
-     while (to != from)
-     {
-          if (const auto* array = to->CastTo<ArrayType>())
-          {
-               to = array->ElementType();
-               from = from->CastTo<ArrayType>()->ElementType();
-               continue;
-          }
+     const auto& target = targetDecompositions.back();
+     const auto& source = sourceDecompositions.back();
+     if (target.pointerAndArrayTypes.size() != source.pointerAndArrayTypes.size() ||
+         !IsSimilar(target.unqualifiedType, source.unqualifiedType))
+          return false;
 
-          const auto* target = to->CastTo<QualifiedType>();
-          const auto* source = from->CastTo<QualifiedType>();
+     const bool sameDecomposition =
+          std::ranges::all_of(std::views::zip(target.pointerAndArrayTypes, source.pointerAndArrayTypes),
+                              [](const auto& component)
+                              {
+                                   const NonowningTypePointer targetType = std::get<0>(component);
+                                   const NonowningTypePointer sourceType = std::get<1>(component);
+                                   const auto* targetPointer = targetType->CastTo<PointerType>();
+                                   const auto* sourcePointer = sourceType->CastTo<PointerType>();
+                                   if ((targetPointer == nullptr) != (sourcePointer == nullptr)) return false;
+                                   if (targetPointer != nullptr) return true;
+                                   return targetType->CastTo<ArrayType>()->ElementCount() ==
+                                          sourceType->CastTo<ArrayType>()->ElementCount();
+                              });
+     if (!sameDecomposition) return false;
 
-          if (target == nullptr || source == nullptr) return false;
-
-          if (target->qualifiers() != source->qualifiers())
-          {
-               if (!isConstPath || (source->IsConst() && !target->IsConst()) ||
-                   (source->IsVolatile() && !target->IsVolatile()))
-                    return false;
-          }
-          const auto* pointer = to->CastTo<PointerType>();
-          if (pointer == nullptr) break;
-
-          isConstPath = isConstPath && target->IsConst();
-          to = pointer->BaseType();
-          from = from->CastTo<PointerType>()->BaseType();
-     }
-     return true;
+     return std::ranges::all_of(std::views::iota(0uz, target.qualifiers.size()),
+                                [&target, &source](const std::size_t index)
+                                {
+                                     const auto sourceQualifiers = std::to_underlying(source.qualifiers[index]);
+                                     const auto targetQualifiers = std::to_underlying(target.qualifiers[index]);
+                                     if ((sourceQualifiers & targetQualifiers) != sourceQualifiers) return false;
+                                     if (index == 0 || sourceQualifiers == targetQualifiers) return true;
+                                     return std::ranges::all_of(
+                                          std::views::iota(0uz, index),
+                                          [&target](const std::size_t inner)
+                                          {
+                                               return (std::to_underlying(target.qualifiers[inner]) &
+                                                       std::to_underlying(Qualifiers::Const)) != 0;
+                                          });
+                                });
 }
 
 ecpps::typeSystem::NonowningTypePointer ecpps::typeSystem::VoidType::CommonWith(
      typeSystem::NonowningTypePointer other) const
 {
-     {
-          return IsIncomplete(other) ? ecpps::typeSystem::g_void.get() : nullptr;
-     }
+     return IsIncomplete(other) ? ecpps::typeSystem::g_void.get() : nullptr;
 }
 
 bool ecpps::typeSystem::VoidType::operator==(const typeSystem::NonowningTypePointer other) const noexcept
