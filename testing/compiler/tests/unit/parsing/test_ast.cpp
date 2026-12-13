@@ -658,6 +658,79 @@ TEST_CASE("AST - In-class function templates wrap member declarations", "[unit][
      }
 }
 
+TEST_CASE("AST - Class definitions retain base specifiers", "[unit][parsing][ast][classes]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(R"(
+          struct Cat {};
+          struct Dog {};
+          struct Mouse {};
+          struct Kitten : public Cat, private virtual Dog, virtual protected Mouse {};
+     )",
+                                            macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 4);
+     const auto* kitten = dynamic_cast<const ClassDefNode*>(nodes.back().get());
+     REQUIRE(kitten != nullptr);
+     REQUIRE(kitten->Bases().size() == 3);
+     CHECK(kitten->Bases()[0].access == AccessSpecifier::Public);
+     CHECK_FALSE(kitten->Bases()[0].isVirtual);
+     CHECK(kitten->Bases()[0].node->ToString(0) == "Cat");
+     CHECK(kitten->Bases()[1].access == AccessSpecifier::Private);
+     CHECK(kitten->Bases()[1].isVirtual);
+     CHECK(kitten->Bases()[1].node->ToString(0) == "Dog");
+     CHECK(kitten->Bases()[2].access == AccessSpecifier::Protected);
+     CHECK(kitten->Bases()[2].isVirtual);
+     CHECK(kitten->Bases()[2].node->ToString(0) == "Mouse");
+}
+
+TEST_CASE("AST - Class base clauses are rejected on declarations", "[unit][parsing][ast][classes]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse("struct Cat {}; struct Kitten : Cat;", macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     CHECK(nodes.size() == 2);
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "base classes can only appear on definitions");
+}
+
+TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast][classes]")
+{
+     SECTION("Two access specifiers")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.allocator};
+          const auto tokens = preprocessor.Parse("struct Cat {}; struct Kitten : public private Cat {};", macros, "");
+          static_cast<void>(fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator)));
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+          CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+                "cannot set more than 1 access specifier per base");
+     }
+
+     SECTION("Two virtual specifiers")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.allocator};
+          const auto tokens = preprocessor.Parse("struct Cat {}; struct Kitten : virtual virtual Cat {};", macros, "");
+          static_cast<void>(fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator)));
+
+          REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+          CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+                "virtual can appear only once in a base-specifier");
+     }
+}
+
 TEST_CASE("AST - Specialisation declarations retain their heads and declared ids", "[unit][parsing][ast][templates]")
 {
      using namespace ecpps::ast;
