@@ -9,6 +9,7 @@
 #include "CodeGeneration/AbstractNodes.h"
 #include "Machine/Encoders/Backends/x86_64/Core/encoder.h"
 #include "RuntimeAssert.h"
+#include "Shared/Diagnostics.h"
 
 namespace ecpps::abi::encoders::x8664
 {
@@ -28,6 +29,8 @@ namespace ecpps::abi::encoders::x8664
           {
                const auto colour = allocator.ColourOf(from);
                runtime_assert(colour.has_value(), "Cannot take over a register that holds no physical colour");
+               if (!colour.has_value())
+                    throw TracedException("Cannot take over a register that holds no physical colour");
 
                const auto owner = NextScratchOwner();
                allocator.Reassign(from, owner);
