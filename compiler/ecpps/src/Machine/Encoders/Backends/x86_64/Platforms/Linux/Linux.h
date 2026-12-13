@@ -1,17 +1,26 @@
 #pragma once
 
+#include <array>
 #include <format>
+#include <string_view>
 #include <utility>
 #include "Machine/Encoders/API/Platform.h"
 #include "Machine/Encoders/API/SDK.h"
+#include "Machine/Encoders/Backends/Shared/Linux.h"
 #include "Machine/Encoders/Backends/x86_64/Core/encoder.h"
 #include "Shared/Diagnostics.h"
 
 namespace ecpps::abi::encoders::x8664
 {
-     struct LinuxPlatform : api::PlatformBase
+     struct LinuxPlatform : shared::LinuxPlatformBase
      {
-          explicit LinuxPlatform(api::SDKBase* currentSdk) : PlatformBase(currentSdk)
+          [[nodiscard]] std::span<const std::string_view> AbiMacroNames(void) const noexcept final
+          {
+               static constexpr std::array macros = std::to_array({std::string_view{"__x86_64__"}});
+               return macros;
+          }
+
+          explicit LinuxPlatform(api::SDKBase* currentSdk) : LinuxPlatformBase(currentSdk)
           {
           }
           [[nodiscard]] std::size_t IntegerParameterRegisterCount(void) const noexcept final

@@ -781,17 +781,6 @@ namespace
                if (config.outputImage.empty()) config.outputImage = "out";
                break;
           }
-
-          switch (config.target.platform)
-          {
-          case ecpps::abi::encoding::Platform::Windows:
-               config.predefinedMacros.emplace_back("_WIN32", std::nullopt, "", false);
-               break;
-          case ecpps::abi::encoding::Platform::Linux:
-               config.predefinedMacros.emplace_back("__linux__", std::nullopt, "", false);
-               break;
-          default: break;
-          }
      }
 
      void ValidateConfig(const ecpps::CompilerConfig& config)

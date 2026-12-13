@@ -491,6 +491,7 @@ namespace ecpps::abi::encoders::x8664
           [[nodiscard]] std::vector<ir::abstract::Instruction> Encode(
                const std::vector<ir::abstract::VirtualInstruction>& input) final;
           [[nodiscard]] std::string Stringify(const ir::abstract::Instruction& instruction) const final;
+          [[nodiscard]] std::vector<std::string_view> PredefinedMacroNames(void) const final;
 
           void Finalise(std::vector<ir::abstract::Instruction>& instructions) final;
 
