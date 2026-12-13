@@ -760,6 +760,15 @@ int main(int argc, char* argv[])
                return -1;
           }
 
+          const auto macroNames = target.encoder->PredefinedMacroNames();
+          const auto macros =
+               macroNames | std::views::transform(
+                                 [](const std::string_view name)
+                                 {
+                                      return MacroReplacement{std::string{name}, std::nullopt, "", false};
+                                 });
+          ecpps::detail::AppendRange(config.predefinedMacros, macros);
+
           target.encoder->ApplyOptimisations(config.optimisations);
           target.platform->PrepareABI();
           ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));

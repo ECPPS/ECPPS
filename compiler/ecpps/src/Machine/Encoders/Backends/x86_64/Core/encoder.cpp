@@ -1,8 +1,10 @@
 #include "encoder.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <new>
 #include <optional>
 #include <ranges>
@@ -18,6 +20,17 @@
 #include "Shared/Diagnostics.h"
 
 [[nodiscard]] static std::string FormatRegister(ecpps::abi::encoders::x8664::RegisterIndex index);
+
+std::vector<std::string_view> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::PredefinedMacroNames(
+     void) const
+{
+     const std::array layers{this->_target->platform->PlatformMacroNames(), this->_target->platform->AbiMacroNames()};
+     const auto macroNames = layers | std::views::join;
+
+     std::vector<std::string_view> result;
+     std::ranges::copy(macroNames, std::back_inserter(result));
+     return result;
+}
 
 extern template std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::
      X8664VirtualInstructionEncoder::EncoderImplementation<ecpps::ir::abstract::VirtualInstructionType::Copy>(

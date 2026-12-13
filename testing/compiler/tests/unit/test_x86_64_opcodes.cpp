@@ -28,6 +28,31 @@ static bool AreEqual(const std::vector<std::byte>& a, const std::vector<std::byt
 
 namespace x8664 = ecpps::codegen::x86_64;
 
+TEST_CASE("x86-64 encoder exposes platform and ABI predefined macros", "[codegen][x86_64][abi]")
+{
+     using ecpps::abi::encoders::x8664::LinuxPlatform;
+     using ecpps::abi::encoders::x8664::WindowsPlatform;
+     using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
+
+     SECTION("Linux uses the GNU x86-64 architecture macro")
+     {
+          ecpps::abi::api::Target target{};
+          target.platform = std::make_unique<LinuxPlatform>(nullptr);
+          X8664VirtualInstructionEncoder encoder{target};
+
+          CHECK(encoder.PredefinedMacroNames() == std::vector<std::string_view>{"__linux__", "__x86_64__"});
+     }
+
+     SECTION("Windows adds its 64-bit and Microsoft x64 macros")
+     {
+          ecpps::abi::api::Target target{};
+          target.platform = std::make_unique<WindowsPlatform>(nullptr);
+          X8664VirtualInstructionEncoder encoder{target};
+
+          CHECK(encoder.PredefinedMacroNames() == std::vector<std::string_view>{"_WIN32", "_WIN64", "_M_X64"});
+     }
+}
+
 TEST_CASE("x86-64 Opcodes - Signed multiplication", "[codegen][x86_64][opcodes]")
 {
      SECTION("imul r32, [mem]")

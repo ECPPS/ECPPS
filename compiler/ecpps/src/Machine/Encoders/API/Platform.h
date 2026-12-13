@@ -2,8 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <string_view>
 #include <vector>
 #include "Machine/Encoders/API/SDK.h"
+
 namespace ecpps::abi::api
 {
      enum struct ExtensionRuling : std::uint8_t
@@ -72,6 +75,9 @@ namespace ecpps::abi::api
           {
           }
           virtual ~PlatformBase(void) = default;
+
+          [[nodiscard]] virtual std::span<const std::string_view> PlatformMacroNames(void) const noexcept = 0;
+          [[nodiscard]] virtual std::span<const std::string_view> AbiMacroNames(void) const noexcept = 0;
 
           [[nodiscard]] virtual std::uint8_t IntegerReturnRegisterIndex(void) const noexcept
           {
