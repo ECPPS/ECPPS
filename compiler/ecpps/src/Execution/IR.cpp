@@ -246,10 +246,12 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
                                                           const std::size_t qualifierStart)
 {
      auto* currentScope = initialScope;
-     for (std::size_t index : std::views::iota(qualifierStart, path.size() - 1))
+     for (const auto& node :
+          path | std::views::drop(qualifierStart) | std::views::take(path.size() - 1uz - qualifierStart))
      {
-          const auto* qualifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(path[index].get());
+          const auto* qualifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(node.get());
           if (qualifier == nullptr) return nullptr;
+
           const auto* namespaceScope = dynamic_cast<const ecpps::ir::NamespaceScope*>(currentScope);
           if (namespaceScope == nullptr) return nullptr;
 
@@ -261,7 +263,9 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
                     nestedNamespace = candidate.get();
                     break;
                }
+
           if (nestedNamespace == nullptr) return nullptr;
+
           currentScope = nestedNamespace;
      }
      return currentScope;
