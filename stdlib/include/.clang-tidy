@@ -1,7 +1,9 @@
 InheritParentConfig: true
 
 Checks: >
-  -bugprone-std-namespace-modification
+  -bugprone-std-namespace-modification,
+  -cppcoreguidelines-avoid-c-arrays,
+  -modernize-avoid-c-arrays
 
 CheckOptions:
   # Identifier naming rules
