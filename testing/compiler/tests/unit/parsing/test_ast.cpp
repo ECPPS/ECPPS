@@ -157,6 +157,41 @@ TEST_CASE("AST - Function definition preserves its signature and return expressi
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("AST - static_assert-declaration parses condition and optional message", "[unit][parsing][ast]")
+{
+     SECTION("condition only")
+     {
+          Fixture fixture{};
+          auto nodes = fixture.Parse({Keyword("static_assert"), Punctuation(ecpps::TokenType::LeftParenthesis),
+                                      Integer(1), Punctuation(ecpps::TokenType::RightParenthesis),
+                                      Punctuation(ecpps::TokenType::SemiColon)});
+
+          REQUIRE(nodes.size() == 1);
+          const auto* declaration = dynamic_cast<const ecpps::ast::StaticAssertNode*>(nodes.front().get());
+          REQUIRE(declaration != nullptr);
+          CHECK(declaration->Condition() != nullptr);
+          CHECK(declaration->Message() == nullptr);
+          CHECK(fixture.diagnostics.diagnosticsList.empty());
+     }
+
+     SECTION("condition and message")
+     {
+          Fixture fixture{};
+          auto nodes = fixture.Parse(
+               {Keyword("static_assert"), Punctuation(ecpps::TokenType::LeftParenthesis), Integer(1), Operator(","),
+                ecpps::Token{ecpps::TokenType::Literal, ecpps::StringLiteral{TestStringPool().Intern("message")},
+                             Source},
+                Punctuation(ecpps::TokenType::RightParenthesis), Punctuation(ecpps::TokenType::SemiColon)});
+
+          REQUIRE(nodes.size() == 1);
+          const auto* declaration = dynamic_cast<const ecpps::ast::StaticAssertNode*>(nodes.front().get());
+          REQUIRE(declaration != nullptr);
+          CHECK(declaration->Condition() != nullptr);
+          CHECK(declaration->Message() != nullptr);
+          CHECK(fixture.diagnostics.diagnosticsList.empty());
+     }
+}
+
 TEST_CASE("AST - Operator function ids map to their operators", "[unit][parsing][ast]")
 {
      const std::vector<std::pair<std::string, ecpps::ast::Operator>> operators{
