@@ -2874,8 +2874,7 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           std::vector<std::shared_ptr<FunctionScope>> argumentTargetCandidates{};
           if (instantiatedFunction != nullptr) argumentTargetCandidates.push_back(instantiatedFunction);
           else
-               for (const auto& function : scope->functions)
-                    if (function->Name() == name) argumentTargetCandidates.push_back(function);
+               argumentTargetCandidates = scope->Lookup<ScopeNameKind::Function>(name);
 
           std::vector<Expression> arguments{};
           std::vector<bool> deferredTargetArguments{};
@@ -2934,12 +2933,8 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
           else
           {
-               for (const auto& function : scope->functions)
-                    if (function->Name() == name)
-                    {
-                         didMatchName = true;
-                         functions.push_back(function);
-                    }
+               functions = scope->Lookup<ScopeNameKind::Function>(name);
+               didMatchName = !functions.empty();
 
                Context probe = this->GetContext();
                Diagnostics probeDiagnostics;
@@ -3742,8 +3737,7 @@ Expression ecpps::ir::IR::ParseFunctionAddress(const ast::IdentifierNode& expres
      std::vector<std::shared_ptr<FunctionScope>> candidates{};
      for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
      {
-          for (const auto& function : context->GetScope().functions)
-               if (function->Name() == name) candidates.push_back(function);
+          candidates = context->GetScope().Lookup<ScopeNameKind::Function>(name);
           if (!candidates.empty()) break;
      }
      if (candidates.empty()) return nullptr;

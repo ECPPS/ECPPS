@@ -411,8 +411,10 @@ namespace ecpps::ir::detail
      {
           std::vector<std::shared_ptr<ecpps::ir::FunctionScope>> exactMatches;
           for (const auto& context : contextSequence)
-               for (const auto& func : context->GetScope().functions)
-                    if (func->Name() == name) exactMatches.push_back(func);
+          {
+               auto matches = context->GetScope().Lookup<ecpps::ir::ScopeNameKind::Function>(name);
+               ecpps::detail::AppendRange(exactMatches, matches);
+          }
 
           return exactMatches;
      }
@@ -565,6 +567,7 @@ namespace ecpps::ir::detail
      bool DeclaresNonType(const ecpps::ir::Scope& scope, const std::string& name)
      {
           if (scope.templateConstants.contains(name)) return true;
+          if (!scope.Lookup<ecpps::ir::ScopeNameKind::Function>(name).empty()) return true;
           for (const auto& func : scope.functions)
                if (func->Name() == name) return true;
           if (const auto* fn = dynamic_cast<const ecpps::ir::FunctionScope*>(&scope))

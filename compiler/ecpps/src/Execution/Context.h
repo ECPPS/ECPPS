@@ -690,7 +690,35 @@ namespace ecpps::ir
 
      TypeContext& GetTypeContext(void);
 
+     [[nodiscard]] bool HasFunctionScopeName(const FunctionScope& function, std::string_view name) noexcept;
+     struct Scope;
      struct ClassScope;
+     enum struct ScopeNameKind : std::uint8_t
+     {
+          Function,
+          TypeAlias,
+          Class,
+     };
+     template <ScopeNameKind NameKind> struct ScopeNameTraits;
+     template <> struct ScopeNameTraits<ScopeNameKind::Function>
+     {
+          using Type = std::shared_ptr<FunctionScope>;
+          [[nodiscard]] static std::vector<Type> Lookup(const Scope& scope, std::string_view name);
+     };
+     template <> struct ScopeNameTraits<ScopeNameKind::TypeAlias>
+     {
+          using Type = typeSystem::NonowningTypePointer;
+          [[nodiscard]] static std::vector<Type> Lookup(const Scope& scope, std::string_view name);
+     };
+     template <> struct ScopeNameTraits<ScopeNameKind::Class>
+     {
+          using Type = typeSystem::ClassId;
+          [[nodiscard]] static std::vector<Type> Lookup(const Scope& scope, std::string_view name);
+     };
+     using ScopeNameValue =
+          std::variant<ScopeNameTraits<ScopeNameKind::Function>::Type, ScopeNameTraits<ScopeNameKind::TypeAlias>::Type,
+                       ScopeNameTraits<ScopeNameKind::Class>::Type>;
+     using UsingDeclarationBindings = std::unordered_map<ScopeNameKind, std::vector<ScopeNameValue>>;
      struct Scope
      {
           virtual ~Scope(void);
@@ -700,6 +728,7 @@ namespace ecpps::ir
                              typeSystem::TypePointerEqual>
                types{};
           std::vector<std::shared_ptr<FunctionScope>> functions{};
+          std::unordered_map<std::string, UsingDeclarationBindings> usingDeclarations{};
           std::unordered_map<std::string, typeSystem::NonowningTypePointer> typeAliases{};
           std::unordered_map<std::string, std::vector<typeSystem::NonowningTypePointer>> typeAliasPacks{};
           std::unordered_map<std::string, std::pair<typeSystem::NonowningTypePointer, std::uint64_t>>
@@ -708,6 +737,47 @@ namespace ecpps::ir
                templateConstantPacks{};
           std::unordered_map<std::string, typeSystem::ClassId> classes{};
           std::vector<std::unique_ptr<ClassScope>> classScopes{};
+
+          template <ScopeNameKind NameKind>
+          [[nodiscard]] std::vector<typename ScopeNameTraits<NameKind>::Type> Lookup(const std::string& name) const
+          {
+               auto result = ScopeNameTraits<NameKind>::Lookup(*this, name);
+               const auto usingDeclaration = this->usingDeclarations.find(name);
+               if (usingDeclaration == this->usingDeclarations.end()) return result;
+
+               const auto imported = usingDeclaration->second.find(NameKind);
+               if (imported == usingDeclaration->second.end()) return result;
+               for (const auto& value : imported->second)
+                    if (const auto* declaration = std::get_if<typename ScopeNameTraits<NameKind>::Type>(&value);
+                        declaration != nullptr && std::ranges::find(result, *declaration) == result.end())
+                         result.push_back(*declaration);
+               return result;
+          }
+
+          template <ScopeNameKind NameKind>
+          void ImportUsingDeclaration(const Scope& source, const std::string& name,
+                                      std::vector<ScopeNameKind>& importedKinds)
+          {
+               const auto declarations = source.Lookup<NameKind>(name);
+               if (declarations.empty()) return;
+
+               auto& imported = this->usingDeclarations[name][NameKind];
+               for (const auto& declaration : declarations)
+               {
+                    ScopeNameValue value{declaration};
+                    if (std::ranges::find(imported, value) == imported.end()) imported.push_back(std::move(value));
+               }
+               importedKinds.push_back(NameKind);
+          }
+
+          [[nodiscard]] std::vector<ScopeNameKind> ImportUsingDeclaration(const Scope& source, const std::string& name)
+          {
+               std::vector<ScopeNameKind> importedKinds{};
+               this->ImportUsingDeclaration<ScopeNameKind::Function>(source, name, importedKinds);
+               this->ImportUsingDeclaration<ScopeNameKind::TypeAlias>(source, name, importedKinds);
+               this->ImportUsingDeclaration<ScopeNameKind::Class>(source, name, importedKinds);
+               return importedKinds;
+          }
      };
      using ScopePtr = std::shared_ptr<Scope>;
      struct ClassScope final : Scope
@@ -981,6 +1051,40 @@ namespace ecpps::ir
      private:
           std::weak_ptr<std::vector<LocalEntity>> _locals{};
      };
+
+     [[nodiscard]] inline bool HasFunctionScopeName(const FunctionScope& function, const std::string_view name) noexcept
+     {
+          const auto& functionName = function.Name();
+          return functionName.has_value() && functionName.value() == name;
+     }
+
+     inline std::vector<ScopeNameTraits<ScopeNameKind::Function>::Type> ScopeNameTraits<
+          ScopeNameKind::Function>::Lookup(const Scope& scope, const std::string_view name)
+     {
+          std::vector<Type> result{};
+          for (const auto& function : scope.functions)
+               if (HasFunctionScopeName(*function, name)) result.push_back(function);
+
+          return result;
+     }
+
+     inline std::vector<ScopeNameTraits<ScopeNameKind::TypeAlias>::Type> ScopeNameTraits<
+          ScopeNameKind::TypeAlias>::Lookup(const Scope& scope, const std::string_view name)
+     {
+          std::vector<Type> result{};
+          if (const auto alias = scope.typeAliases.find(std::string{name}); alias != scope.typeAliases.end())
+               result.push_back(alias->second);
+          return result;
+     }
+
+     inline std::vector<ScopeNameTraits<ScopeNameKind::Class>::Type> ScopeNameTraits<ScopeNameKind::Class>::Lookup(
+          const Scope& scope, const std::string_view name)
+     {
+          std::vector<Type> result{};
+          if (const auto class_ = scope.classes.find(std::string{name}); class_ != scope.classes.end())
+               result.push_back(class_->second);
+          return result;
+     }
 
      enum struct FunctionScopeBuilderState : std::uint16_t
      {

@@ -425,42 +425,62 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                }
           }
           else if (keyword == "using")
-          {
-               Advance(); // using
-
-               auto aliasName = ParseIdentifier(context);
-               if (aliasName == nullptr)
-               {
-                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                         "Expected identifier after 'using'", Peek().location));
-                    return nullptr;
-               }
-
-               if (Peek().type != TokenType::Operator || std::get<InternedString>(Peek().value) != "=")
-               {
-                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                         "Expected '=' in using alias-declaration", Peek().location));
-                    return nullptr;
-               }
-               Advance(); // =
-
-               auto targetType = ParseTypeId(context, true);
-               if (!targetType.WasSuccessful() || targetType.value == nullptr) return nullptr;
-
-               if (!Match(TokenType::SemiColon))
-               {
-                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                         "Expected ';' at end of using alias-declaration", Peek().location));
-                    return nullptr;
-               }
-
-               source.endPosition = Peek(-1).location.endPosition;
-               return std::unique_ptr<TypeAliasNode, ecpps::ast::ASTDeleter>(
-                    new (context) TypeAliasNode(std::move(aliasName), std::move(targetType.value), source));
-          }
+               return ParseUsingDeclaration(context);
      }
 
      return ParseSimpleDeclaration(context);
+}
+
+NodePointer ecpps::ast::AST::ParseUsingDeclaration(ASTContext& context)
+{
+     Location source = Peek().location;
+     Advance(); // using
+
+     if (Peek().type != TokenType::Identifier || !IsOperatorToken(Peek(1), "="))
+     {
+          auto targetName = ParseIdExpression(context);
+          const auto* qualifiedName = dynamic_cast<const QualifiedIdNode*>(targetName.get());
+          if (targetName == nullptr || qualifiedName == nullptr || qualifiedName->Path().size() < 2 ||
+              dynamic_cast<const IdentifierNode*>(qualifiedName->Path().back().get()) == nullptr)
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a qualified name in using-declaration", Peek().location));
+               return nullptr;
+          }
+          if (!Match(TokenType::SemiColon))
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected ';' at end of using-declaration", Peek().location));
+               return nullptr;
+          }
+
+          source.endPosition = Peek(-1).location.endPosition;
+          return std::unique_ptr<UsingDeclarationNode, ecpps::ast::ASTDeleter>(
+               new (context) UsingDeclarationNode(std::move(targetName), source));
+     }
+
+     auto aliasName = ParseIdentifier(context);
+     if (aliasName == nullptr)
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected identifier after 'using'", Peek().location));
+          return nullptr;
+     }
+
+     Advance(); // =
+     auto targetType = ParseTypeId(context, true);
+     if (!targetType.WasSuccessful() || targetType.value == nullptr) return nullptr;
+
+     if (!Match(TokenType::SemiColon))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "Expected ';' at end of using alias-declaration", Peek().location));
+          return nullptr;
+     }
+
+     source.endPosition = Peek(-1).location.endPosition;
+     return std::unique_ptr<TypeAliasNode, ecpps::ast::ASTDeleter>(
+          new (context) TypeAliasNode(std::move(aliasName), std::move(targetType.value), source));
 }
 
 NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
