@@ -611,4 +611,14 @@ namespace ecpps::ast
      {
           return std::string(indent * PrettyIndent, ' ') + "nullptr";
      }
+
+     std::string StaticAssertNode::ToString(std::size_t indent) const
+     {
+          auto condition = this->_condition == nullptr ? "__unknown" : this->_condition->ToString(0);
+          if (this->_message == nullptr)
+               return std::string(indent * PrettyIndent, ' ') + std::format("static_assert({})", condition);
+
+          return std::string(indent * PrettyIndent, ' ') +
+                 std::format("static_assert({}, {})", condition, this->_message->ToString(0));
+     }
 } // namespace ecpps::ast
