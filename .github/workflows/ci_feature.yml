@@ -5,6 +5,9 @@ on:
     branches:
       - "feature/**"
 
+permissions:
+  contents: read
+
 concurrency:
   group: feature-${{ github.ref }}
   cancel-in-progress: true

@@ -5,6 +5,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-stable-release-${{ github.ref }}
   cancel-in-progress: false

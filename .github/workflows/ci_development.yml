@@ -5,6 +5,9 @@ on:
     branches:
       - development
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-development
   cancel-in-progress: true
