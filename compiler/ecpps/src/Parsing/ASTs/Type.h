@@ -136,6 +136,12 @@ namespace ecpps::ast
           Struct,
           Union,
      };
+     struct ClassBaseClause
+     {
+          AccessSpecifier access;
+          NodePointer node;
+          bool isVirtual;
+     };
      class ClassDefNode;
      class ClassType : public Node
      {
@@ -232,9 +238,10 @@ namespace ecpps::ast
      public:
           explicit ClassDefNode(InternedString name, ClassKey key, std::vector<NodePointer> memberSpecifiers,
                                 const bool isConst, const bool isVolatile, Location source,
-                                NodePointer declaredId = nullptr) // TODO: base classes, final & attributes
+                                std::vector<ClassBaseClause> baseClasses = {},
+                                NodePointer declaredId = nullptr) // TODO: final & attributes
               : ClassType(name, key, isConst, isVolatile, source, std::move(declaredId)),
-                _memberSpecifiers(std::move(memberSpecifiers))
+                _memberSpecifiers(std::move(memberSpecifiers)), _bases(std::move(baseClasses))
           {
           }
 
@@ -242,6 +249,26 @@ namespace ecpps::ast
           {
                const auto indentString = std::string(indent * PrettyIndent, ' ');
                auto base = ClassType::ToString(indent);
+               if (!this->_bases.empty())
+               {
+                    base += " : ";
+                    for (const auto& baseClass : this->_bases)
+                    {
+                         std::string formattedBase{};
+                         switch (baseClass.access)
+                         {
+                         case AccessSpecifier::Private: formattedBase = "private "; break;
+                         case AccessSpecifier::Protected: formattedBase = "protected "; break;
+                         case AccessSpecifier::Public: formattedBase = "public "; break;
+                         }
+                         if (baseClass.isVirtual) formattedBase += "virtual ";
+                         formattedBase += baseClass.node == nullptr ? "__unknown_base" : baseClass.node->ToString(0);
+                         formattedBase += ", ";
+                         base += formattedBase;
+                    }
+                    base.pop_back(); // ,
+                    base.pop_back(); // space
+               }
                base += '\n';
                base += indentString;
                base += '{';
@@ -254,9 +281,14 @@ namespace ecpps::ast
           {
                return this->_memberSpecifiers;
           }
+          [[nodiscard]] const std::vector<ClassBaseClause>& Bases(void) const noexcept
+          {
+               return this->_bases;
+          }
 
      private:
           std::vector<NodePointer> _memberSpecifiers;
+          std::vector<ClassBaseClause> _bases;
      };
 
      class PointerType final : public Node
