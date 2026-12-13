@@ -1,3 +1,7 @@
 #pragma once
 
+#ifdef _WIN32
 using size_t = unsigned long long;
+#elifdef __linux__
+using size_t = unsigned long;
+#endif
