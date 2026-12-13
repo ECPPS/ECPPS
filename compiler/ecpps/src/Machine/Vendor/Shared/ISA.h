@@ -14,6 +14,8 @@ namespace ecpps::abi
                return Architecture::x86;
 #elif defined(_M_ARM) || defined(_M_ARM64) || defined(__arm__) || defined(__aarch64__)
                return Architecture::ARM;
+#elif defined(__wasm__)
+               return Architecture::WASM;
 #else
                static_assert(false, "Unsupported architecture");
 #endif

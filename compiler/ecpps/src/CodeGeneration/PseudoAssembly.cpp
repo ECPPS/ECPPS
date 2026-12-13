@@ -952,7 +952,7 @@ void ecpps::codegen::ParsingContext::ParseIntNode(const ir::SSAImmNode& node)
           instructions.push_back({.type = node.Value() ? CopyTrue : CopyFalse, .operands = {virtualIndex}});
           return;
      }
-     ir::abstract::VirtualRegister sourceVirtualised{node.Value()};
+     ir::abstract::VirtualRegister sourceVirtualised{static_cast<std::size_t>(node.Value())};
      ir::abstract::VirtualInstruction instruction{
           .type = ir::abstract::VirtualInstructionType::CopyInteger,
           .operands = {virtualIndex, sourceVirtualised},

@@ -1,13 +1,16 @@
 #include "dllHelp.h"
+
+#include <memory>
+#include <string>
+#include <unordered_map>
+
 #ifdef _WIN32
 
 #include <Windows.h>
 
 #include <DbgHelp.h>
 
-#include <memory>
-#include <string>
-#include <unordered_map>
+
 #include <vector>
 
 #pragma comment(lib, "dbghelp.lib")
@@ -48,11 +51,10 @@ std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls(con
      return result;
 }
 
-#elifdef __linux__
-std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls(
-     [[maybe_unused]] const std::vector<std::string>& dlls)
+#else
+
+std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls([[maybe_unused]] const std::vector<std::string>& dlls)
 {
      return {};
 }
-
 #endif

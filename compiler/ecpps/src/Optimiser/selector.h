@@ -44,7 +44,7 @@ namespace ecpps::optimisations
           }
 
      private:
-          std::move_only_function<PassInput(PassInput) const> _run;
+          std::function<PassInput(PassInput)> _run{};
           PassType _type;
      };
 

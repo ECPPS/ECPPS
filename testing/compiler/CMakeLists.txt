@@ -1,11 +1,11 @@
-function(add_compiler_test target_name SOURCES_FILES label)
+function(add_compiler_test target_name SOURCES_FILES label) #FIXME: ABSOLUTELY NOT
     add_executable(${target_name} ${SOURCES_FILES})
 
     target_link_libraries(${target_name} PRIVATE ecpps_options libecpps platformlib utilitieslib Catch2::Catch2WithMain)
 
     target_include_directories(${target_name}
         PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/../../compiler/ecpps/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../compiler/ecpps/src" #FIXME: fuck no
             "${CMAKE_CURRENT_SOURCE_DIR}/../../compiler/platformlib/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/../../compiler/utilitieslib/include/utilitieslib"
             "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"

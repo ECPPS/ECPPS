@@ -9,6 +9,7 @@ namespace ecpps::platformlib
           x86_32,
           ARM32,
           ARM64,
+          WASM
      };
 
      enum struct OperatingSystem : std::uint_fast8_t

@@ -2,7 +2,7 @@
 
 #include <platformlib/platformlib.h>
 #include <exception>
-#include <stacktrace>
+//#include <stacktrace>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,7 +25,7 @@ namespace ecpps
           explicit TracedException(std::string message);
           explicit TracedException(std::string message, std::exception_ptr inner);
           explicit TracedException(const std::exception& exception)
-              : _message(exception.what()), _trace(std::stacktrace::current(1)),
+              : _message(exception.what()),
                 _inner(std::make_exception_ptr(exception))
           {
           }
@@ -34,9 +34,9 @@ namespace ecpps
           {
                return this->_message.c_str();
           }
-          [[nodiscard]] const std::stacktrace& Trace(void) const noexcept
+          [[nodiscard]] void Trace(void) const noexcept
           {
-               return this->_trace;
+//               return this->_trace;
           }
           [[nodiscard]] const std::exception_ptr& Inner(void) const noexcept
           {
@@ -45,13 +45,13 @@ namespace ecpps
 
      private:
           std::string _message;
-          std::stacktrace _trace;
+//          std::stacktrace _trace;
           std::exception_ptr _inner;
      };
 
      [[noreturn]] void IssueICE(const TracedException& exception);
      [[noreturn]] void IssueICE(std::string_view message);
-     [[noreturn]] void IssueICE(std::string_view message, const std::stacktrace& trace);
+//     [[noreturn]] void IssueICE(std::string_view message, const std::stacktrace& trace);
      [[noreturn]] void IssueICE(std::string_view message, void* implementationDefined);
 
      extern std::unordered_map<std::string, ecpps::Diagnostics*> g_diagnosticsReferences;

@@ -55,6 +55,8 @@ ecpps::platformlib::PlatformIdentity ecpps::platformlib::PlatformIdentity::Ident
      bitness = ecpps::platformlib::ArchitectureBitness::ARM64;
 #elif defined(__arm__)
      bitness = ecpps::platformlib::ArchitectureBitness::ARM32;
+#elif defined(__wasm__)
+     bitness = ecpps::platformlib::ArchitectureBitness::WASM;
 #else
 #error Unknown architecture
 #endif

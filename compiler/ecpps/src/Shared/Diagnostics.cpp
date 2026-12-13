@@ -1,7 +1,7 @@
 #include "Diagnostics.h"
 #include <array>
 #include <print>
-#include <stacktrace>
+//#include <stacktrace>
 
 std::unordered_map<std::string, ecpps::Diagnostics*>
      ecpps::g_diagnosticsReferences{}; // NOLINT(bugprone-throwing-static-initialization)
@@ -39,37 +39,12 @@ using NativeStackTrace = std::vector<NativeStackFrame>;
      std::fflush(stderr);
      std::exit(EXIT_FAILURE);
 }
-static void ReportICE(std::string_view message, const std::stacktrace& trace)
+
+[[maybe_unused]] static void ReportICE(std::string_view message)
 {
      std::println("\x1b[41mInternal Compiler Error:\x1b[0m {}", message);
 
-     for (const auto& frame : trace) std::println("  {}", frame);
 
-     std::print("\x1b[0m");
-}
-[[maybe_unused]] static void ReportICE(std::string_view message, const NativeStackTrace& trace)
-{
-     std::println("\x1b[41mInternal Compiler Error:\x1b[0m {}", message);
-
-     for (const auto& frame : trace)
-     {
-          std::print("  0x{:016x}", frame.instruction);
-
-          if (!frame.function.empty())
-          {
-               std::print(" {}+0x{:x}", frame.function, frame.displacement);
-          }
-          if (!frame.sourceFile.empty())
-          {
-               std::print(" ({}:{})", frame.sourceFile, frame.sourceLine);
-          }
-          if (!frame.module.empty())
-          {
-               std::print(" [{}]", frame.module);
-          }
-
-          std::println("");
-     }
 
      std::print("\x1b[0m");
 }
@@ -294,29 +269,24 @@ static void LinuxFatalSignalHandler([[maybe_unused]] int signalNumber, siginfo_t
 #endif // ^^^ __linux__
 
 ecpps::TracedException::TracedException(std::string message)
-    : _message(std::move(message)), _trace(std::stacktrace::current(1))
+    : _message(std::move(message))
 {
 }
 ecpps::TracedException::TracedException(std::string message, std::exception_ptr inner)            // NOLINT
-    : _message(std::move(message)), _trace(std::stacktrace::current(1)), _inner(std::move(inner)) // NOLINT
+    : _message(std::move(message)), _inner(std::move(inner)) // NOLINT
 {
 }
 [[noreturn]] void ecpps::IssueICE(const TracedException& exception)
 {
-     ReportICE(exception.what(), exception.Trace());
+     ReportICE(exception.what());
      TerminatePostICE();
 }
 
 [[noreturn]] void ecpps::IssueICE(std::string_view message)
 {
-     IssueICE(message, std::stacktrace::current(1));
+     IssueICE(message);
 }
 
-[[noreturn]] void ecpps::IssueICE(std::string_view message, const std::stacktrace& trace)
-{
-     ReportICE(message, trace);
-     TerminatePostICE();
-}
 #undef sa_sigaction
 void ecpps::RegisterErrorCallbacks(void)
 {

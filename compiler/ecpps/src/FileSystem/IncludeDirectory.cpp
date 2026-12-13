@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <mach-o/dyld.h>
 #else
-#error "Executable path lookup is not implemented for this platform"
+
 #endif
 
 namespace

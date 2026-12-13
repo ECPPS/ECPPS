@@ -34,7 +34,7 @@ namespace ecpps
      };                                                                                                                \
      [[nodiscard]] consteval name operator""_##name(const unsigned long long value)                                    \
      {                                                                                                                 \
-          return name{value};                                                                                          \
+          return static_cast<name>(value);                                                                             \
      }                                                                                                                 \
      template <> struct std::hash<name>                                                                                \
      {                                                                                                                 \

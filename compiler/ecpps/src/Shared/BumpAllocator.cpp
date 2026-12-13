@@ -52,6 +52,22 @@ static void ReleaseMemory(void* address, std::size_t count) noexcept
           runtime_assert(false, std::format("munmap({}, {:x}) failed: {}", address, count, errno));
      }
 }
+#else
+static void* ReserveMemory(std::size_t count) noexcept
+{
+     return std::malloc(count);
+}
+
+static void CommitMemory(void* address, std::size_t count) noexcept
+{
+     return;
+}
+
+static void ReleaseMemory(void* address, std::size_t count) noexcept
+{
+     return free(address);
+}
+static
 #endif
 
 constexpr std::size_t PageSize = 4096;

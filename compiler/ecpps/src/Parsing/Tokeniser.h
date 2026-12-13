@@ -210,7 +210,7 @@ namespace ecpps
                                              [](auto&&) -> std::string
                                              {
                                                   runtime_assert(false, "Invalid user-defined literal value");
-                                                  std::terminate();
+                                                  std::abort();
                                              },
                                         },
                                         udLit.value);
