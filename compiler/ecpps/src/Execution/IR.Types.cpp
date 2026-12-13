@@ -146,7 +146,8 @@ ecpps::ir::TypeRequest ecpps::ir::IR::ResolvedTypeToRequest(typeSystem::Nonownin
                     StandardSignedIntegerRequest{
                          .size = integer->Kind(),
                          .signedness = integer->Sign(),
-                         .isCharWithoutSign = type == typeSystem::g_char.get(),
+                         .isCharWithoutSign =
+                              typeSystem::IsCharacter(type) && type->CastTo<typeSystem::CharacterType>()->IsPlainChar(),
                     },
           };
      if (type->CastTo<typeSystem::VoidType>() != nullptr)

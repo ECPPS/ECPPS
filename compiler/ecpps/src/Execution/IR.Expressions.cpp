@@ -3564,6 +3564,8 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
           if (isReferenceRelated && castsAwayQualifiers) return std::unexpected(CastFailure::CastsAwayQualifiers);
           if (isReferenceRelated)
           {
+               if (!typeSystem::IsReferenceCompatible(referencee, operand->Type()))
+                    return std::unexpected(CastFailure::Invalid);
                const auto wasConstexpr = operand->IsConstantExpression();
                if (toReference->GetKind() == typeSystem::ReferenceType::Kind::LValue && operand->IsLValue())
                     return std::make_unique<LValue>(referencee, std::move(*operand).Value(), wasConstexpr);
@@ -3580,17 +3582,6 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
      {
           const auto* to = toPointer->BaseType();
           const auto* from = fromPointer->BaseType();
-          if (to->CastTo<typeSystem::VoidType>() == nullptr && from->CastTo<typeSystem::VoidType>() == nullptr &&
-              fromPointer->CompareTo(target).IsValid())
-          {
-               const auto wasConstexpr = operand->IsConstantExpression();
-               return std::make_unique<PRValue>(
-                    target,
-                    std::unique_ptr<high::PointerConversionNode, IRDeleter>{
-                         new (*this->GetContext().nodeAllocator)
-                              high::PointerConversionNode(std::move(operand), target, source)},
-                    wasConstexpr);
-          }
           if ((to->CastTo<typeSystem::VoidType>() != nullptr && IsObject(from)) ||
               (from->CastTo<typeSystem::VoidType>() != nullptr && IsObject(to)))
           {
@@ -3602,14 +3593,16 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                    ((fromQualified->IsConst() && (toQualified == nullptr || !toQualified->IsConst())) ||
                     (fromQualified->IsVolatile() && (toQualified == nullptr || !toQualified->IsVolatile()))))
                     return std::unexpected(CastFailure::Invalid);
-               const auto wasConstexpr = operand->IsConstantExpression();
-               return std::make_unique<PRValue>(
-                    target,
-                    std::unique_ptr<high::PointerConversionNode, IRDeleter>{
-                         new (*this->GetContext().nodeAllocator)
-                              high::PointerConversionNode(std::move(operand), target, source)},
-                    wasConstexpr);
           }
+          else if (!toPointer->CompareTo(fromPointer).IsValid())
+               return std::unexpected(CastFailure::Invalid);
+
+          const auto wasConstexpr = operand->IsConstantExpression();
+          return std::make_unique<PRValue>(target,
+                                           std::unique_ptr<high::PointerConversionNode, IRDeleter>(
+                                                new (*this->GetContext().nodeAllocator)
+                                                     high::PointerConversionNode(std::move(operand), target, source)),
+                                           wasConstexpr);
      }
      const auto* integer = target->CastTo<typeSystem::IntegralType>();
      if (integer == nullptr || operand->Type()->CastTo<typeSystem::IntegralType>() == nullptr)
@@ -3620,8 +3613,6 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
      {
           auto request = ResolvedTypeToRequest(integer, false, false);
           request.qualifiers = typeSystem::Qualifiers::None;
-          if (integer->CastTo<typeSystem::CharacterType>() != nullptr && !integer->RawName().ends_with("signed char"))
-               std::get<StandardSignedIntegerRequest>(request.data).isCharWithoutSign = true;
           integer = GetTypeContext().Get(request)->CastTo<typeSystem::IntegralType>();
      }
      return ConvertIntegral(std::move(operand), integer);
@@ -3634,11 +3625,50 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryDynamicCast([[maybe_unused]] Expres
      return std::unexpected(CastFailure::Unsupported);
 }
 
-ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryConstCast([[maybe_unused]] Expression& operand,
-                                                       [[maybe_unused]] typeSystem::NonowningTypePointer target,
-                                                       [[maybe_unused]] const Location& source) const
+ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryConstCast(Expression& operand, typeSystem::NonowningTypePointer target,
+                                                       const Location& source) const
 {
-     return std::unexpected(CastFailure::Unsupported);
+     if (operand == nullptr || target == nullptr) return std::unexpected(CastFailure::Invalid);
+
+     const auto* from = operand->Type();
+     const auto wasConstexpr = operand->IsConstantExpression();
+     if (const auto* reference = target->CastTo<typeSystem::ReferenceType>())
+     {
+          const auto* to = reference->BaseType();
+          if ((!IsObject(to) && !IsArray(to)) || !typeSystem::IsSimilar(from, to))
+               return std::unexpected(CastFailure::Invalid);
+          if (reference->GetKind() == typeSystem::ReferenceType::Kind::LValue)
+          {
+               if (!operand->IsLValue()) return std::unexpected(CastFailure::Invalid);
+               return std::make_unique<LValue>(to, std::move(*operand).Value(), wasConstexpr);
+          }
+          if (!operand->IsGLValue() && !IsClass(from)) return std::unexpected(CastFailure::Invalid);
+          return std::make_unique<XValue>(to, std::move(*operand).Value(), wasConstexpr);
+     }
+
+     const auto* pointer = target->CastTo<typeSystem::PointerType>();
+     if (pointer == nullptr)
+     {
+          if (!typeSystem::IsSimilar(from, target)) return std::unexpected(CastFailure::Invalid);
+          if (operand->IsGLValue())
+               operand = std::make_unique<PRValue>(from, std::move(*operand).Value(), wasConstexpr);
+          return std::make_unique<PRValue>(target, std::move(*operand).Value(), wasConstexpr);
+     }
+     if (pointer->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr)
+          return std::unexpected(CastFailure::Invalid);
+
+     if (const auto* array = from->CastTo<typeSystem::ArrayType>()) from = this->PointerTo(array->ElementType());
+
+     const bool isNullptr = from->CastTo<typeSystem::NullptrType>() != nullptr;
+     if (!isNullptr && !typeSystem::IsSimilar(from, target)) return std::unexpected(CastFailure::Invalid);
+
+     if (IsArray(operand->Type())) operand = this->ConvertTo(std::move(operand), from);
+
+     return std::make_unique<PRValue>(target,
+                                      std::unique_ptr<high::PointerConversionNode, IRDeleter>(
+                                           new (*this->GetContext().nodeAllocator)
+                                                high::PointerConversionNode(std::move(operand), target, source)),
+                                      wasConstexpr);
 }
 
 ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryReinterpretCast([[maybe_unused]] Expression& operand,

@@ -349,26 +349,7 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
           const auto* elementType = otherArray->ElementType();
           runtime_assert(otherArray != nullptr, "Invalid array type");
 
-          if (IsObject(elementType))
-          {
-               bool castedAwayQualifiers = false;
-               const auto* const qualifiedType = elementType->CastTo<QualifiedType>();
-               const auto* const thisType = this->BaseType()->CastTo<QualifiedType>();
-
-               runtime_assert(qualifiedType != nullptr, "unqualifiable object type!");
-               runtime_assert(thisType != nullptr, "unqualifiable object type!");
-
-               if (qualifiedType->IsConst() && !thisType->IsConst()) castedAwayQualifiers = true;
-               if (qualifiedType->IsVolatile() && !thisType->IsVolatile()) castedAwayQualifiers = true;
-               if (castedAwayQualifiers)
-               {
-                    return ConversionSequence{std::nullopt,
-                                              "converting arrays to pointers cannot cast away qualifiers"};
-               }
-          }
-
-          const auto elementComparison = this->BaseType()->CompareTo(elementType);
-          if (!elementComparison.SameAs()) return ConversionSequence{std::nullopt};
+          if (!IsReferenceCompatible(this->BaseType(), elementType)) return ConversionSequence{std::nullopt};
           return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::ArrayToPointer}};
      }
      if (const auto* functionType = other == nullptr ? nullptr : other->CastTo<FunctionType>(); functionType != nullptr)
@@ -391,22 +372,15 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
      const auto* const otherPointer = other->CastTo<PointerType>();
      runtime_assert(otherPointer != nullptr, std::format("Pointer type `{}` was not a pointer type", other->RawName()));
 
-     bool castedAwayQualifiers = false;
-     const auto* const qualifiedType = otherPointer->BaseType()->CastTo<QualifiedType>();
-     const auto* const thisType = this->BaseType()->CastTo<QualifiedType>();
-
-     if (qualifiedType != nullptr && thisType != nullptr)
-     {
-          if (qualifiedType->IsConst() && !thisType->IsConst()) castedAwayQualifiers = true;
-          if (qualifiedType->IsVolatile() && !thisType->IsVolatile()) castedAwayQualifiers = true;
-     }
-     if (castedAwayQualifiers)
-     {
-          return ConversionSequence{std::nullopt, "converting arrays to pointers cannot cast away qualifiers"};
-     }
-
      if (this->_baseType->CastTo<VoidType>() != nullptr && IsObject(otherPointer->BaseType()))
+     {
+          const auto* source = otherPointer->BaseType()->CastTo<QualifiedType>();
+          const auto* target = this->_baseType->CastTo<VoidType>();
+          if (source != nullptr &&
+              ((source->IsConst() && !target->IsConst()) || (source->IsVolatile() && !target->IsVolatile())))
+               return ConversionSequence{std::nullopt};
           return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::PointerConversion}};
+     }
 
      const auto* targetFunction = this->_baseType->CastTo<FunctionType>();
      const auto* sourceFunction = otherPointer->BaseType()->CastTo<FunctionType>();
@@ -421,29 +395,10 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
           return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
      }
 
-     const auto subobjectComparison = otherPointer->_baseType->CompareTo(this->_baseType);
-
-     if (subobjectComparison.SameAs()) return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
-
-     const auto* thisQualified = this->_baseType->CastTo<QualifiedType>();
-     const auto* otherQualified = otherPointer->_baseType->CastTo<QualifiedType>();
-
-     if (thisQualified && otherQualified)
-     {
-          const bool addingConst = thisQualified->IsConst() && !otherQualified->IsConst();
-          const bool addingVolatile = thisQualified->IsVolatile() && !otherQualified->IsVolatile();
-
-          if ((addingConst || addingVolatile) && !castedAwayQualifiers)
-          {
-               const auto* thisIntegral = thisQualified->CastTo<IntegralType>();
-               const auto* otherIntegral = otherQualified->CastTo<IntegralType>();
-
-               if (thisIntegral && otherIntegral && thisIntegral->Kind() == otherIntegral->Kind())
-                    return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::QualifierConversion}};
-          }
-     }
-
-     return subobjectComparison.IsValid() ? subobjectComparison : ConversionSequence{std::nullopt};
+     if (this->_baseType == otherPointer->_baseType)
+          return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
+     if (!IsReferenceCompatible(this->_baseType, otherPointer->_baseType)) return ConversionSequence{std::nullopt};
+     return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::QualifierConversion}};
 }
 
 ecpps::typeSystem::TypeTraits ecpps::typeSystem::PointerType::Traits(void) const noexcept
@@ -476,11 +431,10 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::ReferenceType::CompareT
      if (other == nullptr) return ConversionSequence{std::nullopt};
      if (const auto* reference = other->CastTo<ReferenceType>()) other = reference->BaseType();
 
-     const auto* targetClass = this->_baseType->CastTo<ClassType>();
-     const auto* sourceClass = other->CastTo<ClassType>();
-     if ((targetClass != nullptr || sourceClass != nullptr) &&
-         (targetClass == nullptr || sourceClass == nullptr || targetClass->Info().id != sourceClass->Info().id))
-
+     const bool isRelatedButIncompatible =
+          IsReferenceRelated(this->_baseType, other) && !IsReferenceCompatible(this->_baseType, other);
+     if (isRelatedButIncompatible) return ConversionSequence{std::nullopt};
+     if ((IsClass(this->_baseType) || IsClass(other)) && !IsReferenceRelated(this->_baseType, other))
           return ConversionSequence{std::nullopt};
 
      const auto* targetQualified = this->_baseType->CastTo<QualifiedType>();
