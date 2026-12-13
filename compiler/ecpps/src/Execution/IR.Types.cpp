@@ -358,10 +358,10 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
                          break;
                     }
                     Scope* nestedScope{};
-                    if (const auto alias = scope->typeAliases.find(std::string{name->Value().View()});
-                        alias != scope->typeAliases.end())
+                    const auto aliases = scope->Lookup<ScopeNameKind::TypeAlias>(std::string{name->Value().View()});
+                    if (!aliases.empty())
                     {
-                         scope = classScope(alias->second, section.node->Source());
+                         scope = classScope(aliases.front(), section.node->Source());
                          continue;
                     }
                     auto* namespaceScope = dynamic_cast<NamespaceScope*>(scope);
@@ -875,10 +875,10 @@ ecpps::ir::IR::TypeNameLookup ecpps::ir::IR::LookupTypeName(const std::string& n
      {
           const auto& scope = context->GetScope();
           if (DeclaresNonType(scope, name)) return {.kind = TypeNameLookup::Kind::NonType};
-          if (const auto it = scope.typeAliases.find(name); it != scope.typeAliases.end())
-               return {.kind = TypeNameLookup::Kind::Alias, .alias = it->second};
-          if (const auto it = scope.classes.find(name); it != scope.classes.end())
-               return {.kind = TypeNameLookup::Kind::Class, .classId = it->second};
+          const auto aliases = scope.Lookup<ScopeNameKind::TypeAlias>(name);
+          if (!aliases.empty()) return {.kind = TypeNameLookup::Kind::Alias, .alias = aliases.front()};
+          const auto classes = scope.Lookup<ScopeNameKind::Class>(name);
+          if (!classes.empty()) return {.kind = TypeNameLookup::Kind::Class, .classId = classes.front()};
      }
      return {};
 }
@@ -889,8 +889,9 @@ std::optional<ecpps::typeSystem::ClassId> ecpps::ir::IR::LookupClassForElaborati
      for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
      {
           const auto& scope = context->GetScope();
-          if (const auto it = scope.classes.find(name); it != scope.classes.end()) return it->second;
-          if (scope.typeAliases.contains(name))
+          const auto classes = scope.Lookup<ScopeNameKind::Class>(name);
+          if (!classes.empty()) return classes.front();
+          if (!scope.Lookup<ScopeNameKind::TypeAlias>(name).empty())
           {
                DiagnosticSink::Report(
                     this->GetContext(),

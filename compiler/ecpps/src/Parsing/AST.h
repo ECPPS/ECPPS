@@ -747,6 +747,28 @@ namespace ecpps::ast
           NodePointer _targetType;
      };
 
+     class UsingDeclarationNode final : public Node
+     {
+     public:
+          explicit UsingDeclarationNode(NodePointer targetName, Location source)
+              : Node(source), _targetName(std::move(targetName))
+          {
+          }
+
+          [[nodiscard]] const NodePointer& TargetName(void) const noexcept
+          {
+               return this->_targetName;
+          }
+
+          [[nodiscard]] std::string ToString(std::size_t indent) const override
+          {
+               return std::string(indent * PrettyIndent, ' ') + "using " + this->_targetName->ToString(0);
+          }
+
+     private:
+          NodePointer _targetName;
+     };
+
      enum struct InitialisationType : std::uint8_t
      {
           ParenthesisedExpressionList,
@@ -1144,6 +1166,7 @@ namespace ecpps::ast
           // Declarations
           NodePointer ParseDeclaration(ASTContext& context);
           NodePointer ParseBlockDeclaration(ASTContext& context);
+          NodePointer ParseUsingDeclaration(ASTContext& context);
           NodePointer ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile);
           NodePointer ParseNameDeclaration(ASTContext& context);
           NodePointer ParseTemplateDeclaration(ASTContext& context, bool isMember = false);

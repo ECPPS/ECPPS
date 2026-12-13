@@ -34,6 +34,7 @@
 #include "Parsing/Tokeniser.h"
 #include "Procedural.h"
 #include "Shared/BumpAllocator.h"
+#include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
 
 using IRNodePointer = ecpps::ir::NodePointer;
@@ -240,6 +241,32 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
      return std::move(ir._built);
 }
 
+[[nodiscard]] static ecpps::ir::Scope* FindNamespaceScope(ecpps::ir::Scope* initialScope,
+                                                          const std::vector<ecpps::ast::NodePointer>& path,
+                                                          const std::size_t qualifierStart)
+{
+     auto* currentScope = initialScope;
+     for (std::size_t index : std::views::iota(qualifierStart, path.size() - 1))
+     {
+          const auto* qualifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(path[index].get());
+          if (qualifier == nullptr) return nullptr;
+          const auto* namespaceScope = dynamic_cast<const ecpps::ir::NamespaceScope*>(currentScope);
+          if (namespaceScope == nullptr) return nullptr;
+
+          const std::string name{qualifier->Value().View()};
+          ecpps::ir::NamespaceScope* nestedNamespace{};
+          for (const auto& candidate : namespaceScope->subNamespaces)
+               if (candidate->Name() == name)
+               {
+                    nestedNamespace = candidate.get();
+                    break;
+               }
+          if (nestedNamespace == nullptr) return nullptr;
+          currentScope = nestedNamespace;
+     }
+     return currentScope;
+}
+
 void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
 {
      if (auto* const functionDefinitionNode = dynamic_cast<ast::FunctionDefinitionNode*>(node.get());
@@ -321,6 +348,53 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
           auto& currentScope = this->GetContext().contextSequence.back()->GetScope();
           currentScope.typeAliases[aliasName] = targetType;
 
+          return;
+     }
+     if (auto* const usingNode = dynamic_cast<ast::UsingDeclarationNode*>(node.get()); usingNode != nullptr)
+     {
+          const auto* targetName = dynamic_cast<const ast::QualifiedIdNode*>(usingNode->TargetName().get());
+          if (targetName == nullptr) throw TracedException("Using-declaration target was not qualified");
+
+          const auto& path = targetName->Path();
+          const bool isGlobalQualified = dynamic_cast<const ast::GlobalScopeNode*>(path.front().get()) != nullptr;
+          const std::size_t qualifierStart = static_cast<std::size_t>(isGlobalQualified);
+          const auto* targetIdentifier = dynamic_cast<const ast::IdentifierNode*>(path.back().get());
+          runtime_assert(targetIdentifier != nullptr, "Using-declaration target was not an identifier");
+          if (targetIdentifier == nullptr) return;
+
+          Scope* targetScope{};
+          if (isGlobalQualified)
+          {
+               targetScope = FindNamespaceScope(this->GetContext().globalScope.get(), path, qualifierStart);
+          }
+          else
+               for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+               {
+                    targetScope = FindNamespaceScope(&context->GetScope(), path, qualifierStart);
+                    if (targetScope != nullptr) break;
+               }
+
+          const std::string name{targetIdentifier->Value().View()};
+          auto& currentScope = this->GetContext().contextSequence.back()->GetScope();
+          if (targetScope != nullptr)
+          {
+               if (dynamic_cast<ClassScope*>(&currentScope) != nullptr)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              "Class using-declarations must name a base-class member", usingNode->Source()));
+                    return;
+               }
+
+               if (!currentScope.ImportUsingDeclaration(*targetScope, name).empty()) return;
+          }
+
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    std::format("No declaration named '{}' was found by this using-declaration", name),
+                    usingNode->Source()));
           return;
      }
      if (auto* const labelNode = dynamic_cast<ast::LabelNode*>(node.get()); labelNode != nullptr)

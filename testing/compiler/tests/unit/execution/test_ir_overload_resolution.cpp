@@ -167,6 +167,57 @@ TEST_CASE("IR - Overload resolution prefers an exact match", "[unit][ir][overloa
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("IR - Namespace using-declaration exposes a previously declared function", "[unit][ir][using-declaration]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          int puts(int value);
+          namespace std { using ::puts; }
+          int call() { return std::puts(42); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "int");
+}
+
+TEST_CASE("IR - Namespace using-declaration captures only visible overloads", "[unit][ir][using-declaration]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          namespace source { int select(short value); }
+          namespace destination { using source::select; }
+          namespace source { int select(int value); }
+          int call() { return destination::select(1); }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "call");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(call->Function().parameters.front().type->RawName() == "short");
+}
+
+TEST_CASE("IR - Namespace using-declaration imports types and class names", "[unit][ir][using-declaration]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          typedef int ValueType;
+          struct Thing { int data; };
+          namespace standard { using ::ValueType; using ::Thing; }
+          int consume(standard::Thing* value, standard::ValueType count) { return count; }
+     )");
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(FindProcedure(nodes, "consume") != nullptr);
+}
+
 TEST_CASE("IR - Non-member operator declarations validate arity and member-only forms",
           "[unit][ir][overload-resolution][operators]")
 {
