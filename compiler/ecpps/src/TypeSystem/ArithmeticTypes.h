@@ -109,6 +109,11 @@ namespace ecpps::typeSystem
                };
           }
 
+          [[nodiscard]] bool IsPlainChar(void) const noexcept
+          {
+               return this->_isUnqualified;
+          }
+
      private:
           bool _isUnqualified;
      };

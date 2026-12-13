@@ -762,7 +762,7 @@ TEST_CASE("IR - Class xvalue initialisation diagnoses an inaccessible move const
 TEST_CASE("IR - Unsupported named casts are diagnosed", "[unit][ir][cast]")
 {
      Fixture fixture{};
-     const auto* const name = GENERATE("static_cast", "dynamic_cast", "const_cast", "reinterpret_cast");
+     const auto* const name = GENERATE("static_cast", "dynamic_cast", "reinterpret_cast");
      const auto nodes = ParseTemplateSource(fixture, std::format("void test() {{ {}<void>(1); }}", name));
      CHECK(HasTypeErrorContaining(fixture.diagnostics, std::format("{} from 'int' to 'void' is not supported", name)));
 }
@@ -821,6 +821,87 @@ TEST_CASE("IR - Static cast from an object pointer to cv void pointer", "[unit][
           const auto nodes =
                ParseTemplateSource(fixture, "void* cast(const int* value) { return static_cast<void*>(value); }");
           CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+     }
+}
+
+TEST_CASE("IR - Static cast respects pointee qualification", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     SECTION("Cannot discard const even when the object is mutable")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               int main()
+               {
+                    int kitten{};
+                    const int* ptr = &kitten;
+                    int* unmeow = static_cast<int*>(ptr);
+               }
+          )");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "static_cast from 'const int* ' to 'int* ' is invalid"));
+     }
+     SECTION("Can add const")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               int main()
+               {
+                    int kitten{};
+                    int* ptr = &kitten;
+                    const int* unmeow = static_cast<const int*>(ptr);
+               }
+          )");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("Cannot remove const through nested pointers")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               void meow(const int** ptr)
+               {
+                    int kitten{};
+                    int** unmeow = static_cast<int**>(ptr);
+               }
+          )");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "static_cast"));
+     }
+}
+
+TEST_CASE("IR - Const cast follows qualification and reference rules", "[unit][ir][cast]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     SECTION("Qualification changes")
+     {
+          const auto* const declaration = GENERATE("int* cat(const int* value) { return const_cast<int*>(value); }",
+                                                   "int* cat(const int*& value) { return const_cast<int*>(value); }",
+                                                   "int** cat(const int** value) { return const_cast<int**>(value); }",
+                                                   "void* cat(const void* value) { return const_cast<void*>(value); }",
+                                                   "int& cat(const int& value) { return const_cast<int&>(value); }",
+                                                   "int&& cat(const int& value) { return const_cast<int&&>(value); }");
+          const auto nodes = ParseTemplateSource(fixture, declaration);
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "cat") != nullptr);
+     }
+     SECTION("Invalid conversions")
+     {
+          const auto* const expression =
+               GENERATE("const_cast<void*>(value)", "const_cast<void>(1)", "const_cast<int&&>(1)");
+          const auto nodes = ParseTemplateSource(
+               fixture, std::format("void test() {{ int kitten{{}}; const int* value = &kitten; {}; }}", expression));
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "is invalid"));
+     }
+     SECTION("Accepts null pointers and same-type prvalues")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               int main()
+               {
+                    int kitten{};
+                    int* ptr = const_cast<int*>(nullptr);
+                    const int value = const_cast<const int>(kitten);
+               }
+          )");
+          CHECK(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "main") != nullptr);
      }
 }
 

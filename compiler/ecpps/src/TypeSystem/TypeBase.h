@@ -225,7 +225,31 @@ namespace ecpps::typeSystem
 
 #undef TraitCheckerFunction
 
-     [[nodiscard]] bool IsReferenceRelated(NonowningTypePointer left, NonowningTypePointer right) noexcept;
+     enum struct TypeRelationship : std::uint8_t
+     {
+          Similar,
+          ReferenceRelated,
+          ReferenceCompatible,
+     };
+
+     template <TypeRelationship Relationship> struct TypeRelationshipChecker
+     {
+          [[nodiscard]] static bool operator()(NonowningTypePointer left, NonowningTypePointer right) noexcept;
+     };
+
+     template <>
+     bool TypeRelationshipChecker<TypeRelationship::Similar>::operator()(NonowningTypePointer left,
+                                                                         NonowningTypePointer right) noexcept;
+     template <>
+     bool TypeRelationshipChecker<TypeRelationship::ReferenceRelated>::operator()(NonowningTypePointer left,
+                                                                                  NonowningTypePointer right) noexcept;
+     template <>
+     bool TypeRelationshipChecker<TypeRelationship::ReferenceCompatible>::operator()(
+          NonowningTypePointer left, NonowningTypePointer right) noexcept;
+
+     inline constexpr TypeRelationshipChecker<TypeRelationship::Similar> IsSimilar{};
+     inline constexpr TypeRelationshipChecker<TypeRelationship::ReferenceRelated> IsReferenceRelated{};
+     inline constexpr TypeRelationshipChecker<TypeRelationship::ReferenceCompatible> IsReferenceCompatible{};
 
      struct TypePointerHash
      {

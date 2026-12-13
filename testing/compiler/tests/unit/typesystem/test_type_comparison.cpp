@@ -11,6 +11,35 @@ using ecpps::typeSystem::Qualifiers;
 using ecpps::typeSystem::Signedness;
 using ecpps::typeSystem::TypeTraitEnum;
 
+TEST_CASE("Type Comparison - Similarity and qualification conversions", "[typesystem][type_comparison]")
+{
+     using namespace ecpps::typeSystem;
+     const CharacterType kitten{CharacterSign::Char, "char", Qualifiers::None};
+     const CharacterType qualified{CharacterSign::Char, "const char", Qualifiers::Const};
+     const CharacterType signedChar{CharacterSign::SignedChar, "signed char", Qualifiers::None};
+     const ArrayType array{2, &kitten};
+     const ArrayType qualifiedArray{2, &qualified};
+     const ArrayType larger{3, &qualified};
+     CHECK(IsSimilar(&array, &qualifiedArray));
+     CHECK(IsReferenceCompatible(&array, &qualifiedArray));
+     CHECK_FALSE(IsReferenceCompatible(&qualifiedArray, &array));
+     CHECK_FALSE(IsSimilar(&array, &larger));
+     CHECK_FALSE(IsSimilar(&kitten, &signedChar));
+     CHECK_FALSE(IsReferenceRelated(&signedChar, &kitten));
+     CHECK_FALSE(IsSimilar(nullptr, nullptr));
+
+     const PointerType pointer{&kitten, "char*", Qualifiers::None};
+     const PointerType qualifiedPointer{&qualified, "const char*", Qualifiers::None};
+     const PointerType constantPointer{&qualified, "const char* const", Qualifiers::Const};
+     const PointerType source{&pointer, "char**", Qualifiers::None};
+     const PointerType unsafe{&qualifiedPointer, "const char**", Qualifiers::None};
+     const PointerType safe{&constantPointer, "const char* const*", Qualifiers::None};
+     CHECK(IsSimilar(&source, &unsafe));
+     CHECK_FALSE(unsafe.CompareTo(&source).IsValid());
+     CHECK(safe.CompareTo(&source).IsValid());
+     CHECK_FALSE(source.CompareTo(&safe).IsValid());
+}
+
 TEST_CASE("Type Comparison - operator==", "[typesystem][type_comparison]")
 {
      // Create some test types for comparison

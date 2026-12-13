@@ -1381,13 +1381,9 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::BindReferenceExpressio
      if (referenceType == nullptr || referent == nullptr) return nullptr;
 
      const auto* targetQualified = referenceType->BaseType()->CastTo<typeSystem::QualifiedType>();
-     const auto* sourceQualified = referent->Type()->CastTo<typeSystem::QualifiedType>();
-
      const bool sameUnqualified = typeSystem::IsReferenceRelated(referenceType->BaseType(), referent->Type());
-     const bool dropsConst = sameUnqualified && sourceQualified != nullptr && sourceQualified->IsConst() &&
-                             (targetQualified == nullptr || !targetQualified->IsConst());
-     const bool dropsVolatile = sameUnqualified && sourceQualified != nullptr && sourceQualified->IsVolatile() &&
-                                (targetQualified == nullptr || !targetQualified->IsVolatile());
+     const bool isIncompatible =
+          sameUnqualified && !typeSystem::IsReferenceCompatible(referent->Type(), referenceType->BaseType());
      const bool lvalueReference = referenceType->GetKind() == typeSystem::ReferenceType::Kind::LValue;
      const auto classConversionCost = !sameUnqualified && typeSystem::IsClass(referenceType->BaseType())
                                            ? ConstructorArgumentCost(referenceType->BaseType(), referent)
@@ -1403,7 +1399,7 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::BindReferenceExpressio
      const bool canBindTemporary = (!lvalueReference || (targetQualified != nullptr && targetQualified->IsConst())) &&
                                    (referent->IsRValue() || canConvertTemporary);
 
-     if (dropsConst || dropsVolatile || (!directBinding && !canBindTemporary))
+     if (isIncompatible || (!directBinding && !canBindTemporary))
      {
           DiagnosticSink::Report(
                this->GetContext(),
@@ -1862,9 +1858,7 @@ std::optional<std::size_t> ecpps::ir::IR::ConstructorArgumentCost(typeSystem::No
           const auto* target = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
           const auto* sourceType = argument->Type()->CastTo<typeSystem::QualifiedType>();
           const bool isReferenceRelated = typeSystem::IsReferenceRelated(reference->BaseType(), argument->Type());
-          if (isReferenceRelated && sourceType != nullptr &&
-              ((sourceType->IsConst() && (target == nullptr || !target->IsConst())) ||
-               (sourceType->IsVolatile() && (target == nullptr || !target->IsVolatile()))))
+          if (isReferenceRelated && !typeSystem::IsReferenceCompatible(argument->Type(), reference->BaseType()))
                return std::nullopt;
 
           const bool isLvalueReference = reference->GetKind() == typeSystem::ReferenceType::Kind::LValue;
