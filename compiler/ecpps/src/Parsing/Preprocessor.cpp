@@ -62,10 +62,11 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                                                                   std::vector<MacroReplacement>& macros,
                                                                   const std::string& fileName,
                                                                   std::set<std::filesystem::path>& includedFiles,
-                                                                  const std::vector<std::string>& includeDirectories)
+                                                                  const std::vector<std::string>& includeDirectories,
+                                                                  Location location)
 {
      std::vector<ecpps::PreprocessingToken> tokens{};
-     Location location{1, 0, 0, InternSourceFileName(fileName)};
+     if (location.line == 0) location = Location{1, 0, 0, InternSourceFileName(fileName)};
      auto Advance = [&](auto& it)
      {
           const char c = *it;
@@ -74,12 +75,12 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
           if (c == '\r')
           {
                if (it != source.end() && *it == '\n') ++it;
-               ++location.line;
+               location.line++;
                location.position = 0;
           }
           else if (c == '\n')
           {
-               ++location.line;
+               location.line++;
                location.position = 0;
           }
           else
@@ -107,6 +108,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
 
           if (character == '#' && location.position == 1)
           {
+               const auto directiveLocation = location;
                auto directiveIt = std::next(sourceIterator);
                location.position++;
                while (directiveIt != source.end() && (*directiveIt == ' ' || *directiveIt == '\t'))
@@ -176,8 +178,10 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                          {
                               const auto& includedSource = ecpps::fs::GetSourceScanner().GetFileContents(resolvedPath);
 
-                              ecpps::detail::AppendRange(tokens, Parse(includedSource, macros, resolvedPath.string(),
-                                                                       includedFiles, includeDirectories));
+                              const auto path = resolvedPath.string();
+                              const Location start{1, 0, 0, InternSourceFileName(path, directiveLocation)};
+                              ecpps::detail::AppendRange(tokens, Parse(includedSource, macros, path, includedFiles,
+                                                                       includeDirectories, start));
                          }
                     }
                     catch (const fs::FileNotFoundException& fileNotFound)
@@ -367,8 +371,8 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                          if (isCurrentBranch) builtSource += c;
                          Advance(sourceIterator);
                     }
-                    auto parsed = Parse(builtSource, macros, fileName, includedFiles, includeDirectories);
-                    for (auto& token : parsed) token.source.line += previousLine - 1;
+                    auto parsed = Parse(builtSource, macros, fileName, includedFiles, includeDirectories,
+                                        Location{previousLine, 0, 0, location.fileName});
 
                     tokens.reserve(tokens.size() + parsed.size());
                     ecpps::detail::AppendRange(tokens, parsed);
@@ -944,7 +948,7 @@ static std::vector<ecpps::PreprocessingToken> TokeniseExpandedMacro(const std::s
      auto tokens = ecpps::Preprocessor{stringPool}.Parse(expanded, macrosCopy, "", includedFiles);
      for (std::size_t i = 0; i < tokens.size(); i++)
      {
-          tokens[i].source.line = location.line;
+          tokens[i].source = location;
           tokens[i].source.position = location.position + i;
           tokens[i].source.endPosition = location.position + i;
      }

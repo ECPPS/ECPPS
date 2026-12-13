@@ -76,7 +76,8 @@ namespace ecpps
                                                               std::vector<MacroReplacement>& macros,
                                                               const std::string& fileName,
                                                               std::set<std::filesystem::path>& includedFiles,
-                                                              const std::vector<std::string>& includeDirectories = {});
+                                                              const std::vector<std::string>& includeDirectories = {},
+                                                              Location location = {});
           [[nodiscard]] std::vector<PreprocessingToken> Parse(const std::string& source,
                                                               std::vector<MacroReplacement>& macros,
                                                               const std::string& fileName,
