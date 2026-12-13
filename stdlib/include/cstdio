@@ -1,47 +1,12 @@
 #pragma once
-#include "__ecpps/sysvars.h"
 
-// int putc(_In_ int _Character, _Inout_ FILE* _Stream);
-
-_DLLEXPORT int putchar(int __character)
-{
-     _HANDLE __hConsole = __std_stdout_handle();
-     char __buffer = __character;
-     _DWORD __length = 1;
-     return __std_console_write(__hConsole, &__buffer, __length);
-}
-
-int getchar()
-{
-     _HANDLE __hConsole = __std_stdin_handle();
-     return __std_console_read(__hConsole);
-}
-
-int puts(const char* __buffer)
-{
-     int count = __std_cwrite(__buffer);
-     __std_cwrite("\n");
-     return count;
-}
+extern "C" int putchar(int __character);
+extern "C" int getchar();
+extern "C" int puts(const char* __buffer);
 
 namespace std
 {
-     int puts(const char* __buffer)
-     {
-          int count = __std_cwrite(__buffer);
-          __std_cwrite("\n");
-          return count;
-     }
-     int putchar(int __character)
-     {
-          _HANDLE __hConsole = __std_stdout_handle();
-          char __buffer = __character;
-          _DWORD __length = 1;
-          return __std_console_write(__hConsole, &__buffer, __length);
-     }
-     int getchar()
-     {
-          _HANDLE __hConsole = __std_stdin_handle();
-          return __std_console_read(__hConsole);
-     }
+     using ::getchar;
+     using ::putchar;
+     using ::puts;
 } // namespace std
