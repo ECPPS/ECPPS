@@ -681,9 +681,86 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
      const auto* terminal = TerminalId(name);
      const auto* id = dynamic_cast<const SimpleTemplateIdNode*>(terminal);
      const auto className = id ? id->Value() : dynamic_cast<const IdentifierNode&>(*terminal).Value();
+     std::vector<ClassBaseClause> bases{};
+     if (Match(TokenType::Colon))
+     {
+          while (true)
+          {
+               AccessSpecifier accessSpecifier =
+                    key == ClassKey::Class ? AccessSpecifier::Private : AccessSpecifier::Public;
+               bool baseAccessHasBeenSet = false;
+               bool isVirtual = false;
+
+               while (Peek().type == TokenType::Keyword)
+               {
+                    const auto& keyword = Peek().AsKeyword();
+                    if (keyword == "public")
+                    {
+                         if (baseAccessHasBeenSet)
+                         {
+                              this->_diagnostics.get().diagnosticsList.push_back(
+                                   std::make_unique<diagnostics::SyntaxError>(
+                                        "cannot set more than 1 access specifier per base", Peek().location));
+                         }
+                         accessSpecifier = AccessSpecifier::Public;
+                         baseAccessHasBeenSet = true;
+                         Advance();
+                         continue;
+                    }
+                    if (keyword == "private")
+                    {
+                         if (baseAccessHasBeenSet)
+                         {
+                              this->_diagnostics.get().diagnosticsList.push_back(
+                                   std::make_unique<diagnostics::SyntaxError>(
+                                        "cannot set more than 1 access specifier per base", Peek().location));
+                         }
+                         accessSpecifier = AccessSpecifier::Private;
+                         baseAccessHasBeenSet = true;
+                         Advance();
+                         continue;
+                    }
+                    if (keyword == "protected")
+                    {
+                         if (baseAccessHasBeenSet)
+                         {
+                              this->_diagnostics.get().diagnosticsList.push_back(
+                                   std::make_unique<diagnostics::SyntaxError>(
+                                        "cannot set more than 1 access specifier per base", Peek().location));
+                         }
+                         accessSpecifier = AccessSpecifier::Protected;
+                         baseAccessHasBeenSet = true;
+                         Advance();
+                         continue;
+                    }
+                    if (keyword == "virtual")
+                    {
+                         if (isVirtual)
+                         {
+                              this->_diagnostics.get().diagnosticsList.push_back(
+                                   std::make_unique<diagnostics::SyntaxError>(
+                                        "virtual can appear only once in a base-specifier", Peek().location));
+                         }
+                         isVirtual = true;
+                         Advance();
+                         continue;
+                    }
+               }
+
+               auto base = ParseIdExpression(context);
+               bases.emplace_back(accessSpecifier, std::move(base), isVirtual);
+               if (Peek().type != TokenType::Operator || Peek().AsOperator() != ",") break;
+               Advance(); // ,
+          }
+     }
      if (!Match(TokenType::LeftBrace))
      {
           source.endPosition = Peek().location.endPosition;
+          if (!bases.empty())
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(
+                    std::make_unique<diagnostics::SyntaxError>("base classes can only appear on definitions", source));
+          }
 
           return std::unique_ptr<ClassType, ecpps::ast::ASTDeleter>(
                new (context) ClassType(className, key, isConst, isVolatile, source, std::move(name)));
@@ -704,8 +781,8 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
           this->_diagnostics.get().diagnosticsList.push_back(
                std::make_unique<diagnostics::SyntaxError>("Not implemented", Peek().location));
 
-     return std::unique_ptr<ClassDefNode, ecpps::ast::ASTDeleter>(
-          new (context) ClassDefNode(className, key, std::move(body), isConst, isVolatile, source, std::move(name)));
+     return std::unique_ptr<ClassDefNode, ecpps::ast::ASTDeleter>(new (context) ClassDefNode(
+          className, key, std::move(body), isConst, isVolatile, source, std::move(bases), std::move(name)));
 }
 
 NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
