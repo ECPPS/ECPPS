@@ -6,12 +6,16 @@ on:
       - development
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
-    branches:
-      - development
     types: [checks_requested]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: pr-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.event_name == 'pull_request'
+        && format('pr-{0}', github.event.pull_request.number)
+        || format('merge-group-{0}', github.sha) }}
   cancel-in-progress: true
 
 jobs:
