@@ -1167,11 +1167,28 @@ Expression ecpps::ir::IR::ParseArithmeticNegationExpression(Expression operand, 
                                                    wasConstexpr);
           }
 
+          const bool isConstantExpression = operand->IsConstantExpression();
+          if (isConstantExpression)
+          {
+               const auto constant = operand->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
+               if (constant.has_value() && std::holds_alternative<std::uint64_t>(constant->variant))
+               {
+                    const auto width = integralType->Width();
+                    auto value = std::uint64_t{} - std::get<std::uint64_t>(constant->variant);
+                    if (width < std::numeric_limits<std::uint64_t>::digits) value &= (std::uint64_t{1} << width) - 1;
+                    return std::make_unique<PRValue>(
+                         integralType,
+                         std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                                       IntegralNode(value, source)},
+                         true);
+               }
+          }
+
           return std::make_unique<PRValue>(operandType,
                                            std::unique_ptr<high::ArithmeticNegationNode, IRDeleter>{
                                                 new (*this->GetContext().nodeAllocator)
                                                      high::ArithmeticNegationNode(std::move(operand), source)},
-                                           false);
+                                           isConstantExpression);
      }
 
      throw TracedException("Not implemented");
@@ -1320,19 +1337,20 @@ Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& nod
      if (operand == nullptr) return nullptr;
 
      bool hasMemberOperator = typeSystem::IsClass(operand->Type());
-     if (hasMemberOperator && operator_ == ast::Operator::Ampersand)
+     if (hasMemberOperator && (operator_ == ast::Operator::Ampersand || operator_ == ast::Operator::Exclamation))
      {
           const auto* classType = operand->Type()->CastTo<typeSystem::ClassType>();
           const auto classRecord = classType != nullptr
                                         ? this->GetContext().classTable->classes.find(classType->Info().id)
                                         : this->GetContext().classTable->classes.end();
-          hasMemberOperator = classRecord != this->GetContext().classTable->classes.end() &&
-                              classRecord->second.scope != nullptr &&
-                              std::ranges::any_of(classRecord->second.scope->functions,
-                                                  [](const auto& function)
-                                                  {
-                                                       return function->Name() == "operator&";
-                                                  });
+          hasMemberOperator =
+               classRecord != this->GetContext().classTable->classes.end() && classRecord->second.scope != nullptr &&
+               std::ranges::any_of(classRecord->second.scope->functions,
+                                   [operator_](const auto& function)
+                                   {
+                                        return function->Name() ==
+                                               (operator_ == ast::Operator::Ampersand ? "operator&" : "operator!");
+                                   });
      }
      if (hasMemberOperator)
      {
@@ -1348,6 +1366,14 @@ Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& nod
                                          std::move(arguments), node.Source());
      }
 
+     if (IsBoolean(operand->Type()) && (operator_ == ast::Operator::Increment || operator_ == ast::Operator::Decrement))
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "Increment and decrement require a non-boolean arithmetic or pointer operand", node.Source()));
+          return nullptr;
+     }
      switch (operator_)
      {
      case ast::Operator::Plus:
@@ -1366,33 +1392,22 @@ Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& nod
      case ast::Operator::Ampersand: return this->ParseAddressOfExpression(std::move(operand), node.Source());
      case ast::Operator::Tilde: return this->ParseBitwiseNotExpression(std::move(operand), node.Source());
      case ast::Operator::Exclamation:
-          if (const auto* functionType = operand->Type()->CastTo<typeSystem::FunctionType>())
-          {
-               operand = ConvertTo(std::move(operand), PointerTo(functionType));
-               if (operand == nullptr) return nullptr;
-          }
-          if (!IsScalar(operand->Type()))
-          {
-               DiagnosticSink::Report(this->GetContext(),
-                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                           "The built-in unary ! operator requires a scalar operand", node.Source()));
-               return nullptr;
-          }
-          {
-               auto nonZero = MakeNonZeroTest(std::move(operand), node.Source());
-               const auto* boolType = nonZero->Type();
-               auto falseValue =
-                    std::make_unique<PRValue>(boolType,
-                                              std::unique_ptr<IntegralNode, IRDeleter>{new (
-                                                   *this->GetContext().nodeAllocator) IntegralNode(0, node.Source())},
-                                              true);
-               return std::make_unique<PRValue>(boolType,
-                                                std::unique_ptr<high::CompareNode, IRDeleter>{
-                                                     new (*this->GetContext().nodeAllocator)
-                                                          high::CompareNode(std::move(nonZero), std::move(falseValue),
-                                                                            ComparisonPredicate::Equal, node.Source())},
-                                                false);
-          }
+     {
+          const auto* boolType =
+               GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});
+          auto nonZero = ConvertTo(std::move(operand), boolType, true);
+          if (!nonZero) return nullptr;
+          auto falseValue =
+               std::make_unique<PRValue>(boolType,
+                                         std::unique_ptr<IntegralNode, IRDeleter>{
+                                              new (*this->GetContext().nodeAllocator) IntegralNode(0, node.Source())},
+                                         true);
+          return std::make_unique<PRValue>(
+               boolType,
+               std::unique_ptr<high::CompareNode, IRDeleter>{new (*this->GetContext().nodeAllocator) high::CompareNode(
+                    std::move(nonZero), std::move(falseValue), ComparisonPredicate::Equal, node.Source())},
+               false);
+     }
      case ast::Operator::Increment:
           return node.UnaryType() == ast::UnaryOperatorType::Prefix
                       ? this->ParsePreIncrementExpression(std::move(operand), node.Source())
@@ -3599,11 +3614,10 @@ ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typ
                                                      high::PointerConversionNode(std::move(operand), target, source)),
                                            wasConstexpr);
      }
+     if (IsBoolean(target)) return ConvertTo(std::move(operand), target, true);
      const auto* integer = target->CastTo<typeSystem::IntegralType>();
      if (integer == nullptr || operand->Type()->CastTo<typeSystem::IntegralType>() == nullptr)
           return std::unexpected(CastFailure::Unsupported);
-     if (integer->CastTo<typeSystem::BooleanType>() != nullptr)
-          return MakeNonZeroTest(std::move(operand), source, true);
      if (integer->IsConst() || integer->IsVolatile())
      {
           auto request = ResolvedTypeToRequest(integer, false, false);

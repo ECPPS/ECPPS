@@ -723,17 +723,17 @@ namespace ecpps::ir
      class SSAImmNode final : public NodeBase
      {
      public:
-          explicit SSAImmNode(SSAPointer result, std::uint64_t value, Location source)
-              : NodeBase(NodeKind::Integer, source), _result(std::move(result)), _value(value)
+          explicit SSAImmNode(SSAPointer result, std::uint64_t value, Location source, bool isBoolean = false)
+              : NodeBase(NodeKind::Integer, source), _result(std::move(result)), _value(value), _isBoolean(isBoolean)
           {
                runtime_assert(this->_result != nullptr, "Invalid SSA result");
           }
 
-          [[nodiscard]] const SingleAssignRegisterNode& Result() const noexcept
+          [[nodiscard]] const SingleAssignRegisterNode& Result(void) const noexcept
           {
                return *this->_result;
           }
-          [[nodiscard]] std::uint64_t Value() const noexcept
+          [[nodiscard]] std::uint64_t Value(void) const noexcept
           {
                return this->_value;
           }
@@ -741,16 +741,23 @@ namespace ecpps::ir
           [[nodiscard]] std::string ToString(std::size_t indent) const override
           {
                return std::format("{: <{}}{} = {}", ' ', indent * ast::PrettyIndent, this->_result->ToString(0),
-                                  this->_value);
+                                  this->_isBoolean ? (this->_value == 0 ? "false" : "true")
+                                                   : std::to_string(this->_value));
+          }
+          [[nodiscard]] bool IsBoolean(void) const noexcept
+          {
+               return _isBoolean;
           }
 
      private:
           SSAPointer _result;
           std::uint64_t _value;
+          bool _isBoolean;
      };
 
      enum struct ConversionType : std::uint8_t
      {
+          BooleanToInteger,         // complex
           Reinterpret,              // same width, different sign
           ZeroExtension,            // widening (unsigned)
           SignExtension,            // widening (signed)
@@ -787,6 +794,7 @@ namespace ecpps::ir
                std::string_view nodeName = "__unknown_conversion";
                switch (this->_conversionType)
                {
+               case ecpps::ir::ConversionType::BooleanToInteger: nodeName = "__bool_to_integer"; break;
                case ecpps::ir::ConversionType::Reinterpret: nodeName = "__reinterpret"; break;
                case ecpps::ir::ConversionType::SignExtendAndReinterpret:
                     nodeName = "__sign_extend_and_reinterpret";
@@ -973,8 +981,8 @@ namespace ecpps::ir
      {
      public:
           explicit SSAStoreIntegerNode(const SingleAssignRegisterNode* target, std::size_t src, MemoryAccess access,
-                                       Location source)
-              : NodeBase(NodeKind::Store, source), _target(target), _src(src), _access(access)
+                                       Location source, bool isBoolean = false)
+              : NodeBase(NodeKind::Store, source), _target(target), _src(src), _access(access), _isBoolean(isBoolean)
           {
                runtime_assert(this->_target != nullptr, "Invalid SSA target");
 
@@ -995,17 +1003,22 @@ namespace ecpps::ir
           {
                return this->_src;
           }
+          [[nodiscard]] bool IsBoolean(void) const noexcept
+          {
+               return this->_isBoolean;
+          }
 
           [[nodiscard]] std::string ToString(std::size_t indent) const override
           {
                return std::format("{: <{}}store {} = {}", ' ', indent * ast::PrettyIndent, this->_target->ToString(0),
-                                  this->_src);
+                                  this->_isBoolean ? (this->_src == 0 ? "false" : "true") : std::to_string(this->_src));
           }
 
      private:
           const SingleAssignRegisterNode* _target;
           std::size_t _src;
           MemoryAccess _access;
+          bool _isBoolean;
      };
 
      class SSAArrayStoreNode final : public NodeBase

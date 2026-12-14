@@ -1433,10 +1433,12 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::BindReferenceExpressio
      RegisterPriorityInfo info{.regClass = RegisterClass::LocalVariable};
      auto allocation = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{new (allocator) SingleAssignRegisterNode(
           function->GetNextRegisterIndex(), info, referenceType->BaseType()->Width(),
-          referenceType->BaseType()->Alignment(), source)};
+          referenceType->BaseType()->Alignment(), source, referenceType->BaseType()->Size())};
+
      const auto* allocationRegister = allocation.get();
      this->_built.push_back(
           std::unique_ptr<AllocationNode, IRDeleter>{new (allocator) AllocationNode(std::move(allocation), source)});
+
      const auto* temporaryAddress = AddressOfAllocation(allocationRegister, referenceType->BaseType(), source);
      if (typeSystem::IsClass(referenceType->BaseType()))
      {

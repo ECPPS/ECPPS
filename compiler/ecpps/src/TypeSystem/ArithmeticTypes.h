@@ -50,8 +50,8 @@ namespace ecpps::typeSystem
           {
                return this->_sign;
           }
-          [[nodiscard]] std::size_t Size(void) const noexcept final;
-          [[nodiscard]] std::size_t Alignment(void) const noexcept final
+          [[nodiscard]] std::size_t Size(void) const noexcept override;
+          [[nodiscard]] std::size_t Alignment(void) const noexcept override
           {
                return Size();
           }
@@ -125,7 +125,15 @@ namespace ecpps::typeSystem
           {
           }
           [[nodiscard]] std::string RawName(void) const noexcept final;
+          [[nodiscard]] std::size_t Size(void) const noexcept final;
+          [[nodiscard]] std::size_t Alignment(void) const noexcept final;
           [[nodiscard]] std::size_t Width(void) const noexcept final;
+          [[nodiscard]] TypeTraits Traits(void) const noexcept final
+          {
+               auto traits = IntegralType::Traits();
+               traits.Set(TypeTraitEnum::Boolean);
+               return traits;
+          }
      };
 
      class NullptrType final : public QualifiedType

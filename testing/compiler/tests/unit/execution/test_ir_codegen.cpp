@@ -97,6 +97,39 @@ TEST_CASE("IR - Unreachable node emits x86-64 UD2", "[unit][ir][codegen]")
      CHECK((bytes[1] == std::byte{0x0b}));
 }
 
+TEST_CASE("IR - Boolean immediates and stores stringify as boolean values", "[unit][ir][bool]")
+{
+     Fixture fixture{};
+     INFO("cat kitten meow");
+
+     ecpps::ir::SSAImmNode trueImmediate{MakeSSA(fixture.irAllocator, 0), 42, Source, true};
+     ecpps::ir::SSAImmNode falseImmediate{MakeSSA(fixture.irAllocator, 1), 0, Source, true};
+     CHECK(trueImmediate.ToString(0).ends_with("true"));
+     CHECK(falseImmediate.ToString(0).ends_with("false"));
+
+     auto storage = MakeSSA(fixture.irAllocator, 2);
+     ecpps::ir::SSAStoreIntegerNode trueStore{storage.get(), 42, ecpps::ir::MemoryAccess{.alignment = 4}, Source, true};
+     ecpps::ir::SSAStoreIntegerNode falseStore{storage.get(), 0, ecpps::ir::MemoryAccess{.alignment = 4}, Source, true};
+     CHECK(trueStore.ToString(0).ends_with("true"));
+     CHECK(falseStore.ToString(0).ends_with("false"));
+}
+
+TEST_CASE("IR - Boolean value width is distinct from its object size", "[unit][ir][bool]")
+{
+     INFO("cat kitten meow");
+     ecpps::abi::api::Target target{};
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{target};
+     auto& abi = ecpps::abi::ABI::Current();
+     abi.booleanLayout = encoder.BooleanLayout();
+     abi.booleanValueWidth = encoder.BooleanValueWidth();
+
+     const ecpps::typeSystem::BooleanType kitten{"bool", ecpps::typeSystem::Qualifiers::None};
+     CHECK(kitten.Width() == encoder.BooleanValueWidth());
+     CHECK(kitten.Width() == 1);
+     CHECK(kitten.Size() == encoder.BooleanLayout().size);
+     CHECK(kitten.Width() != kitten.Size() * ecpps::typeSystem::CharWidth);
+}
+
 TEST_CASE("Codegen exact string pooling accepts external literal storage", "[unit][ir][codegen]")
 {
      std::array<char, 6> executable{'e', 'c', 'p', 'p', 's', '\0'};

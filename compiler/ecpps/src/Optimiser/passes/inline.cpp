@@ -473,8 +473,8 @@ namespace
           if (const auto* immediate = dynamic_cast<const SSAImmNode*>(&node))
           {
                auto result = state.NewResult(immediate->Result());
-               output.push_back(
-                    MakeNode<SSAImmNode>(state.allocator, std::move(result), immediate->Value(), node.Source()));
+               output.push_back(MakeNode<SSAImmNode>(state.allocator, std::move(result), immediate->Value(),
+                                                     node.Source(), immediate->IsBoolean()));
                return true;
           }
           if (const auto* compare = dynamic_cast<const SSACompareNode*>(&node))
@@ -540,7 +540,7 @@ namespace
           if (const auto* store = dynamic_cast<const SSAStoreIntegerNode*>(&node))
           {
                output.push_back(MakeNode<SSAStoreIntegerNode>(state.allocator, state.Map(store->Target()), store->Src(),
-                                                              store->Access(), node.Source()));
+                                                              store->Access(), node.Source(), store->IsBoolean()));
                return true;
           }
           if (const auto* store = dynamic_cast<const SSAArrayStoreNode*>(&node))

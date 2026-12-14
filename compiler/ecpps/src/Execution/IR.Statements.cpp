@@ -222,27 +222,8 @@ Expression ecpps::ir::IR::ParseCondition(const ast::NodePointer& conditionNode)
 {
      auto condition = ParseExpression(conditionNode);
      if (condition == nullptr) return nullptr;
-     if (const auto* functionType = condition->Type()->CastTo<typeSystem::FunctionType>())
-     {
-          condition = ConvertTo(std::move(condition), PointerTo(functionType));
-          if (condition == nullptr) return nullptr;
-     }
-
-     if (const auto* comparison = dynamic_cast<const high::CompareNode*>(condition->Value().get());
-         comparison != nullptr && !comparison->Materialises())
-          return condition;
-
-     if (!IsScalar(condition->Type()))
-     {
-          DiagnosticSink::Report(this->GetContext(),
-                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                      "Cannot contextually convert " + condition->Type()->Name() + " to bool",
-                                      condition->Value()->Source()));
-          return nullptr;
-     }
-
-     const auto source = condition->Value()->Source();
-     return MakeNonZeroTest(std::move(condition), source);
+     const auto* type = GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});
+     return ConvertTo(std::move(condition), type, true);
 }
 
 std::string ecpps::ir::IR::MakeLabelName(const std::string_view hint)

@@ -206,6 +206,7 @@ namespace ecpps::codegen
           std::size_t CallFunctionIndex(const ir::FunctionScope* contextPointer);
 
           void ParseNode(const ir::NodeBase* node);
+          void ParseCompareNode(const ir::SSACompareNode& node, const ir::SSABranchNode* branch = nullptr);
 
           void ParseAllocateNode(const ir::AllocationNode& node);
           void ParseReturnNode(const ir::SSAReturnNode& node);
@@ -262,19 +263,7 @@ namespace ecpps::codegen
           [[nodiscard]] std::size_t AllocateSyntheticVirtual(std::size_t width, std::size_t alignment,
                                                              AllocationDescriptor::Type type);
 
-          void ParseCompareNode(const ir::SSACompareNode& node);
           void ParseBranchNode(const ir::SSABranchNode& node);
-
-          struct PendingCompare
-          {
-               std::size_t resultSsa{};
-               std::size_t lhsSsa{};
-               std::size_t rhsSsa{};
-               std::size_t lhsVirtual{};
-               std::size_t rhsVirtual{};
-               ir::abstract::ConditionCode cc{};
-          };
-          std::optional<PendingCompare> _pendingCompare{};
      };
 
      struct AssemblyContext

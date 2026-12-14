@@ -111,13 +111,6 @@ std::size_t ecpps::codegen::ParsingContext::CallFunctionIndex(const ir::Function
 void ecpps::codegen::ParsingContext::ParseNode(const ir::NodeBase* node)
 {
      if (node == nullptr) return;
-     if (this->_pendingCompare.has_value() && node->Kind() != ecpps::ir::NodeKind::Branch)
-     {
-          this->diagnostics.push_back(std::make_unique<diagnostics::TypeError>(
-               "Materialising a comparison result outside of a branch is not supported yet", node->Source()));
-          this->_pendingCompare.reset();
-     }
-
      try
      {
           switch (node->Kind())
@@ -457,11 +450,19 @@ void ecpps::codegen::ParsingContext::ParseStoreIntNode(const ir::SSAStoreInteger
      auto ssaIndex = node.Target().Index();
      ir::abstract::VirtualRegister virtualIndex{this->virtualRegisterAllocationMap.FindVirtualBySSA(ssaIndex)};
      ir::abstract::VirtualRegister sourceVirtualised{node.Src()};
-     ir::abstract::VirtualInstruction instruction{
-          .type = ir::abstract::VirtualInstructionType::CopyInteger,
-          .operands = {virtualIndex, sourceVirtualised},
-          .memoryEffect = ir::abstract::MemoryEffect{.access = node.Access(), .isWrite = true},
-     };
+     ir::abstract::VirtualInstruction instruction{};
+     if (node.IsBoolean())
+     {
+          instruction.type = node.Src() == 0 ? ir::abstract::VirtualInstructionType::CopyFalse
+                                             : ir::abstract::VirtualInstructionType::CopyTrue;
+          instruction.operands = {virtualIndex};
+     }
+     else
+     {
+          instruction.type = ir::abstract::VirtualInstructionType::CopyInteger;
+          instruction.operands = {virtualIndex, sourceVirtualised};
+     }
+     instruction.memoryEffect = ir::abstract::MemoryEffect{.access = node.Access(), .isWrite = true};
      this->instructions.push_back(instruction);
 }
 void ecpps::codegen::ParsingContext::ParseArrayStoreNode(const ir::SSAArrayStoreNode& node)
@@ -483,11 +484,11 @@ void ecpps::codegen::ParsingContext::ParseArrayStoreNode(const ir::SSAArrayStore
           this->virtualRegisterAllocationMap.FindVirtualBySSA(node.Target().Index()),
      };
 
-     if (std::ranges::all_of(values,
-                             [](const std::uint32_t value)
-                             {
-                                  return value == 0;
-                             }))
+     if (!typeSystem::IsBoolean(arrayNode->Type()) && std::ranges::all_of(values,
+                                                                          [](const std::uint32_t value)
+                                                                          {
+                                                                               return value == 0;
+                                                                          }))
      {
           this->instructions.push_back({
                .type = ir::abstract::VirtualInstructionType::ZeroMemory,
@@ -501,9 +502,16 @@ void ecpps::codegen::ParsingContext::ParseArrayStoreNode(const ir::SSAArrayStore
      std::vector<Byte> bytes{};
      bytes.reserve(totalSize);
      for (const auto value : values)
+     {
+          if (typeSystem::IsBoolean(arrayNode->Type()))
+          {
+               target->encoder->AppendBoolean(bytes, value != 0);
+               continue;
+          }
           for (std::size_t byteIndex = 0; byteIndex < elementSize; byteIndex++)
                bytes.push_back(byteIndex < 4 ? static_cast<Byte>((value >> (byteIndex * 8)) & 0xFFu)
                                              : static_cast<Byte>(0));
+     }
 
      const auto stringIndex = this->assembly->AddString(bytes);
 
@@ -864,6 +872,22 @@ void ecpps::codegen::ParsingContext::ParseConvertNode(const ir::SSAConvertNode& 
 
      switch (node.Type())
      {
+     case ir::ConversionType::BooleanToInteger:
+     {
+          using enum ir::abstract::VirtualInstructionType;
+          const ir::abstract::VirtualRegister one{
+               AllocateSyntheticVirtual(targetSize, node.Result().AlignmentRequirement(),
+                                        AllocationDescriptor::Type::Temporary),
+          };
+          const ir::abstract::VirtualRegister zero{
+               AllocateSyntheticVirtual(targetSize, node.Result().AlignmentRequirement(),
+                                        AllocationDescriptor::Type::Temporary),
+          };
+          instructions.push_back({.type = CopyInteger, .operands = {one, ir::abstract::VirtualRegister{1}}});
+          instructions.push_back({.type = CopyInteger, .operands = {zero, ir::abstract::VirtualRegister{0}}});
+          instructions.push_back({.type = Select, .operands = {allocatedIndex, virtualOperand, one, zero}});
+          return;
+     }
      case ecpps::ir::ConversionType::Reinterpret: type = ir::abstract::VirtualInstructionType::Reinterpret; break;
      case ecpps::ir::ConversionType::SignExtendAndReinterpret:
           type = ir::abstract::VirtualInstructionType::SignExtendAndReinterpret;
@@ -910,6 +934,7 @@ void ecpps::codegen::ParsingContext::ParseAllocateNode(const ir::AllocationNode&
 {
      const auto index =
           this->AllocateVirtual(node.Node().Index(), node.Node().Width(), AllocationDescriptor::Type::Allocation);
+     this->target->registerMap->SetStorageSize(index, node.Node().StorageSize());
      this->target->registerMap->SetAlignment(index, node.Node().AlignmentRequirement());
 }
 void ecpps::codegen::ParsingContext::ParseIntNode(const ir::SSAImmNode& node)
@@ -921,6 +946,12 @@ void ecpps::codegen::ParsingContext::ParseIntNode(const ir::SSAImmNode& node)
      ir::abstract::VirtualRegister virtualIndex{
           this->AllocateVirtual(ssaIndex, width, AllocationDescriptor::Type::Temporary),
      };
+     if (node.IsBoolean())
+     {
+          using enum ir::abstract::VirtualInstructionType;
+          instructions.push_back({.type = node.Value() ? CopyTrue : CopyFalse, .operands = {virtualIndex}});
+          return;
+     }
      ir::abstract::VirtualRegister sourceVirtualised{node.Value()};
      ir::abstract::VirtualInstruction instruction{
           .type = ir::abstract::VirtualInstructionType::CopyInteger,
@@ -1490,9 +1521,21 @@ static Routine CompileRoutine(ecpps::codegen::AssemblyContext& context, const ec
                "The selected target ABI has no implemented lowering for this class-by-value signature",
                node.Scope()->source));
 
-     for (const auto& line : node.Body())
+     const auto& body = node.Body();
+     for (std::size_t index = 0; index < body.size(); index++)
      {
-          parseContext.ParseNode(line.get());
+          if (const auto* compare = dynamic_cast<const ecpps::ir::SSACompareNode*>(body[index].get());
+              compare && compare->Result().UseCount() == 1 && index + 1 < body.size())
+          {
+               if (const auto* branch = dynamic_cast<const ecpps::ir::SSABranchNode*>(body[index + 1].get());
+                   branch && &branch->Condition() == &compare->Result())
+               {
+                    parseContext.ParseCompareNode(*compare, branch);
+                    index++;
+                    continue;
+               }
+          }
+          parseContext.ParseNode(body[index].get());
      }
      parseContext.FinaliseControlFlow(optimiseJumps);
 
@@ -1542,7 +1585,7 @@ void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, S
      }
      config.stringArray = context.GetStringSection();
 }
-void ecpps::codegen::ParsingContext::ParseCompareNode(const ir::SSACompareNode& node)
+void ecpps::codegen::ParsingContext::ParseCompareNode(const ir::SSACompareNode& node, const ir::SSABranchNode* branch)
 {
      const auto lhsSsa = node.Left().Index();
      const auto rhsSsa = node.Right().Index();
@@ -1554,36 +1597,45 @@ void ecpps::codegen::ParsingContext::ParseCompareNode(const ir::SSACompareNode& 
                          this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(rhsVirtual).width,
                     "Widths don't match in a comparison");
 
-     this->_pendingCompare = PendingCompare{
-          .resultSsa = node.Result().Index(),
-          .lhsSsa = lhsSsa,
-          .rhsSsa = rhsSsa,
-          .lhsVirtual = lhsVirtual,
-          .rhsVirtual = rhsVirtual,
-          .cc = ToConditionCode(node.Predicate()),
+     using ir::abstract::VirtualRegister;
+     const auto cc = ToConditionCode(node.Predicate());
+     DereferenceSSA(lhsSsa);
+     DereferenceSSA(rhsSsa);
+     if (branch)
+     {
+          const auto trueId = LabelId(branch->TrueLabel());
+          EmitCompareAndJump(ir::abstract::Invert(cc), VirtualRegister{lhsVirtual}, VirtualRegister{rhsVirtual},
+                             LabelId(branch->FalseLabel()));
+          EmitJump(trueId);
+          return;
+     }
+     const VirtualRegister result{
+          AllocateVirtual(node.Result().Index(), node.Result().Width(), AllocationDescriptor::Type::Temporary),
      };
+     instructions.push_back({
+          .type = ir::abstract::VirtualInstructionType::CompareValue,
+          .operands =
+               {
+                    result,
+                    VirtualRegister{lhsVirtual},
+                    VirtualRegister{rhsVirtual},
+                    VirtualRegister{static_cast<std::size_t>(cc)},
+               },
+     });
 }
 
 void ecpps::codegen::ParsingContext::ParseBranchNode(const ir::SSABranchNode& node)
 {
-     if (!this->_pendingCompare.has_value() || this->_pendingCompare->resultSsa != node.Condition().Index())
-     {
-          this->diagnostics.push_back(std::make_unique<diagnostics::TypeError>(
-               "A branch condition must be produced by the comparison immediately preceding it", node.Source()));
-          this->_pendingCompare.reset();
-          return;
-     }
-
-     const auto pending = this->_pendingCompare.value();
-     this->_pendingCompare.reset();
-
-     const auto trueId = this->LabelId(node.TrueLabel());
-     const auto falseId = this->LabelId(node.FalseLabel());
-
-     this->DereferenceSSA(pending.lhsSsa);
-     this->DereferenceSSA(pending.rhsSsa);
-
-     this->EmitCompareAndJump(ir::abstract::Invert(pending.cc), ir::abstract::VirtualRegister{pending.lhsVirtual},
-                              ir::abstract::VirtualRegister{pending.rhsVirtual}, falseId);
+     using ir::abstract::VirtualRegister;
+     const auto& condition = node.Condition();
+     const VirtualRegister value{virtualRegisterAllocationMap.FindVirtualBySSA(condition.Index())};
+     const VirtualRegister falsity{
+          AllocateSyntheticVirtual(condition.Width(), condition.AlignmentRequirement(),
+                                   AllocationDescriptor::Type::Temporary),
+     };
+     instructions.push_back({.type = ir::abstract::VirtualInstructionType::CopyFalse, .operands = {falsity}});
+     this->DereferenceSSA(condition.Index());
+     const auto trueId = LabelId(node.TrueLabel());
+     this->EmitCompareAndJump(ir::abstract::ConditionCode::Equal, value, falsity, LabelId(node.FalseLabel()));
      this->EmitJump(trueId);
 }

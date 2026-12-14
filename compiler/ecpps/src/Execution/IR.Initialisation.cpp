@@ -351,9 +351,9 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 
           fscope.Locals().emplace_back(FunctionScope::LocalEntity{std::move(varEntry)});
           RegisterPriorityInfo info{.regClass = RegisterClass::LocalVariable};
-          auto ssaNodeUnique =
-               std::unique_ptr<ir::SingleAssignRegisterNode, IRDeleter>{new (allocator) ir::SingleAssignRegisterNode(
-                    ssaIndex, info, variableType->Width(), variableType->Alignment(), decl.name->Source())};
+          auto ssaNodeUnique = std::unique_ptr<ir::SingleAssignRegisterNode, IRDeleter>{new (
+               allocator) ir::SingleAssignRegisterNode(ssaIndex, info, variableType->Width(), variableType->Alignment(),
+                                                       decl.name->Source(), variableType->Size())};
           auto* ssaNode = ssaNodeUnique.get();
 
           function->RegisterAllocReg(varName, ssaNode);
@@ -475,12 +475,12 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
           }
 
           if (const auto* integralInitExpr = dynamic_cast<IntegralNode*>(initExpr->Value().get());
-              integralInitExpr != nullptr)
+              integralInitExpr != nullptr && !IsBoolean(variableType))
           {
                this->_built.push_back(std::unique_ptr<ir::SSAStoreIntegerNode, IRDeleter>{
-                    new (allocator)
-                         ir::SSAStoreIntegerNode(ssaNode, integralInitExpr->Value(),
-                                                 detail::AccessForStorage(variableType), decl.initialiser->Source())});
+                    new (allocator) ir::SSAStoreIntegerNode(ssaNode, integralInitExpr->Value(),
+                                                            detail::AccessForStorage(variableType),
+                                                            decl.initialiser->Source(), IsBoolean(variableType))});
           }
           else
           {
@@ -528,7 +528,7 @@ Expression ecpps::ir::IR::ParseDirectInitialisation(const ecpps::ast::NodePointe
      if (operand == nullptr) return nullptr;
      if (IsBoolean(desiredType) && IsBoolean(operand->Type())) return operand;
 
-     auto converted = ConvertTo(std::move(operand), desiredType);
+     auto converted = ConvertTo(std::move(operand), desiredType, true);
      if (converted == nullptr)
      {
           DiagnosticSink::Report(this->GetContext(),

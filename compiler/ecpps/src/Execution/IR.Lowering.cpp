@@ -206,12 +206,11 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
      if (auto* const integralNode = dynamic_cast<IntegralNode*>(valueNode))
      {
           const auto* type = expression->Type();
-          const auto width = type->CastTo<typeSystem::BooleanType>() != nullptr ? type->Size() * typeSystem::CharWidth
-                                                                                : type->Width();
+          const auto width = type->Width();
           auto result = CreateTemporaryRegister(*functionCtx, source, width, type->Alignment());
           auto* resultPtr = result.get();
           built.push_back(std::unique_ptr<SSAImmNode, IRDeleter>{
-               new (allocator) SSAImmNode(std::move(result), integralNode->Value(), source)});
+               new (allocator) SSAImmNode(std::move(result), integralNode->Value(), source, IsBoolean(type))});
           return resultPtr;
      }
 
@@ -431,7 +430,8 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           const bool fromSigned = fromIntegral->Sign() == typeSystem::Signedness::Signed;
           const auto fromSize = fromIntegral->Size();
 
-          if (fromSigned == targetSign)
+          if (IsBoolean(fromType)) type = ConversionType::BooleanToInteger;
+          else if (fromSigned == targetSign)
           {
                if (targetSize == fromSize) type = ConversionType::Reinterpret; // warn?
                else if (targetSize > fromSize)
@@ -823,42 +823,11 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
           if (leftReg == nullptr || rightReg == nullptr) return nullptr;
 
           const auto* type = expression->Type();
-          StorageSlot slot{.type = typeSystem::g_char.get(), .source = source};
-          const auto storeBoolean = [&](bool value)
-          {
-               auto immediate =
-                    CreateTemporaryRegister(*functionCtx, source, slot.type->Width(), slot.type->Alignment());
-               const auto* reg = immediate.get();
-               built.push_back(std::unique_ptr<SSAImmNode, IRDeleter>{
-                    new (allocator) SSAImmNode(std::move(immediate), value, source)});
-               StoreStorageSlot(slot, reg, built);
-          };
-          if (compareNode->Materialises())
-          {
-               RegisterPriorityInfo info{.regClass = RegisterClass::LocalVariable};
-               auto storage = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{
-                    new (allocator) SingleAssignRegisterNode(functionCtx->GetNextRegisterIndex(), info,
-                                                             slot.type->Width(), slot.type->Alignment(), source)};
-               slot.reg = storage.get();
-               built.push_back(std::unique_ptr<AllocationNode, IRDeleter>{
-                    new (allocator) AllocationNode(std::move(storage), source)});
-               storeBoolean(false);
-          }
-
           auto result = CreateTemporaryRegister(*functionCtx, source, type->Width(), type->Alignment());
           auto* resultPtr = result.get();
           built.push_back(std::unique_ptr<SSACompareNode, IRDeleter>{
                new (allocator) SSACompareNode(std::move(result), leftReg, rightReg, predicate, source)});
-          if (slot.reg == nullptr) return resultPtr;
-
-          const auto trueLabel = MakeLabelName("cast.true");
-          const auto endLabel = MakeLabelName("cast.end");
-          built.push_back(std::unique_ptr<SSABranchNode, IRDeleter>{
-               new (allocator) SSABranchNode(resultPtr, trueLabel, endLabel, source)});
-          built.push_back(std::unique_ptr<SSALabelNode, IRDeleter>{new (allocator) SSALabelNode(trueLabel, source)});
-          storeBoolean(true);
-          built.push_back(std::unique_ptr<SSALabelNode, IRDeleter>{new (allocator) SSALabelNode(endLabel, source)});
-          return LoadStorageSlot(slot, *functionCtx, built);
+          return resultPtr;
      }
 
      if ([[maybe_unused]] auto* const thisExpression = dynamic_cast<high::ThisExpressionNode*>(valueNode))

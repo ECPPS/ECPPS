@@ -435,10 +435,25 @@ ecpps::typeSystem::NonowningTypePointer ecpps::ir::IR::ParseType(const ast::Node
      return typeContext.Get(request);
 }
 
-Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const
+Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType, bool isDirect) const
 {
      if (expression == nullptr || toType == nullptr) return nullptr;
 
+     if (IsBoolean(toType))
+     {
+          if (isDirect && expression->Type()->CastTo<typeSystem::NullptrType>() != nullptr)
+               return std::make_unique<PRValue>(
+                    toType,
+                    std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                                  IntegralNode(false, expression->Value()->Source())},
+                    true);
+
+          if (const auto* array = expression->Type()->CastTo<typeSystem::ArrayType>())
+          {
+               expression = ConvertTo(std::move(expression), PointerTo(array->ElementType()));
+               if (!expression) return nullptr;
+          }
+     }
      if (const auto* functionType = expression->Type()->CastTo<typeSystem::FunctionType>();
          functionType != nullptr && toType->CastTo<typeSystem::BooleanType>() != nullptr)
      {
@@ -468,7 +483,8 @@ Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::Nonowning
 
      if (!comparison.IsValid())
      {
-          const auto userDefined = detail::FindConversionFunction(this->GetContext(), expression, toType);
+          const auto userDefined =
+               detail::FindConversionFunction(this->GetContext(), expression, toType, isDirect && IsBoolean(toType));
           if (userDefined.has_value())
           {
                if (userDefined->ambiguous || userDefined->function == nullptr)
@@ -720,7 +736,7 @@ Expression ecpps::ir::IR::ConvertIntegral(Expression expression, const typeSyste
      return nullptr;
 }
 
-Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& source, bool materialise) const
+Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& source) const
 {
      auto& allocator = *this->GetContext().nodeAllocator;
      const auto* operandType = operand->Type();
@@ -729,18 +745,18 @@ Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& so
      TypeRequest boolRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}};
      const auto* boolType = GetTypeContext().Get(boolRequest);
 
-     if (materialise)
-          if (const auto* integer = dynamic_cast<const IntegralNode*>(operand->Value().get()))
-               return std::make_unique<PRValue>(boolType,
-                                                std::unique_ptr<IntegralNode, IRDeleter>{
-                                                     new (allocator) IntegralNode(integer->Value() != 0, source)},
-                                                wasConstexpr);
+     if (IsBoolean(operandType)) return operand;
+     if (const auto* integer = dynamic_cast<const IntegralNode*>(operand->Value().get()))
+          return std::make_unique<PRValue>(
+               boolType,
+               std::unique_ptr<IntegralNode, IRDeleter>{new (allocator) IntegralNode(integer->Value() != 0, source)},
+               wasConstexpr);
 
      auto zero = std::make_unique<PRValue>(
           operandType, std::unique_ptr<IntegralNode, IRDeleter>{new (allocator) IntegralNode(0, source)}, true);
 
      auto compare = std::unique_ptr<high::CompareNode, IRDeleter>{new (allocator) high::CompareNode(
-          std::move(operand), std::move(zero), ComparisonPredicate::NotEqual, source, materialise)};
+          std::move(operand), std::move(zero), ComparisonPredicate::NotEqual, source)};
 
      return std::make_unique<PRValue>(boolType, std::move(compare), wasConstexpr);
 }
