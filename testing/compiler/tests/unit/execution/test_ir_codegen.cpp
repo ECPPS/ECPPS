@@ -155,3 +155,56 @@ TEST_CASE("VInst DCE preserves volatile loads and stores", "[unit][ir][codegen][
      CHECK((volatileStoreContext.instructions[0].memoryEffect->isWrite));
      CHECK((volatileStoreContext.instructions[0].memoryEffect->access.isVolatile));
 }
+
+TEST_CASE("Codegen - cat comparison materialises and selects numeric values", "[unit][ir][codegen][bool]")
+{
+     using namespace ecpps::ir::abstract;
+     using namespace ecpps::abi::encoders::x8664;
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+     const auto alternate = GENERATE(false, true);
+     const X8664VirtualInstructionEncoder::BooleanEncoding encoding =
+          alternate ? X8664VirtualInstructionEncoder::BooleanEncoding{.falsity = 42, .truth = 165}
+                    : X8664VirtualInstructionEncoder::BooleanEncoding{.falsity = 0, .truth = 1};
+     X8664VirtualInstructionEncoder encoder{target, EncodingSpillage::Aggressive, FramePointer::Keep, encoding};
+     for (std::size_t i = 0; i < 6; i++) target.registerMap->Describe(i, i == 2 ? 8 : 32, AllocationClass::Temporary);
+     using enum VirtualInstructionType;
+     const VirtualRegister cat{0};
+     const VirtualRegister kitten{1};
+     const VirtualRegister condition{2};
+     const VirtualRegister yes{3};
+     const VirtualRegister no{4};
+     const VirtualRegister result{5};
+     const auto encoded = encoder.Encode({
+          {.type = CopyInteger, .operands = {cat, VirtualRegister{256}}},
+          {.type = CopyInteger, .operands = {kitten, VirtualRegister{0}}},
+          {
+               .type = CompareValue,
+               .operands =
+                    {
+                         condition,
+                         cat,
+                         kitten,
+                         VirtualRegister{std::to_underlying(ConditionCode::NotEqual)},
+                    },
+          },
+          {.type = CopyInteger, .operands = {yes, VirtualRegister{1}}},
+          {.type = CopyInteger, .operands = {no, VirtualRegister{0}}},
+          {.type = Select, .operands = {result, condition, yes, no}},
+          {.type = Return, .operands = {result}},
+     });
+     ecpps::codegen::emitters::X8664Emitter emitter{};
+     bool sawSet = false;
+     bool sawMove = false;
+     for (const auto& instruction : encoded)
+     {
+          CAPTURE(encoder.Stringify(instruction));
+          if (instruction.opcode == X8664InstructionName::Setcc) sawSet = true;
+          if (instruction.opcode == X8664InstructionName::Cmov) sawMove = true;
+          if (instruction.opcode != X8664InstructionName::Ret)
+               CHECK_FALSE(emitter.EmitInstruction(instruction).empty());
+     }
+     CHECK(sawSet);
+     CHECK(sawMove);
+}

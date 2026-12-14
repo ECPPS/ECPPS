@@ -68,6 +68,8 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitInstruction(
      case abi::encoders::x8664::X8664InstructionName::Jmp: return this->EmitJmp(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Label: return this->EmitLabel(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Cmp: return this->EmitCmp(instruction.description);
+     case abi::encoders::x8664::X8664InstructionName::Setcc: return EmitConditional(instruction.description, false);
+     case abi::encoders::x8664::X8664InstructionName::Cmov: return EmitConditional(instruction.description, true);
      case abi::encoders::x8664::X8664InstructionName::Jcc: return this->EmitJcc(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Mul: return this->EmitMul(instruction.description);
      case abi::encoders::x8664::X8664InstructionName::Div: return this->EmitDiv(instruction.description);
