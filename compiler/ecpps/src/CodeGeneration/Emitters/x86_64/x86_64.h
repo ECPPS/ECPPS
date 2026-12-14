@@ -67,6 +67,8 @@ namespace ecpps::codegen::emitters
           [[nodiscard]] std::vector<std::byte> EmitJmp(const ir::abstract::DynamicBytecode& description);
           [[nodiscard]] std::vector<std::byte> EmitLabel(const ir::abstract::DynamicBytecode& description);
           [[nodiscard]] std::vector<std::byte> EmitCmp(const ir::abstract::DynamicBytecode& description);
+          [[nodiscard]] std::vector<std::byte> EmitConditional(const ir::abstract::DynamicBytecode& description,
+                                                               bool select);
           [[nodiscard]] std::vector<std::byte> EmitJcc(const ir::abstract::DynamicBytecode& description);
           [[nodiscard]] std::vector<std::byte> EmitMul(const ir::abstract::DynamicBytecode& description);
           [[nodiscard]] std::vector<std::byte> EmitDiv(const ir::abstract::DynamicBytecode& description);

@@ -771,6 +771,8 @@ int main(int argc, char* argv[])
 
           target.encoder->ApplyOptimisations(config.optimisations);
           target.platform->PrepareABI();
+          ecpps::abi::ABI::Current().booleanLayout = target.encoder->BooleanLayout();
+          ecpps::abi::ABI::Current().booleanValueWidth = target.encoder->BooleanValueWidth();
           ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
 
           auto emitter = CreateEmitter(config);

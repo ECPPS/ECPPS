@@ -44,6 +44,8 @@ namespace ecpps::abi
      {
      public:
           explicit ABI(ISA isa);
+          MemberLayoutInput booleanLayout{.size = 1, .alignment = 1};
+          std::size_t booleanValueWidth{1};
 
           static ABI& Current(void);
 

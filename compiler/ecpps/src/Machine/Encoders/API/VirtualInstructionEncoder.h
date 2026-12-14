@@ -3,6 +3,7 @@
 #include <string_view>
 #include <vector>
 #include "CodeGeneration/AbstractNodes.h"
+#include "Machine/ABI.h"
 #include "Machine/Machine.h"
 #include "Shared/Config.h"
 
@@ -21,6 +22,10 @@ namespace ecpps::abi::api
           {
           }
           virtual ~VirtualInstructionEncoder(void) = default;
+
+          [[nodiscard]] virtual MemberLayoutInput BooleanLayout(void) const noexcept = 0;
+          [[nodiscard]] virtual std::size_t BooleanValueWidth(void) const noexcept = 0;
+          virtual void AppendBoolean(std::vector<char8_t>& bytes, bool value) const = 0;
 
           [[nodiscard]] virtual std::vector<ir::abstract::Instruction> Encode(
                const std::vector<ir::abstract::VirtualInstruction>& input) = 0;

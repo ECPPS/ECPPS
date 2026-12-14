@@ -480,6 +480,16 @@ std::string ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Stringi
           const auto* c = std::launder(reinterpret_cast<const CmpInstruction*>(instruction.description.data()));
           return std::format("CMP.{} {}, {}", ToString(c->width), ToString(c->left), ToString(c->right));
      }
+     case X8664InstructionName::Setcc:
+     case X8664InstructionName::Cmov:
+     {
+          const auto& op =
+               *std::launder(reinterpret_cast<const ConditionalInstruction*>(instruction.description.data()));
+          if (instruction.opcode == X8664InstructionName::Setcc)
+               return std::format("SET{} {}", ToString(op.condition), ToString(RegisterOperand{op.destination}));
+          return std::format("CMOV{} {}, {}", ToString(op.condition), ToString(RegisterOperand{op.destination}),
+                             ToString(RegisterOperand{op.source}));
+     }
      case X8664InstructionName::Jcc:
      {
           const auto* j = std::launder(reinterpret_cast<const JccInstruction*>(instruction.description.data()));
@@ -665,6 +675,76 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           ecpps::detail::AppendRange(
                instructions, EncoderImplementation<ir::abstract::VirtualInstructionType::Label>(instruction.operands));
           break;
+     case ir::abstract::VirtualInstructionType::CopyTrue:
+     case ir::abstract::VirtualInstructionType::CopyFalse:
+     {
+          const auto literal =
+               instruction.type == ir::abstract::VirtualInstructionType::CopyTrue ? _boolean.truth : _boolean.falsity;
+          instructions = EncoderImplementation<ir::abstract::VirtualInstructionType::CopyInteger>(
+               {instruction.operands[0], ir::abstract::VirtualRegister{literal}});
+          break;
+     }
+     case ir::abstract::VirtualInstructionType::CompareValue:
+     case ir::abstract::VirtualInstructionType::Select:
+     {
+          const auto& operands = instruction.operands;
+          const auto destination = operands[0];
+          const bool isSelect = instruction.type == ir::abstract::VirtualInstructionType::Select;
+          for (const auto source : ir::abstract::SourceRegistersOf(instruction))
+               ecpps::detail::AppendRange(instructions, EnsureMaterialisation(source));
+
+          const auto width = MapWidth(GetVRM().GetWidth(destination));
+          const auto reg = this->_registerAllocator.Allocate(destination);
+          const RegisterOperand output{reg};
+          const auto lhs = RegisterOperand{PhysicalRegisterOf(operands[1])};
+          ir::abstract::Instruction operation{};
+          operation.description.resize(sizeof(ConditionalInstruction));
+
+          if (isSelect)
+          {
+               const auto moveWidth = width == Width::W8 ? Width::W32 : width;
+               instructions.push_back(BuildMov(moveWidth, output, RegisterOperand{PhysicalRegisterOf(operands[3])}));
+               instructions.push_back(
+                    BuildCmp(MapWidth(GetVRM().GetWidth(operands[1])), lhs, IntegerOperand{_boolean.falsity}));
+               operation.opcode = X8664InstructionName::Cmov;
+               new (operation.description.data()) ConditionalInstruction{
+                    .condition = ir::abstract::ConditionCode::NotEqual,
+                    .destination = reg,
+                    .source = PhysicalRegisterOf(operands[2]),
+                    .width = moveWidth,
+               };
+          }
+          else
+          {
+               instructions.push_back(BuildCmp(MapWidth(GetVRM().GetWidth(operands[1])), lhs,
+                                               RegisterOperand{PhysicalRegisterOf(operands[2])}));
+               operation.opcode = X8664InstructionName::Setcc;
+               new (operation.description.data()) ConditionalInstruction{
+                    .condition = static_cast<ir::abstract::ConditionCode>(operands[3].index),
+                    .destination = reg,
+                    .source = {},
+                    .width = Width::W8,
+               };
+          }
+          instructions.push_back(std::move(operation));
+          if (!isSelect && (this->_boolean.falsity != 0 || this->_boolean.truth != 1))
+          {
+               instructions.push_back(BuildArithmeticNegatation(width, output));
+               instructions.push_back(BuildBinaryAnd(
+                    width, output, IntegerOperand{static_cast<std::uint64_t>(_boolean.truth ^ _boolean.falsity)}));
+               instructions.push_back(BuildBinaryXor(width, output, IntegerOperand{_boolean.falsity}));
+          }
+          for (const auto source : ir::abstract::SourceRegistersOf(instruction)) DereferenceAndMaybeFree(source);
+          if (IsSpilled(destination))
+          {
+               instructions.push_back(BuildMov(width, EnsureStackSlot(destination), output));
+               this->_registerAllocator.Free(destination);
+               this->_evicted.insert(destination.index);
+          }
+          else
+               SetMaterialisedRegister(destination, reg);
+          break;
+     }
      case ecpps::ir::abstract::VirtualInstructionType::CompareAndJump:
           ecpps::detail::AppendRange(
                instructions,

@@ -58,6 +58,8 @@ namespace ecpps::abi::encoders::x8664
           constexpr static std::size_t Div = 23;
           constexpr static std::size_t UD2 = 24;
           constexpr static std::size_t FunctionAddress = 25;
+          constexpr static std::size_t Setcc = 26;
+          constexpr static std::size_t Cmov = 27;
      };
 
      enum struct EncodingSpillage : std::uint8_t
@@ -132,6 +134,7 @@ namespace ecpps::abi::encoders::x8664
           }
           [[nodiscard]] constexpr Width MapWidth(const std::size_t size)
           {
+               if (size < std::to_underlying(Width::W8)) return Width::W8;
                return static_cast<Width>(size);
           }
           struct RegisterOperand
@@ -248,6 +251,13 @@ namespace ecpps::abi::encoders::x8664
                Width width{};
                Operand left{};
                Operand right{};
+          };
+          struct ConditionalInstruction
+          {
+               ir::abstract::ConditionCode condition;
+               RegisterIndex destination;
+               RegisterIndex source;
+               Width width;
           };
           struct JccInstruction
           {
@@ -481,11 +491,31 @@ namespace ecpps::abi::encoders::x8664
 
      struct X8664VirtualInstructionEncoder final : api::VirtualInstructionEncoder
      {
+          struct BooleanEncoding
+          {
+               std::uint8_t falsity;
+               std::uint8_t truth;
+          };
           explicit X8664VirtualInstructionEncoder(api::Target& target,
                                                   const EncodingSpillage optimisation = EncodingSpillage::Aggressive,
-                                                  const FramePointer framePointer = FramePointer::Keep)
-              : VirtualInstructionEncoder(ISA::x86_64, target), _optimisation(optimisation), _framePointer(framePointer)
+                                                  const FramePointer framePointer = FramePointer::Keep,
+                                                  BooleanEncoding encoding = {.falsity = 0, .truth = 1})
+              : VirtualInstructionEncoder(ISA::x86_64, target), _boolean(encoding), _optimisation(optimisation),
+                _framePointer(framePointer)
           {
+          }
+
+          [[nodiscard]] MemberLayoutInput BooleanLayout(void) const noexcept final
+          {
+               return {.size = 1, .alignment = 1};
+          }
+          [[nodiscard]] std::size_t BooleanValueWidth(void) const noexcept final
+          {
+               return 1;
+          }
+          void AppendBoolean(std::vector<char8_t>& bytes, bool value) const final
+          {
+               bytes.push_back(static_cast<char8_t>(value ? _boolean.truth : _boolean.falsity));
           }
 
           [[nodiscard]] std::vector<ir::abstract::Instruction> Encode(
@@ -592,6 +622,8 @@ namespace ecpps::abi::encoders::x8664
           [[nodiscard]] static ir::abstract::Instruction BuildCmp(Width width, Operand left, Operand right);
           [[nodiscard]] static ir::abstract::Instruction BuildJcc(ir::abstract::ConditionCode condition,
                                                                   std::size_t labelId);
+
+          BooleanEncoding _boolean;
 
           template <ir::abstract::VirtualInstructionType TType>
           std::vector<ir::abstract::Instruction> EncoderImplementation(

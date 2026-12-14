@@ -125,6 +125,10 @@ namespace ecpps::ir::abstract
           LoadStringAddress,
           UnconditionalJump,
           Label,
+          CopyTrue,
+          CopyFalse,
+          CompareValue,
+          Select,
           CompareAndJump,
           Multiplication,
           ZeroMemory,
@@ -169,6 +173,10 @@ namespace ecpps::ir::abstract
           case VirtualInstructionType::LoadStringAddress: return "string";
           case VirtualInstructionType::UnconditionalJump: return "jump";
           case VirtualInstructionType::Label: return "label";
+          case VirtualInstructionType::CopyTrue: return "true";
+          case VirtualInstructionType::CopyFalse: return "false";
+          case VirtualInstructionType::CompareValue: return "compare-value";
+          case VirtualInstructionType::Select: return "select";
           case VirtualInstructionType::CompareAndJump: return "compare-and-jump";
           case VirtualInstructionType::Multiplication: return "multiply";
           case VirtualInstructionType::Division: return "divide";
@@ -216,6 +224,12 @@ namespace ecpps::ir::abstract
 
           switch (instruction.type)
           {
+          case Type::CompareValue:
+               emit(1);
+               emit(2);
+               return;
+          case Type::CopyTrue:
+          case Type::CopyFalse:
           case Type::CopyInteger:
           case Type::LoadStringAddress:
           case Type::LoadFunctionAddress:
@@ -308,6 +322,7 @@ namespace ecpps::ir::abstract
           std::optional<State> materialised;
           State currentValue{};
           std::size_t width{};
+          std::size_t storageSize{};
           AllocationClass allocationClass = AllocationClass::Temporary;
 
           std::size_t alignmentRequirements = 1;
@@ -380,9 +395,15 @@ namespace ecpps::ir::abstract
           }
           [[nodiscard]] std::size_t GetSize(VirtualRegisterUsable auto reg) const
           {
+               const auto storageSize = DataFromRegister(reg).storageSize;
+               if (storageSize != 0) return storageSize;
                const auto width = GetWidth(reg);
                const auto charBit = typeSystem::CharWidth;
                return (width + charBit - 1) / charBit;
+          }
+          void SetStorageSize(VirtualRegisterUsable auto reg, const std::size_t storageSize)
+          {
+               DataFromRegister(reg).storageSize = storageSize;
           }
           [[nodiscard]] std::size_t GetAlignment(VirtualRegisterUsable auto reg) const
           {
