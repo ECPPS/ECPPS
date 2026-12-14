@@ -179,13 +179,16 @@ TEST_CASE("Codegen - cat comparison materialises and selects numeric values", "[
      const auto encoded = encoder.Encode({
           {.type = CopyInteger, .operands = {cat, VirtualRegister{256}}},
           {.type = CopyInteger, .operands = {kitten, VirtualRegister{0}}},
-          {.type = CompareValue,
-           .operands = {
-                condition,
-                cat,
-                kitten,
-                VirtualRegister{std::to_underlying(ConditionCode::NotEqual)},
-           },},
+          {
+               .type = CompareValue,
+               .operands =
+                    {
+                         condition,
+                         cat,
+                         kitten,
+                         VirtualRegister{std::to_underlying(ConditionCode::NotEqual)},
+                    },
+          },
           {.type = CopyInteger, .operands = {yes, VirtualRegister{1}}},
           {.type = CopyInteger, .operands = {no, VirtualRegister{0}}},
           {.type = Select, .operands = {result, condition, yes, no}},
