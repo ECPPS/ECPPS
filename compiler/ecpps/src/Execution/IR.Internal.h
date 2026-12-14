@@ -1,7 +1,10 @@
 #pragma once
+#include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,8 +18,31 @@
 #include "Parsing/ASTs/Type.h"
 #include "Shared/Error.h"
 #include "TypeSystem/ClassInfo.h"
+#include "TypeSystem/CompoundTypes.h"
+
 namespace ecpps::ir::detail
 {
+     [[nodiscard]] inline typeSystem::NonowningTypePointer StripArrayLayers(typeSystem::NonowningTypePointer type)
+     {
+          const auto* arrayType = type->CastTo<typeSystem::ArrayType>();
+          return arrayType == nullptr ? type : StripArrayLayers(arrayType->ElementType());
+     }
+
+     void InitialiseDirectBases(
+          const typeSystem::ClassInfo& info,
+          std::invocable<const typeSystem::ClassBase&, typeSystem::NonowningTypePointer> auto&& initialiseBase)
+     {
+          std::ranges::for_each(info.bases,
+                                [&](const typeSystem::ClassBase& base)
+                                {
+                                     const auto* baseType = GetTypeContext().Get(TypeRequest{
+                                          .kind = TypeKind::Compound,
+                                          .data = ClassRequest{.id = base.id},
+                                     });
+                                     std::invoke(initialiseBase, base, baseType);
+                                });
+     }
+
      void InitialiseBuiltinTypes(Context& context);
      [[nodiscard]] std::string FormatTypeName(typeSystem::NonowningTypePointer type);
      [[nodiscard, maybe_unused]] MemoryAccess AccessFor(typeSystem::NonowningTypePointer type);

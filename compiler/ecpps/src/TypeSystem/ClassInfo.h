@@ -59,6 +59,13 @@ namespace ecpps::typeSystem
           std::size_t offset{}; // valid once ::Complete
           Location source{0, 0, 0};
      };
+     struct ClassBase
+     {
+          ClassId id{InvalidClassId};
+          Access access = Access::Public;
+          bool isVirtual{};
+          std::size_t offset{};
+     };
      struct ClassInfo
      {
           enum struct Property : std::uint32_t // NOLINT
@@ -88,7 +95,9 @@ namespace ecpps::typeSystem
           std::size_t size{};       // valid once ::Complete
           std::size_t alignment{};  // valid once ::Complete
           bool triviallyCopyable{}; // valid once ::Complete; computed from the member types
+          bool isEmpty{};           // valid once ::Complete
           std::bitset<PropertyCount> properties{};
+          std::vector<ClassBase> bases{};
           std::vector<ClassField> fields{};
 
           std::optional<std::string> instantiationKey{};

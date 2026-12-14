@@ -231,14 +231,116 @@ ecpps::typeSystem::ClassId ecpps::ir::IR::DefineClass(const ast::ClassDefNode& n
 
      this->GetContext().contextSequence.push_back(std::make_shared<ClassContext>(rawScope, id));
 
+     std::vector<typeSystem::ClassBase> bases{};
+     bases.reserve(node.Bases().size());
+     if (node.Key() == ast::ClassKey::Union && !node.Bases().empty())
+          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                          "A union cannot have base classes", node.Source()));
+     std::ranges::for_each(
+          node.Bases(),
+          [&](const ast::ClassBaseClause& base)
+          {
+               if (node.Key() == ast::ClassKey::Union) return;
+               // TODO: virtual bases need shared-subobject layout and lifetime handling
+
+               if (base.isVirtual)
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         std::make_unique<diagnostics::Warning>(
+                              "warning", "Virtual base classes are not implemented yet", base.node->Source()));
+
+               const typeSystem::ClassInfo* baseInfo = nullptr;
+               if (const auto* nameNode = dynamic_cast<const ast::IdentifierNode*>(base.node.get()))
+               {
+                    const auto lookup = LookupTypeName(std::string{nameNode->Value().View()});
+                    if (lookup.kind == TypeNameLookup::Kind::Class) baseInfo = &types.Class(lookup.classId);
+                    else if (lookup.kind == TypeNameLookup::Kind::Alias && lookup.alias != nullptr)
+                         if (const auto* classType = lookup.alias->CastTo<typeSystem::ClassType>())
+                              baseInfo = &classType->Info();
+               }
+               else if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(base.node.get()))
+               {
+                    const auto request = TemplateTypeToRequest(*templateId, nullptr, true);
+                    if (const auto* baseType = types.Get(request); baseType != nullptr)
+                         if (const auto* classType = baseType->CastTo<typeSystem::ClassType>())
+                              baseInfo = &classType->Info();
+               }
+               else if (dynamic_cast<const ast::QualifiedType*>(base.node.get()) != nullptr)
+               {
+                    const auto request = TypeASTToRequest(base.node, true);
+                    if (const auto* baseType = types.Get(request); baseType != nullptr)
+                         if (const auto* classType = baseType->CastTo<typeSystem::ClassType>())
+                              baseInfo = &classType->Info();
+               }
+               if (baseInfo == nullptr)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Base '{}' does not name a class type", base.node->ToString(0)),
+                              base.node->Source()));
+                    return;
+               }
+               if (baseInfo->id == id || baseInfo->state == typeSystem::ClassState::Defining)
+               {
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                "A class cannot derive from itself", base.node->Source()));
+                    return;
+               }
+               if (!baseInfo->IsComplete())
+               {
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                std::format("Base class '{}' is incomplete", baseInfo->DisplayName()),
+                                                base.node->Source()));
+                    return;
+               }
+               if (baseInfo->kind == typeSystem::ClassKind::Union)
+               {
+                    DiagnosticSink::Report(this->GetContext(),
+                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                "A union cannot be used as a base class", base.node->Source()));
+                    return;
+               }
+               if (std::ranges::any_of(bases,
+                                       [baseInfo](const typeSystem::ClassBase& existing)
+                                       {
+                                            return existing.id == baseInfo->id;
+                                       }))
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Base class '{}' is specified more than once", baseInfo->DisplayName()),
+                              base.node->Source()));
+                    return;
+               }
+               const auto baseAccess = [&]
+               {
+                    switch (base.access)
+                    {
+                    case ast::AccessSpecifier::Private: return typeSystem::Access::Private;
+                    case ast::AccessSpecifier::Protected: return typeSystem::Access::Protected;
+                    case ast::AccessSpecifier::Public: return typeSystem::Access::Public;
+                    }
+                    return typeSystem::Access::Private;
+               }();
+               bases.push_back({.id = baseInfo->id, .access = baseAccess, .isVirtual = base.isVirtual});
+          });
+
      auto access = node.Key() == ast::ClassKey::Class ? typeSystem::Access::Private : typeSystem::Access::Public;
      std::vector<typeSystem::ClassField> fields{};
      std::vector<DeferredMemberInitialiser> deferredInitialisers{};
      std::vector<DeferredFunctionBody> deferredFunctionBodies{};
-     for (const auto& member : node.MemberSpecifiers())
-          ParseClassMember(member, id, access, fields, deferredInitialisers, deferredFunctionBodies);
+     std::ranges::for_each(node.MemberSpecifiers(),
+                           [&](const ASTNodePointer& member)
+                           {
+                                ParseClassMember(member, id, access, fields, deferredInitialisers,
+                                                 deferredFunctionBodies);
+                           });
 
-     types.Complete(id, std::move(fields));
+     types.Complete(id, std::move(fields), std::move(bases));
 
      DeclareImplicitConstructors(id);
      MarkDefaultedConstructorsDeleted(id);
@@ -265,32 +367,54 @@ void ecpps::ir::IR::DeclareImplicitConstructors(const typeSystem::ClassId id)
      auto& classRecord = this->GetContext().classTable->classes[id];
 
      bool copyParameterIsConst = true;
-     for (const auto& field : info.fields)
-     {
-          if (field.isMutable) continue;
-          const auto* memberType = field.type;
-          while (const auto* arrayType = memberType->CastTo<typeSystem::ArrayType>())
-               memberType = arrayType->ElementType();
-          const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
-          if (memberClass == nullptr) continue;
-          const auto memberRecord = this->GetContext().classTable->classes.find(memberClass->Info().id);
-          bool hasConstCopyConstructor = false;
-          if (memberRecord != this->GetContext().classTable->classes.end())
-               for (const auto& candidate : memberRecord->second.constructors)
+     copyParameterIsConst =
+          copyParameterIsConst &&
+          std::ranges::all_of(
+               info.bases,
+               [&](const typeSystem::ClassBase& base)
                {
-                    if (!candidate.isCopyConstructor || candidate.parameters.size() != 1) continue;
-                    const auto* reference = candidate.parameters.front().type->CastTo<typeSystem::ReferenceType>();
-                    if (reference == nullptr || reference->GetKind() != typeSystem::ReferenceType::Kind::LValue)
-                         continue;
-                    const auto* qualified = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
-                    if (qualified != nullptr && qualified->IsConst())
-                    {
-                         hasConstCopyConstructor = true;
-                         break;
-                    }
-               }
-          if (!hasConstCopyConstructor) copyParameterIsConst = false;
-     }
+                    const auto baseRecord = this->GetContext().classTable->classes.find(base.id);
+                    if (baseRecord == this->GetContext().classTable->classes.end()) return false;
+                    return std::ranges::any_of(
+                         baseRecord->second.constructors,
+                         [](const ClassConstructor& candidate)
+                         {
+                              if (!candidate.isCopyConstructor || candidate.parameters.size() != 1) return false;
+                              const auto* reference =
+                                   candidate.parameters.front().type->CastTo<typeSystem::ReferenceType>();
+                              if (reference == nullptr ||
+                                  reference->GetKind() != typeSystem::ReferenceType::Kind::LValue)
+                                   return false;
+                              const auto* qualified = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
+                              return qualified != nullptr && qualified->IsConst();
+                         });
+               });
+     std::ranges::for_each(
+          info.fields,
+          [&](const typeSystem::ClassField& field)
+          {
+               if (field.isMutable) return;
+               const auto* memberType = detail::StripArrayLayers(field.type);
+               const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
+               if (memberClass == nullptr) return;
+               const auto memberRecord = this->GetContext().classTable->classes.find(memberClass->Info().id);
+               const bool hasConstCopyConstructor =
+                    memberRecord != this->GetContext().classTable->classes.end() &&
+                    std::ranges::any_of(
+                         memberRecord->second.constructors,
+                         [](const ClassConstructor& candidate)
+                         {
+                              if (!candidate.isCopyConstructor || candidate.parameters.size() != 1) return false;
+                              const auto* reference =
+                                   candidate.parameters.front().type->CastTo<typeSystem::ReferenceType>();
+                              if (reference == nullptr ||
+                                  reference->GetKind() != typeSystem::ReferenceType::Kind::LValue)
+                                   return false;
+                              const auto* qualified = reference->BaseType()->CastTo<typeSystem::QualifiedType>();
+                              return qualified != nullptr && qualified->IsConst();
+                         });
+               if (!hasConstCopyConstructor) copyParameterIsConst = false;
+          });
 
      const auto* classType =
           GetTypeContext().Get(TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = id}});

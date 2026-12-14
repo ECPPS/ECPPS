@@ -354,6 +354,43 @@ namespace ecpps::ir
                                           });
           }
 
+          void CollectClassSubobjects(const typeSystem::ClassInfo& classInfo, const std::size_t baseOffset,
+                                      std::vector<abi::ClassSubobjectLayoutInput>& result) const
+          {
+               result.push_back({.id = classInfo.id, .offset = baseOffset});
+               std::ranges::for_each(classInfo.bases,
+                                     [&](const typeSystem::ClassBase& base)
+                                     {
+                                          this->CollectClassSubobjects(this->Class(base.id), baseOffset + base.offset,
+                                                                       result);
+                                     });
+               std::ranges::for_each(classInfo.fields,
+                                     [&](const typeSystem::ClassField& field)
+                                     {
+                                          this->CollectTypeSubobjects(field.type, baseOffset + field.offset, result);
+                                     });
+          }
+
+          void CollectTypeSubobjects(typeSystem::NonowningTypePointer type, const std::size_t baseOffset,
+                                     std::vector<abi::ClassSubobjectLayoutInput>& result) const
+          {
+               if (type == nullptr) return;
+               if (const auto* classType = type->CastTo<typeSystem::ClassType>())
+               {
+                    this->CollectClassSubobjects(classType->Info(), baseOffset, result);
+                    return;
+               }
+               const auto* array = type->CastTo<typeSystem::ArrayType>();
+               if (array == nullptr) return;
+               std::ranges::for_each(std::views::iota(0uz, array->ElementCount()),
+                                     [&](const std::size_t index)
+                                     {
+                                          this->CollectTypeSubobjects(
+                                               array->ElementType(),
+                                               baseOffset + (index * array->ElementType()->Size()), result);
+                                     });
+          }
+
      public:
           explicit TypeContext(void) = default;
           // typeSystem::TypeId PushType(typeSystem::OwningTypePointer type)
@@ -453,29 +490,75 @@ namespace ecpps::ir
                runtime_assert(info.state == typeSystem::ClassState::Declared, "Class defined twice");
                info.state = typeSystem::ClassState::Defining;
           }
-          void Complete(typeSystem::ClassId id, std::vector<typeSystem::ClassField> fields)
+          void Complete(typeSystem::ClassId id, std::vector<typeSystem::ClassField> fields,
+                        std::vector<typeSystem::ClassBase> bases = {})
           {
                auto& info = this->_classes.at(std::to_underlying(id));
                runtime_assert(info.state == typeSystem::ClassState::Defining, "Complete() without BeginDefinition()");
 
                std::vector<abi::MemberLayoutInput> inputs;
-               inputs.reserve(fields.size());
+               const auto subobjectInputCount = bases.size() + fields.size();
+               inputs.reserve(subobjectInputCount);
+               std::vector<std::vector<abi::ClassSubobjectLayoutInput>> classSubobjects{};
+               classSubobjects.reserve(subobjectInputCount);
                bool triviallyCopyable = true;
                bool triviallyDestructible = !info.Has(typeSystem::ClassInfo::Property::NontrivialDestructor);
-               for (const auto& field : fields)
-               {
-                    runtime_assert(field.type != nullptr && field.type->IsComplete(),
-                                   "Incomplete member reached layout");
-                    triviallyCopyable = triviallyCopyable && IsTriviallyCopyable(field.type);
-                    triviallyDestructible = triviallyDestructible && IsTriviallyDestructibleType(field.type);
-                    inputs.push_back({.size = field.type->Size(), .alignment = field.type->Alignment()});
-               }
+               std::ranges::for_each(bases,
+                                     [&](const typeSystem::ClassBase& base)
+                                     {
+                                          const auto& baseInfo = this->Class(base.id);
+                                          runtime_assert(baseInfo.IsComplete(), "Incomplete base reached layout");
+                                          classSubobjects.emplace_back();
+                                          this->CollectClassSubobjects(baseInfo, 0, classSubobjects.back());
+                                          inputs.push_back({
+                                               .size = baseInfo.size,
+                                               .alignment = baseInfo.alignment,
+                                               .isEmptyBaseSubobject = baseInfo.isEmpty && !base.isVirtual,
+                                               .classSubobjects = classSubobjects.back(),
+                                          });
+                                          triviallyCopyable = triviallyCopyable && baseInfo.triviallyCopyable;
+                                          triviallyDestructible =
+                                               triviallyDestructible &&
+                                               !baseInfo.Has(typeSystem::ClassInfo::Property::NontrivialDestructor);
+                                     });
+               std::ranges::for_each(fields,
+                                     [&](const typeSystem::ClassField& field)
+                                     {
+                                          runtime_assert(field.type != nullptr && field.type->IsComplete(),
+                                                         "Incomplete member reached layout");
+                                          triviallyCopyable = triviallyCopyable && IsTriviallyCopyable(field.type);
+                                          triviallyDestructible =
+                                               triviallyDestructible && IsTriviallyDestructibleType(field.type);
+                                          classSubobjects.emplace_back();
+                                          this->CollectTypeSubobjects(field.type, 0, classSubobjects.back());
+                                          inputs.push_back({
+                                               .size = field.type->Size(),
+                                               .alignment = field.type->Alignment(),
+                                               .classSubobjects = classSubobjects.back(),
+                                          });
+                                     });
                const auto layout = abi::ABI::Current().LayoutClass(info.kind == typeSystem::ClassKind::Union, inputs);
-               for (std::size_t i = 0; i < fields.size(); i++) fields[i].offset = layout.offsets.at(i);
+               std::ranges::for_each(std::views::zip(bases, layout.offsets),
+                                     [](auto&& baseOffset)
+                                     {
+                                          std::get<0>(baseOffset).offset = std::get<1>(baseOffset);
+                                     });
+               std::ranges::for_each(std::views::zip(fields, layout.offsets | std::views::drop(bases.size())),
+                                     [](auto&& fieldOffset)
+                                     {
+                                          std::get<0>(fieldOffset).offset = std::get<1>(fieldOffset);
+                                     });
 
+               info.bases = std::move(bases);
                info.fields = std::move(fields);
                info.size = layout.size;
                info.alignment = layout.alignment;
+               info.isEmpty = info.kind != typeSystem::ClassKind::Union && info.fields.empty() &&
+                              std::ranges::none_of(info.bases,
+                                                   [&](const typeSystem::ClassBase& base)
+                                                   {
+                                                        return base.isVirtual || !this->Class(base.id).isEmpty;
+                                                   });
                info.Set(typeSystem::ClassInfo::Property::NontrivialDestructor, !triviallyDestructible);
                info.triviallyCopyable = triviallyCopyable &&
                                         !info.Has(typeSystem::ClassInfo::Property::NontrivialCopyOrMoveConstructor) &&
