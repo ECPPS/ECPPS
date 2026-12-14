@@ -1,9 +1,14 @@
 #include "ABI.h"
 #include <RuntimeAssert.h>
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
+#include <functional>
+#include <ranges>
+#include <set>
 #include <vector>
 #include "../Shared/Diagnostics.h"
+#include "../Shared/RangeCompat.h"
 #include "Machine.h"
 #include "Machine/Machine.h"
 #include "Mangling.h"
@@ -15,6 +20,20 @@ using ecpps::abi::ABI;
 {
      return (value + alignment - 1) / alignment * alignment;
 }
+
+namespace
+{
+     void ForEachClassSubobjectAt(
+          const ecpps::abi::MemberLayoutInput& member, const std::size_t memberOffset,
+          std::invocable<const ecpps::abi::ClassSubobjectLayoutInput&, std::size_t> auto&& visit)
+     {
+          std::ranges::for_each(member.classSubobjects,
+                                [&](const ecpps::abi::ClassSubobjectLayoutInput& subobject)
+                                {
+                                     std::invoke(visit, subobject, memberOffset + subobject.offset);
+                                });
+     }
+} // namespace
 
 extern template ecpps::abi::ISA ecpps::abi::Platform::CurrentISA<ecpps::abi::Platform::CurrentVendor()>(void);
 
@@ -55,26 +74,75 @@ ecpps::abi::CallingConventionName ecpps::abi::ABI::DefaultCallingConventionName(
      // TODO: Consult ABI. This is missing many meowy features
      ClassLayoutResult result{};
      result.alignment = 1;
-     result.offsets.reserve(members.size());
+     result.offsets.resize(members.size());
 
      std::size_t offset = 0;
-     for (const auto& member : members)
-     {
-          runtime_assert(member.alignment != 0, "A complete type cannot have zero alignment");
-          result.alignment = std::max(result.alignment, member.alignment);
+     ecpps::detail::ForEachIndexed(members,
+                                   [&](const std::size_t index, const MemberLayoutInput& member)
+                                   {
+                                        runtime_assert(member.alignment != 0,
+                                                       "A complete type cannot have zero alignment");
+                                        result.alignment = std::max(result.alignment, member.alignment);
 
-          if (isUnion)
-          {
-               result.offsets.push_back(0);
-               offset = std::max(offset, member.size);
-               continue;
-          }
-          offset = AlignUp(offset, member.alignment);
-          result.offsets.push_back(offset);
-          offset += member.size;
-     }
+                                        if (isUnion)
+                                        {
+                                             result.offsets[index] = 0;
+                                             offset = std::max(offset, member.size);
+                                             return;
+                                        }
+                                        if (member.isEmptyBaseSubobject) return;
+
+                                        offset = AlignUp(offset, member.alignment);
+                                        result.offsets[index] = offset;
+                                        offset += member.size;
+                                   });
 
      result.size = members.empty() ? 1 : AlignUp(offset, result.alignment);
+     if (result.size == 0) result.size = 1;
+
+     if (isUnion) return result;
+
+     std::set<std::pair<typeSystem::ClassId, std::size_t>> occupiedSubobjects{};
+     ecpps::detail::ForEachIndexed(members,
+                                   [&](const std::size_t index, const MemberLayoutInput& member)
+                                   {
+                                        if (member.isEmptyBaseSubobject) return;
+                                        ForEachClassSubobjectAt(
+                                             member, result.offsets[index],
+                                             [&](const ClassSubobjectLayoutInput& subobject, const std::size_t offset)
+                                             {
+                                                  occupiedSubobjects.emplace(subobject.id, offset);
+                                             });
+                                   });
+
+     ecpps::detail::ForEachIndexed(
+          members,
+          [&](const std::size_t index, const MemberLayoutInput& member)
+          {
+               if (!member.isEmptyBaseSubobject) return;
+
+               const auto candidate = std::ranges::find_if(
+                    std::views::iota(0uz),
+                    [&](const std::size_t offsetCandidate)
+                    {
+                         const auto baseOffset = AlignUp(offsetCandidate, member.alignment);
+                         return std::ranges::none_of(member.classSubobjects,
+                                                     [&](const ClassSubobjectLayoutInput& subobject)
+                                                     {
+                                                          return occupiedSubobjects.contains(
+                                                               {subobject.id, baseOffset + subobject.offset});
+                                                     });
+                    });
+               const auto baseOffset = AlignUp(*candidate, member.alignment);
+               result.offsets[index] = baseOffset;
+               ForEachClassSubobjectAt(member, baseOffset,
+                                       [&](const ClassSubobjectLayoutInput& subobject, const std::size_t offset)
+                                       {
+                                            occupiedSubobjects.emplace(subobject.id, offset);
+                                       });
+               result.size = std::max(result.size, AlignUp(baseOffset + 1, result.alignment));
+          });
+
      return result;
 }
 // TODO: Okay tired of writing TODOs but basically everything below needs to consult ABI.

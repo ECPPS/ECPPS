@@ -21,10 +21,17 @@ namespace ecpps::abi
           Constructor,
           Destructor,
      };
+     struct ClassSubobjectLayoutInput
+     {
+          typeSystem::ClassId id{typeSystem::InvalidClassId};
+          std::size_t offset{};
+     };
      struct MemberLayoutInput
      {
           std::size_t size{};
           std::size_t alignment{};
+          bool isEmptyBaseSubobject{};
+          std::span<const ClassSubobjectLayoutInput> classSubobjects{};
      };
      struct ClassLayoutResult
      {
