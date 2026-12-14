@@ -1984,8 +1984,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
      if (!classScope->memberAccess.contains(memberNameString))
      {
-          auto visitInheritedMembers = [&](this const auto& self, const typeSystem::ClassInfo& current,
-                                           const std::size_t offset, const typeSystem::Access inheritedAccess)
+          auto visitInheritedMembers = [&, this](this const auto& self, const typeSystem::ClassInfo& current,
+                                                 const std::size_t offset, const typeSystem::Access inheritedAccess)
           {
                const auto record = this->GetContext().classTable->classes.find(current.id);
                const auto* currentScope =
