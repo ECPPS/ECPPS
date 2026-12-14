@@ -1,7 +1,9 @@
 #include <RuntimeAssert.h>
 #include <algorithm>
 #include <bit>
+#include <concepts>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -64,6 +66,39 @@ namespace
                  constructor.function->isDefaulted && constructor.bodyKind == ecpps::ast::FunctionBodyKind::Deleted;
      }
 
+     struct CopyMoveConstructorSelection
+     {
+          const ecpps::ir::ClassConstructor* constructor{};
+          bool isAmbiguous{};
+     };
+
+     [[nodiscard]] CopyMoveConstructorSelection SelectCopyMoveConstructor(
+          const std::ranges::input_range auto& constructors,
+          std::invocable<ecpps::typeSystem::NonowningTypePointer> auto&& getCost)
+     {
+          CopyMoveConstructorSelection selection{};
+          auto bestCost = std::numeric_limits<std::size_t>::max();
+          std::ranges::for_each(constructors,
+                                [&](const ecpps::ir::ClassConstructor& candidate)
+                                {
+                                     if ((!candidate.isCopyConstructor && !candidate.isMoveConstructor) ||
+                                         IsIgnoredDeletedMoveConstructor(candidate) || candidate.parameters.size() != 1)
+                                          return;
+                                     const auto cost = std::invoke(getCost, candidate.parameters.front().type);
+                                     if (!cost.has_value()) return;
+
+                                     if (*cost < bestCost)
+                                     {
+                                          selection.constructor = &candidate;
+                                          bestCost = *cost;
+                                          selection.isAmbiguous = false;
+                                     }
+                                     else if (*cost == bestCost)
+                                          selection.isAmbiguous = true;
+                                });
+          return selection;
+     }
+
      [[nodiscard]] std::size_t ConversionCost(const ecpps::typeSystem::ConversionSequence::ConversionKind kind) noexcept
      {
           using Kind = ecpps::typeSystem::ConversionSequence::ConversionKind;
@@ -103,6 +138,44 @@ namespace
      };
 
      [[nodiscard]] ClassAssignmentRequirements AnalyseAssignmentSubobject(
+          ecpps::typeSystem::NonowningTypePointer subobjectType);
+
+     void AccumulateAssignmentRequirements(
+          ClassAssignmentRequirements& requirements, std::ranges::input_range auto&& subobjects,
+          std::invocable<std::ranges::range_reference_t<decltype(subobjects)>> auto&& getType)
+     {
+          std::ranges::for_each(subobjects,
+                                [&](auto&& subobject)
+                                {
+                                     const auto subobjectRequirements =
+                                          AnalyseAssignmentSubobject(std::invoke(getType, subobject));
+                                     requirements.hasDeletedSubobject |= subobjectRequirements.hasDeletedSubobject;
+                                     requirements.requiresMemberwiseAssignment |=
+                                          subobjectRequirements.requiresMemberwiseAssignment;
+                                });
+     }
+
+     [[nodiscard]] ClassAssignmentRequirements AnalyseAssignmentSubobjects(const ecpps::typeSystem::ClassInfo& info)
+     {
+          ClassAssignmentRequirements requirements{};
+          AccumulateAssignmentRequirements(requirements, info.bases,
+                                           [](const ecpps::typeSystem::ClassBase& base)
+                                           {
+                                                return ecpps::ir::GetTypeContext().Get(ecpps::ir::TypeRequest{
+                                                     .kind = ecpps::ir::TypeKind::Compound,
+                                                     .data = ecpps::ir::ClassRequest{.id = base.id},
+                                                });
+                                           });
+
+          AccumulateAssignmentRequirements(requirements, info.fields,
+                                           [](const ecpps::typeSystem::ClassField& field)
+                                           {
+                                                return field.type;
+                                           });
+          return requirements;
+     }
+
+     [[nodiscard]] ClassAssignmentRequirements AnalyseAssignmentSubobject(
           ecpps::typeSystem::NonowningTypePointer subobjectType)
      {
           if (subobjectType->CastTo<ecpps::typeSystem::ReferenceType>() != nullptr)
@@ -116,37 +189,13 @@ namespace
                return AnalyseAssignmentSubobject(arrayType->ElementType());
 
           const auto* subobjectClass = subobjectType->CastTo<ecpps::typeSystem::ClassType>();
-
           if (subobjectClass == nullptr) return {};
 
           if (subobjectClass->Info().Has(ClassProperty::UserDeclaredCopyAssignment) ||
               subobjectClass->Info().Has(ClassProperty::UserDeclaredMoveAssignment))
                return {.requiresMemberwiseAssignment = true};
 
-          ClassAssignmentRequirements requirements{};
-          for (const auto& field : subobjectClass->Info().fields)
-          {
-               const auto fieldRequirements = AnalyseAssignmentSubobject(field.type);
-               requirements.hasDeletedSubobject =
-                    requirements.hasDeletedSubobject || fieldRequirements.hasDeletedSubobject;
-               requirements.requiresMemberwiseAssignment =
-                    requirements.requiresMemberwiseAssignment || fieldRequirements.requiresMemberwiseAssignment;
-          }
-          return requirements;
-     }
-
-     [[nodiscard]] ClassAssignmentRequirements AnalyseClassAssignment(const ecpps::typeSystem::ClassInfo& info)
-     {
-          ClassAssignmentRequirements requirements{};
-          for (const auto& field : info.fields)
-          {
-               const auto fieldRequirements = AnalyseAssignmentSubobject(field.type);
-               requirements.hasDeletedSubobject =
-                    requirements.hasDeletedSubobject || fieldRequirements.hasDeletedSubobject;
-               requirements.requiresMemberwiseAssignment =
-                    requirements.requiresMemberwiseAssignment || fieldRequirements.requiresMemberwiseAssignment;
-          }
-          return requirements;
+          return AnalyseAssignmentSubobjects(subobjectClass->Info());
      }
 
      [[nodiscard]] bool IsDesignatedInitialiserNode(const ecpps::ast::NodePointer& node)
@@ -176,7 +225,12 @@ bool ecpps::ir::IR::IsAggregateClass(typeSystem::NonowningTypePointer type) cons
      if (classType == nullptr || !classType->IsComplete() || classType->Info().kind == typeSystem::ClassKind::Union)
           return false;
      if (classType->Info().Has(ClassProperty::UserDeclaredConstructors)) return false;
-     return std::ranges::all_of(classType->Info().fields,
+     return std::ranges::all_of(classType->Info().bases,
+                                [](const typeSystem::ClassBase& base)
+                                {
+                                     return base.access == typeSystem::Access::Public && !base.isVirtual;
+                                }) &&
+            std::ranges::all_of(classType->Info().fields,
                                 [](const typeSystem::ClassField& field)
                                 {
                                      return field.access == typeSystem::Access::Public && !field.isAnonymousUnion;
@@ -206,7 +260,14 @@ bool ecpps::ir::IR::IsConstDefaultConstructible(typeSystem::NonowningTypePointer
           if (!hasUsableDefaultConstructor) return false;
      }
 
-     return std::ranges::all_of(classType->Info().fields,
+     return std::ranges::all_of(classType->Info().bases,
+                                [this](const typeSystem::ClassBase& base)
+                                {
+                                     const auto* baseType = GetTypeContext().Get(
+                                          TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                                     return IsConstDefaultConstructible(baseType);
+                                }) &&
+            std::ranges::all_of(classType->Info().fields,
                                 [this](const typeSystem::ClassField& field)
                                 {
                                      return field.hasDefaultInitialiser || IsConstDefaultConstructible(field.type);
@@ -301,38 +362,63 @@ void ecpps::ir::IR::CopyClassAtAddress(typeSystem::NonowningTypePointer type,
                                            "Copying a non-trivially-copyable union is not supported yet", location));
                return;
           }
-          for (const auto& field : info.fields)
-          {
-               const auto* destinationField = AddByteOffset(destination, field.offset, field.source);
-               const auto* sourceField = AddByteOffset(source, field.offset, field.source);
-               const bool sourceIsConst =
-                    (std::to_underlying(sourceQualifiers) & std::to_underlying(typeSystem::Qualifiers::Const)) != 0;
-               const bool sourceIsVolatile =
-                    (std::to_underlying(sourceQualifiers) & std::to_underlying(typeSystem::Qualifiers::Volatile)) != 0;
-               const auto fieldSourceQualifiers = QualifiersFrom(sourceIsConst && !field.isMutable, sourceIsVolatile);
-               const auto* fieldSourceType = AddQualifiers(field.type, fieldSourceQualifiers);
-               if (typeSystem::IsClass(field.type))
+          std::ranges::for_each(
+               info.bases,
+               [&](const typeSystem::ClassBase& base)
                {
-                    Expression fieldSource =
-                         moveFromSource
-                              ? Expression{std::make_unique<XValue>(
-                                     fieldSourceType,
-                                     std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
-                                          new (allocator) SSARegisterReferenceNode(sourceField, field.source)},
-                                     false)}
-                              : Expression{std::make_unique<LValue>(
-                                     fieldSourceType,
-                                     std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
-                                          new (allocator) SSARegisterReferenceNode(sourceField, field.source)},
-                                     false)};
-                    InitialiseClassFromExpression(field.type, destinationField, std::move(fieldSource), field.source);
-               }
-               else
+                    const auto* baseType = GetTypeContext().Get(
+                         TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                    const auto* destinationBase = AddByteOffset(destination, base.offset, location);
+                    const auto* sourceBase = AddByteOffset(source, base.offset, location);
+                    const auto* baseSourceType = AddQualifiers(baseType, sourceQualifiers);
+
+                    Expression baseSource =
+                         moveFromSource ? Expression{std::make_unique<XValue>(
+                                               baseSourceType,
+                                               std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
+                                                    new (allocator) SSARegisterReferenceNode(sourceBase, location)},
+                                               false)}
+                                        : Expression{std::make_unique<LValue>(
+                                               baseSourceType,
+                                               std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
+                                                    new (allocator) SSARegisterReferenceNode(sourceBase, location)},
+                                               false)};
+                    InitialiseClassFromExpression(baseType, destinationBase, std::move(baseSource), location);
+               });
+          std::ranges::for_each(
+               info.fields,
+               [&](const typeSystem::ClassField& field)
                {
-                    CopyClassAtAddress(field.type, destinationField, sourceField, field.source, false,
-                                       fieldSourceQualifiers);
-               }
-          }
+                    const auto* destinationField = AddByteOffset(destination, field.offset, field.source);
+                    const auto* sourceField = AddByteOffset(source, field.offset, field.source);
+                    const bool sourceIsConst = (std::to_underlying(sourceQualifiers) &
+                                                std::to_underlying(typeSystem::Qualifiers::Const)) != 0;
+                    const bool sourceIsVolatile = (std::to_underlying(sourceQualifiers) &
+                                                   std::to_underlying(typeSystem::Qualifiers::Volatile)) != 0;
+                    const auto fieldSourceQualifiers =
+                         QualifiersFrom(sourceIsConst && !field.isMutable, sourceIsVolatile);
+                    const auto* fieldSourceType = AddQualifiers(field.type, fieldSourceQualifiers);
+                    if (typeSystem::IsClass(field.type))
+                    {
+                         Expression fieldSource =
+                              moveFromSource
+                                   ? Expression{std::make_unique<XValue>(
+                                          fieldSourceType,
+                                          std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
+                                               new (allocator) SSARegisterReferenceNode(sourceField, field.source)},
+                                          false)}
+                                   : Expression{std::make_unique<LValue>(
+                                          fieldSourceType,
+                                          std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
+                                               new (allocator) SSARegisterReferenceNode(sourceField, field.source)},
+                                          false)};
+                         InitialiseClassFromExpression(field.type, destinationField, std::move(fieldSource),
+                                                       field.source);
+                    }
+                    else
+                         CopyClassAtAddress(field.type, destinationField, sourceField, field.source, false,
+                                            fieldSourceQualifiers);
+               });
           return;
      }
 
@@ -798,7 +884,7 @@ void ecpps::ir::IR::AssignClassAtAddress(typeSystem::NonowningTypePointer type,
                                                        : std::move(sourceExpression);
      const auto* sourceAddress = LowerExpressionLoaded(std::move(sourceObject), this->_built);
      if (sourceAddress == nullptr) return;
-     const auto assignmentRequirements = AnalyseClassAssignment(classInfo);
+     const auto assignmentRequirements = AnalyseAssignmentSubobjects(classInfo);
      if (assignmentRequirements.hasDeletedSubobject)
      {
           DiagnosticSink::Report(
@@ -820,15 +906,29 @@ void ecpps::ir::IR::AssignClassAtAddress(typeSystem::NonowningTypePointer type,
                     "Copy assignment for a non-trivially-copyable union is not supported yet", location));
           return;
      }
-     for (const auto& field : classInfo.fields)
-     {
-          const auto* destinationField = AddByteOffset(destination, field.offset, field.source);
-          const auto* sourceField = AddByteOffset(sourceAddress, field.offset, field.source);
-          const auto fieldSourceQualifiers =
-               QualifiersFrom(sourceType->IsConst() && !field.isMutable, sourceType->IsVolatile());
-          AssignClassSubobjectAtAddress(field.type, destinationField, sourceField, field.source, memberwiseMove,
-                                        fieldSourceQualifiers);
-     }
+     std::ranges::for_each(classInfo.bases,
+                           [&](const typeSystem::ClassBase& base)
+                           {
+                                const auto* baseType = GetTypeContext().Get(
+                                     TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                                const auto* destinationBase = AddByteOffset(destination, base.offset, location);
+                                const auto* sourceBase = AddByteOffset(sourceAddress, base.offset, location);
+                                const auto baseSourceQualifiers =
+                                     QualifiersFrom(sourceType->IsConst(), sourceType->IsVolatile());
+
+                                AssignClassSubobjectAtAddress(baseType, destinationBase, sourceBase, location,
+                                                              memberwiseMove, baseSourceQualifiers);
+                           });
+     std::ranges::for_each(classInfo.fields,
+                           [&](const typeSystem::ClassField& field)
+                           {
+                                const auto* destinationField = AddByteOffset(destination, field.offset, field.source);
+                                const auto* sourceField = AddByteOffset(sourceAddress, field.offset, field.source);
+                                const auto fieldSourceQualifiers = QualifiersFrom(
+                                     sourceType->IsConst() && !field.isMutable, sourceType->IsVolatile());
+                                AssignClassSubobjectAtAddress(field.type, destinationField, sourceField, field.source,
+                                                              memberwiseMove, fieldSourceQualifiers);
+                           });
 }
 
 void ecpps::ir::IR::AssignClassSubobjectAtAddress(typeSystem::NonowningTypePointer type,
@@ -1040,19 +1140,42 @@ void ecpps::ir::IR::DestroyClassMembersAtAddress(const typeSystem::ClassInfo& in
           .removeClassContext = addClassContext,
      };
 
-     for (const auto& field : info.fields | std::views::reverse)
-          DestroyObjectAtAddress(field.type, AddByteOffset(address, field.offset, field.source), field.source,
-                                 abiCleanupKind);
+     std::ranges::for_each(info.fields | std::views::reverse,
+                           [&](const typeSystem::ClassField& field)
+                           {
+                                DestroyObjectAtAddress(field.type, AddByteOffset(address, field.offset, field.source),
+                                                       field.source, abiCleanupKind);
+                           });
+     std::ranges::for_each(info.bases | std::views::reverse,
+                           [&](const typeSystem::ClassBase& base)
+                           {
+                                const auto* baseType = GetTypeContext().Get(
+                                     TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                                DestroyObjectAtAddress(baseType, AddByteOffset(address, base.offset, info.source),
+                                                       info.source, abiCleanupKind);
+                           });
 }
 
 bool ecpps::ir::IR::CanAccess(const typeSystem::ClassId id, const typeSystem::Access access) const
 {
      if (access == typeSystem::Access::Public) return true;
+     const auto derivesFrom = [id](auto&& self, const typeSystem::ClassId derived) -> bool
+     {
+          const auto& info = GetTypeContext().Class(derived);
+          return std::ranges::any_of(info.bases,
+                                     [&](const typeSystem::ClassBase& base)
+                                     {
+                                          return base.id == id || self(self, base.id);
+                                     });
+     };
      return std::ranges::any_of(this->GetContext().contextSequence,
-                                [id](const ContextPointer& context)
+                                [&](const ContextPointer& context)
                                 {
                                      const auto* classContext = dynamic_cast<const ClassContext*>(context.get());
-                                     return classContext != nullptr && classContext->classId == id;
+                                     if (classContext == nullptr) return false;
+                                     return classContext->classId == id ||
+                                            (access == typeSystem::Access::Protected &&
+                                             derivesFrom(derivesFrom, classContext->classId));
                                 });
 }
 
@@ -1068,52 +1191,86 @@ void ecpps::ir::IR::MarkDefaultedConstructorsDeleted(const typeSystem::ClassId i
           if (constructor.bodyKind != ast::FunctionBodyKind::Defaulted) continue;
           if (constructor.isImplicitlyDeclared && constructor.parameters.empty())
           {
-               for (const auto& field : ownerInfo.fields)
-               {
-                    if (field.isAnonymousUnion) continue;
-
-                    const auto* memberType = field.type;
-                    while (const auto* array = memberType->CastTo<typeSystem::ArrayType>())
-                         memberType = array->ElementType();
-                    const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
-                    const auto* qualified = memberType->CastTo<typeSystem::QualifiedType>();
-
-                    bool isUnusable =
-                         !field.hasDefaultInitialiser &&
-                         (memberType->CastTo<typeSystem::ReferenceType>() != nullptr ||
-                          (qualified != nullptr && qualified->IsConst() && !IsConstDefaultConstructible(memberType)));
-
-                    if (memberClass != nullptr)
+               static_cast<void>(std::ranges::any_of(
+                    ownerInfo.bases,
+                    [&](const typeSystem::ClassBase& base)
                     {
-                         const auto memberId = memberClass->Info().id;
-                         const auto memberRecord = this->GetContext().classTable->classes.find(memberId);
-                         if (memberRecord != this->GetContext().classTable->classes.end())
+                         const auto baseRecord = this->GetContext().classTable->classes.find(base.id);
+                         if (baseRecord == this->GetContext().classTable->classes.end())
                          {
-                              const auto& data = memberRecord->second;
-                              if (!field.hasDefaultInitialiser)
-                              {
-                                   const auto candidate = std::ranges::find_if(data.constructors,
-                                                                               [](const ClassConstructor& entry)
-                                                                               {
-                                                                                    return entry.parameters.empty();
-                                                                               });
-                                   isUnusable = isUnusable || candidate == data.constructors.end() ||
-                                                candidate->bodyKind == ast::FunctionBodyKind::Deleted ||
-                                                !CanAccess(memberId, candidate->access);
-                              }
-                              isUnusable =
-                                   isUnusable ||
-                                   (data.destructor != nullptr &&
-                                    (data.destructor->isDeleted || !CanAccess(memberId, data.destructorAccess)));
+                              constructor.bodyKind = ast::FunctionBodyKind::Deleted;
+                              constructor.function->isDeleted = true;
+                              return true;
                          }
-                    }
-                    if (!isUnusable) continue;
+                         const auto& data = baseRecord->second;
+                         const auto defaultConstructor = std::ranges::find_if(data.constructors,
+                                                                              [](const ClassConstructor& entry)
+                                                                              {
+                                                                                   return entry.parameters.empty();
+                                                                              });
+                         const bool isUnusableDefault =
+                              defaultConstructor == data.constructors.end() ||
+                              defaultConstructor->bodyKind == ast::FunctionBodyKind::Deleted ||
+                              !CanAccess(base.id, defaultConstructor->access);
+                         const bool isUnusableDestructor =
+                              data.destructor != nullptr &&
+                              (data.destructorBodyKind == ast::FunctionBodyKind::Deleted ||
+                               data.destructor->isDeleted || !CanAccess(base.id, data.destructorAccess));
 
-                    constructor.bodyKind = ast::FunctionBodyKind::Deleted;
-                    constructor.function->isDeleted = true;
+                         if (!isUnusableDefault && !isUnusableDestructor) return false;
 
-                    break;
-               }
+                         constructor.bodyKind = ast::FunctionBodyKind::Deleted;
+                         constructor.function->isDeleted = true;
+                         return true;
+                    }));
+               if (constructor.bodyKind == ast::FunctionBodyKind::Deleted) continue;
+
+               static_cast<void>(std::ranges::any_of(
+                    ownerInfo.fields,
+                    [&](const typeSystem::ClassField& field)
+                    {
+                         if (field.isAnonymousUnion) return false;
+
+                         const auto* memberType = detail::StripArrayLayers(field.type);
+                         const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
+                         const auto* qualified = memberType->CastTo<typeSystem::QualifiedType>();
+
+                         bool isUnusable = !field.hasDefaultInitialiser &&
+                                           (memberType->CastTo<typeSystem::ReferenceType>() != nullptr ||
+                                            (qualified != nullptr && qualified->IsConst() &&
+                                             !IsConstDefaultConstructible(memberType)));
+
+                         if (memberClass != nullptr)
+                         {
+                              const auto memberId = memberClass->Info().id;
+                              const auto memberRecord = this->GetContext().classTable->classes.find(memberId);
+                              if (memberRecord != this->GetContext().classTable->classes.end())
+                              {
+                                   const auto& data = memberRecord->second;
+                                   if (!field.hasDefaultInitialiser)
+                                   {
+                                        const auto candidate =
+                                             std::ranges::find_if(data.constructors,
+                                                                  [](const ClassConstructor& entry)
+                                                                  {
+                                                                       return entry.parameters.empty();
+                                                                  });
+                                        isUnusable = isUnusable || candidate == data.constructors.end() ||
+                                                     candidate->bodyKind == ast::FunctionBodyKind::Deleted ||
+                                                     !CanAccess(memberId, candidate->access);
+                                   }
+                                   isUnusable =
+                                        isUnusable ||
+                                        (data.destructor != nullptr &&
+                                         (data.destructor->isDeleted || !CanAccess(memberId, data.destructorAccess)));
+                              }
+                         }
+                         if (!isUnusable) return false;
+
+                         constructor.bodyKind = ast::FunctionBodyKind::Deleted;
+                         constructor.function->isDeleted = true;
+                         return true;
+                    }));
                continue;
           }
           if (!constructor.isCopyConstructor && !constructor.isMoveConstructor) continue;
@@ -1128,71 +1285,79 @@ void ecpps::ir::IR::MarkDefaultedConstructorsDeleted(const typeSystem::ClassId i
           }
           const auto* qualifiedSource = parameter->BaseType()->CastTo<typeSystem::QualifiedType>();
           bool isDeleted = false;
-          for (const auto& field : ownerInfo.fields)
-          {
-               if (field.isAnonymousUnion) continue;
-               if (constructor.isCopyConstructor)
-                    if (const auto* reference = field.type->CastTo<typeSystem::ReferenceType>();
-                        reference != nullptr && reference->GetKind() == typeSystem::ReferenceType::Kind::RValue)
+          isDeleted = std::ranges::any_of(
+               ownerInfo.bases,
+               [&](const typeSystem::ClassBase& base)
+               {
+                    const auto baseRecord = this->GetContext().classTable->classes.find(base.id);
+                    if (baseRecord == this->GetContext().classTable->classes.end()) return true;
+                    const auto fieldQualifiers =
+                         QualifiersFrom(qualifiedSource != nullptr && qualifiedSource->IsConst(),
+                                        qualifiedSource != nullptr && qualifiedSource->IsVolatile());
+                    const auto* sourceType = AddQualifiers(GetTypeContext().Get(TypeRequest{
+                                                                .kind = TypeKind::Compound,
+                                                                .data = ClassRequest{.id = base.id},
+                                                           }),
+                                                           fieldQualifiers);
+                    Expression source = constructor.isMoveConstructor
+                                             ? Expression{std::make_unique<XValue>(sourceType, nullptr, false)}
+                                             : Expression{std::make_unique<LValue>(sourceType, nullptr, false)};
+                    const auto selection =
+                         SelectCopyMoveConstructor(baseRecord->second.constructors,
+                                                   [&](const typeSystem::NonowningTypePointer parameterType)
+                                                   {
+                                                        return ConstructorArgumentCost(parameterType, source);
+                                                   });
+                    const bool unusableDestructor =
+                         baseRecord->second.destructor != nullptr &&
+                         (baseRecord->second.destructorBodyKind == ast::FunctionBodyKind::Deleted ||
+                          baseRecord->second.destructor->isDeleted ||
+                          !CanAccess(base.id, baseRecord->second.destructorAccess));
+                    return selection.constructor == nullptr || selection.isAmbiguous ||
+                           selection.constructor->bodyKind == ast::FunctionBodyKind::Deleted ||
+                           !CanAccess(base.id, selection.constructor->access) || unusableDestructor;
+               });
+          isDeleted =
+               isDeleted ||
+               std::ranges::any_of(
+                    ownerInfo.fields,
+                    [&](const typeSystem::ClassField& field)
                     {
-                         isDeleted = true;
-                         break;
-                    }
+                         if (field.isAnonymousUnion) return false;
+                         if (constructor.isCopyConstructor)
+                              if (const auto* reference = field.type->CastTo<typeSystem::ReferenceType>();
+                                  reference != nullptr &&
+                                  reference->GetKind() == typeSystem::ReferenceType::Kind::RValue)
+                                   return true;
 
-               const auto* memberType = field.type;
-               while (const auto* arrayType = memberType->CastTo<typeSystem::ArrayType>())
-                    memberType = arrayType->ElementType();
-               const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
-               if (memberClass == nullptr) continue;
-               const auto memberRecord = this->GetContext().classTable->classes.find(memberClass->Info().id);
-               if (memberRecord == this->GetContext().classTable->classes.end())
-               {
-                    isDeleted = true;
-                    break;
-               }
+                         const auto* memberType = detail::StripArrayLayers(field.type);
+                         const auto* memberClass = memberType->CastTo<typeSystem::ClassType>();
+                         if (memberClass == nullptr) return false;
+                         const auto memberRecord = this->GetContext().classTable->classes.find(memberClass->Info().id);
+                         if (memberRecord == this->GetContext().classTable->classes.end()) return true;
 
-               const auto fieldQualifiers =
-                    QualifiersFrom(qualifiedSource != nullptr && qualifiedSource->IsConst() && !field.isMutable,
-                                   qualifiedSource != nullptr && qualifiedSource->IsVolatile());
-               const auto* sourceType = AddQualifiers(memberType, fieldQualifiers);
-               Expression source = constructor.isMoveConstructor
-                                        ? Expression{std::make_unique<XValue>(sourceType, nullptr, false)}
-                                        : Expression{std::make_unique<LValue>(sourceType, nullptr, false)};
-               const ClassConstructor* selected = nullptr;
-               std::size_t bestCost = std::numeric_limits<std::size_t>::max();
-               bool ambiguous = false;
-               for (const auto& candidate : memberRecord->second.constructors)
-               {
-                    if (!candidate.isCopyConstructor && !candidate.isMoveConstructor) continue;
-                    if (IsIgnoredDeletedMoveConstructor(candidate) || candidate.parameters.size() != 1) continue;
-                    const auto cost = ConstructorArgumentCost(candidate.parameters.front().type, source);
-                    if (!cost.has_value()) continue;
-                    if (*cost < bestCost)
-                    {
-                         selected = &candidate;
-                         bestCost = *cost;
-                         ambiguous = false;
-                    }
-                    else if (*cost == bestCost)
-                    {
-                         ambiguous = true;
-                    }
-               }
-               if (memberRecord->second.destructor != nullptr &&
-                   (memberRecord->second.destructorBodyKind == ast::FunctionBodyKind::Deleted ||
-                    memberRecord->second.destructor->isDeleted ||
-                    !this->CanAccess(memberClass->Info().id, memberRecord->second.destructorAccess)))
-               {
-                    isDeleted = true;
-                    break;
-               }
-               if (selected == nullptr || ambiguous || selected->bodyKind == ast::FunctionBodyKind::Deleted ||
-                   !this->CanAccess(memberClass->Info().id, selected->access))
-               {
-                    isDeleted = true;
-                    break;
-               }
-          }
+                         const auto fieldQualifiers = QualifiersFrom(
+                              qualifiedSource != nullptr && qualifiedSource->IsConst() && !field.isMutable,
+                              qualifiedSource != nullptr && qualifiedSource->IsVolatile());
+                         const auto* sourceType = AddQualifiers(memberType, fieldQualifiers);
+                         Expression source = constructor.isMoveConstructor
+                                                  ? Expression{std::make_unique<XValue>(sourceType, nullptr, false)}
+                                                  : Expression{std::make_unique<LValue>(sourceType, nullptr, false)};
+                         const auto selection =
+                              SelectCopyMoveConstructor(memberRecord->second.constructors,
+                                                        [&](const typeSystem::NonowningTypePointer parameterType)
+                                                        {
+                                                             return ConstructorArgumentCost(parameterType, source);
+                                                        });
+                         if (memberRecord->second.destructor != nullptr &&
+                             (memberRecord->second.destructorBodyKind == ast::FunctionBodyKind::Deleted ||
+                              memberRecord->second.destructor->isDeleted ||
+                              !this->CanAccess(memberClass->Info().id, memberRecord->second.destructorAccess)))
+                              return true;
+                         return selection.constructor == nullptr || selection.isAmbiguous ||
+                                selection.constructor->bodyKind == ast::FunctionBodyKind::Deleted ||
+                                !this->CanAccess(memberClass->Info().id, selection.constructor->access);
+                    });
           if (isDeleted)
           {
                constructor.bodyKind = ast::FunctionBodyKind::Deleted;
@@ -1678,11 +1843,20 @@ void ecpps::ir::IR::ZeroInitialiseAtAddress(typeSystem::NonowningTypePointer typ
                                            "Union initialisation is not supported yet", source));
                return;
           }
-          for (const auto& field : classType->Info().fields)
-          {
-               const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
-               ZeroInitialiseAtAddress(field.type, fieldAddress, field.source);
-          }
+          std::ranges::for_each(classType->Info().bases,
+                                [&](const typeSystem::ClassBase& base)
+                                {
+                                     const auto* baseType = GetTypeContext().Get(
+                                          TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                                     ZeroInitialiseAtAddress(baseType, AddByteOffset(address, base.offset, source),
+                                                             source);
+                                });
+          std::ranges::for_each(classType->Info().fields,
+                                [&](const typeSystem::ClassField& field)
+                                {
+                                     const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
+                                     ZeroInitialiseAtAddress(field.type, fieldAddress, field.source);
+                                });
           return;
      }
 
@@ -1740,26 +1914,35 @@ void ecpps::ir::IR::InitialiseClassMembers(typeSystem::NonowningTypePointer type
      runtime_assert(classType != nullptr, "Class member initialisation requires a class type");
      if (classType == nullptr) return;
 
-     for (std::size_t index = 0; index < classType->Info().fields.size(); index++)
-     {
-          const auto& field = classType->Info().fields[index];
-          const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
-          if (field.hasDefaultInitialiser)
+     detail::InitialiseDirectBases(
+          classType->Info(),
+          [&](const typeSystem::ClassBase& base, const typeSystem::NonowningTypePointer baseType)
           {
-               InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
-               continue;
-          }
-          if (field.type->CastTo<typeSystem::ReferenceType>() != nullptr)
+               InitialiseAtAddress(baseType, AddByteOffset(address, base.offset, source), nullptr,
+                                   ast::InitialisationType::Default, ObjectInitialisationMode::Default, source);
+          });
+
+     ecpps::detail::ForEachIndexed(
+          classType->Info().fields,
+          [&](const std::size_t index, const typeSystem::ClassField& field)
           {
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         std::format("Reference member '{}' has no initialiser", field.name), field.source));
-               continue;
-          }
-          this->InitialiseAtAddress(field.type, fieldAddress, nullptr, ast::InitialisationType::Default,
-                                    ObjectInitialisationMode::Default, source);
-     }
+               const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
+               if (field.hasDefaultInitialiser)
+               {
+                    InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
+                    return;
+               }
+               if (field.type->template CastTo<typeSystem::ReferenceType>() != nullptr)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Reference member '{}' has no initialiser", field.name), field.source));
+                    return;
+               }
+               this->InitialiseAtAddress(field.type, fieldAddress, nullptr, ast::InitialisationType::Default,
+                                         ObjectInitialisationMode::Default, source);
+          });
 }
 
 void ecpps::ir::IR::InitialiseClassAtAddress(typeSystem::NonowningTypePointer type,
@@ -2385,21 +2568,31 @@ void ecpps::ir::IR::InitialiseEmptyClassList(typeSystem::NonowningTypePointer ty
           return;
      }
 
-     for (std::size_t index = 0; index < info.fields.size(); index++)
-     {
-          const auto& field = info.fields[index];
-          const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
-          if (field.hasDefaultInitialiser)
-               InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
-          else if (field.type->CastTo<typeSystem::ReferenceType>() != nullptr)
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         std::format("Reference member '{}' has no initialiser", field.name), source));
-          else
-               InitialiseAtAddress(field.type, fieldAddress, nullptr, ast::InitialisationType::EqualInitialiser,
-                                   ObjectInitialisationMode::EmptyList, source);
-     }
+     detail::InitialiseDirectBases(
+          info,
+          [&](const typeSystem::ClassBase& base, const typeSystem::NonowningTypePointer baseType)
+          {
+               InitialiseAtAddress(baseType, AddByteOffset(address, base.offset, source), nullptr,
+                                   ast::InitialisationType::EqualInitialiser, ObjectInitialisationMode::EmptyList,
+                                   source);
+          });
+
+     ecpps::detail::ForEachIndexed(
+          info.fields,
+          [&](const std::size_t index, const typeSystem::ClassField& field)
+          {
+               const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
+               if (field.hasDefaultInitialiser)
+                    InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
+               else if (field.type->template CastTo<typeSystem::ReferenceType>() != nullptr)
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Reference member '{}' has no initialiser", field.name), source));
+               else
+                    InitialiseAtAddress(field.type, fieldAddress, nullptr, ast::InitialisationType::EqualInitialiser,
+                                        ObjectInitialisationMode::EmptyList, source);
+          });
 }
 
 void ecpps::ir::IR::InitialisePositionalAggregate(const SingleAssignRegisterNode* address,
@@ -2420,13 +2613,24 @@ void ecpps::ir::IR::InitialisePositionalAggregateFields(const std::vector<ast::N
                                                         const SingleAssignRegisterNode* aggregateAddress,
                                                         const Location& source)
 {
-     for (std::size_t fieldIndex = 0; fieldIndex < aggregate->Info().fields.size(); fieldIndex++)
-     {
-          const auto& field = aggregate->Info().fields[fieldIndex];
-          const auto* fieldAddress = AddByteOffset(aggregateAddress, field.offset, field.source);
-          InitialisePositionalAggregateSubobject(clauses, nextClause, field.type, fieldAddress, aggregate,
-                                                 aggregateAddress, fieldIndex, source);
-     }
+     std::ranges::for_each(aggregate->Info().bases,
+                           [&](const typeSystem::ClassBase& base)
+                           {
+                                const auto* baseType = GetTypeContext().Get(
+                                     TypeRequest{.kind = TypeKind::Compound, .data = ClassRequest{.id = base.id}});
+                                const auto* baseAddress = AddByteOffset(aggregateAddress, base.offset, source);
+                                InitialisePositionalAggregateSubobject(clauses, nextClause, baseType, baseAddress,
+                                                                       nullptr, nullptr, 0, source);
+                           });
+
+     ecpps::detail::ForEachIndexed(
+          aggregate->Info().fields,
+          [&](const std::size_t fieldIndex, const typeSystem::ClassField& field)
+          {
+               const auto* fieldAddress = AddByteOffset(aggregateAddress, field.offset, field.source);
+               InitialisePositionalAggregateSubobject(clauses, nextClause, field.type, fieldAddress, aggregate,
+                                                      aggregateAddress, fieldIndex, source);
+          });
 }
 
 void ecpps::ir::IR::InitialisePositionalAggregateSubobject(const std::vector<ast::NodePointer>& clauses,
@@ -2581,38 +2785,44 @@ void ecpps::ir::IR::InitialiseDesignatedAggregate(typeSystem::NonowningTypePoint
           return;
      }
 
-     for (std::size_t index = 0; index < info.fields.size(); index++)
-     {
-          const auto& field = info.fields[index];
-          const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
-          if (explicitInitialisers[index] != nullptr)
+     detail::InitialiseDirectBases(
+          info,
+          [&](const typeSystem::ClassBase& base, const typeSystem::NonowningTypePointer baseType)
           {
-               const auto* value = explicitInitialisers[index]->get();
-               if (value == nullptr) continue;
-               const auto memberInitType = dynamic_cast<const ast::InitialiserListNode*>(value) != nullptr
-                                                ? ast::InitialisationType::BracedInitialiser
-                                                : ast::InitialisationType::Default;
-               this->InitialiseAtAddress(field.type, fieldAddress, explicitInitialisers[index], memberInitType,
-                                         ObjectInitialisationMode::Explicit, value->Source(), true);
-          }
-          else if (field.hasDefaultInitialiser)
+               InitialiseAtAddress(baseType, AddByteOffset(address, base.offset, source), nullptr,
+                                   ast::InitialisationType::EqualInitialiser, ObjectInitialisationMode::EmptyList,
+                                   source);
+          });
+
+     ecpps::detail::ForEachIndexed(
+          info.fields,
+          [&](const std::size_t index, const typeSystem::ClassField& field)
           {
-               this->InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
-          }
-          else if (field.type->CastTo<typeSystem::ReferenceType>() != nullptr)
-          {
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         std::format("Reference member '{}' is omitted from the aggregate initialiser", field.name),
-                         source));
-          }
-          else
-          {
-               this->InitialiseAtAddress(field.type, fieldAddress, nullptr, ast::InitialisationType::EqualInitialiser,
-                                         ObjectInitialisationMode::EmptyList, source);
-          }
-     }
+               const auto* fieldAddress = AddByteOffset(address, field.offset, field.source);
+               if (explicitInitialisers[index] != nullptr)
+               {
+                    const auto* value = explicitInitialisers[index]->get();
+                    if (value == nullptr) return;
+                    const auto memberInitType = dynamic_cast<const ast::InitialiserListNode*>(value) != nullptr
+                                                     ? ast::InitialisationType::BracedInitialiser
+                                                     : ast::InitialisationType::Default;
+                    this->InitialiseAtAddress(field.type, fieldAddress, explicitInitialisers[index], memberInitType,
+                                              ObjectInitialisationMode::Explicit, value->Source(), true);
+               }
+               else if (field.hasDefaultInitialiser)
+                    this->InitialiseDefaultMember(type, field, index, address, fieldAddress, field.source);
+               else if (field.type->template CastTo<typeSystem::ReferenceType>() != nullptr)
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Reference member '{}' is omitted from the aggregate initialiser",
+                                          field.name),
+                              source));
+               else
+                    this->InitialiseAtAddress(field.type, fieldAddress, nullptr,
+                                              ast::InitialisationType::EqualInitialiser,
+                                              ObjectInitialisationMode::EmptyList, source);
+          });
 }
 
 bool ecpps::ir::IR::IsNarrowingConversion([[maybe_unused]] const Expression& expression,

@@ -417,7 +417,7 @@ TEST_CASE("IR - A failed template statement suppresses cascading return diagnost
      CHECK(diagnostic.SubDiagnostics().back()->Source().line == 19);
 }
 
-TEST_CASE("IR - Failed template statements report separate initialization and assignment errors",
+TEST_CASE("IR - Failed template statements report separate initialisation and assignment errors",
           "[unit][ir][templates][overload-resolution]")
 {
      Fixture fixture{};
