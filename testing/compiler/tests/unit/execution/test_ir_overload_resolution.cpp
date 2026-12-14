@@ -822,24 +822,22 @@ TEST_CASE("IR - Runtime static_cast to bool materialises a value", "[unit][ir][c
 {
      Fixture fixture{};
      const auto nodes =
-          ParseTemplateSource(fixture, "int cast(int value) { return static_cast<int>(static_cast<bool>(value)); }");
+          ParseTemplateSource(fixture, "int cast(int cat) { return static_cast<int>(static_cast<bool>(cat)); }");
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
      const auto* procedure = FindProcedure(nodes, "cast");
      REQUIRE(procedure != nullptr);
      const auto& body = procedure->Body();
-     const auto branch = std::ranges::find_if(body,
-                                              [](const auto& node)
-                                              {
-                                                   return node->Kind() == ecpps::ir::NodeKind::Branch;
-                                              });
-     REQUIRE(branch != body.end());
-     REQUIRE(branch != body.begin());
-     CHECK((*std::prev(branch))->Kind() == ecpps::ir::NodeKind::Compare);
-     CHECK(std::ranges::any_of(std::ranges::subrange(branch, body.end()),
-                               [](const auto& node)
-                               {
-                                    return node->Kind() == ecpps::ir::NodeKind::Load;
-                               }));
+     const auto* comparison = FindNode<ecpps::ir::SSACompareNode>(body);
+     const auto* conversion = FindNode<ecpps::ir::SSAConvertNode>(body);
+     const auto* returned = FindNode<ecpps::ir::SSAReturnNode>(body);
+     REQUIRE(comparison != nullptr);
+     REQUIRE(conversion != nullptr);
+     REQUIRE(returned != nullptr);
+     CHECK(comparison->Predicate() == ecpps::ir::ComparisonPredicate::NotEqual);
+     CHECK(&conversion->Src() == &comparison->Result());
+     CHECK(conversion->Type() == ecpps::ir::ConversionType::BooleanToInteger);
+     CHECK(returned->Operand() == &conversion->Result());
+     CHECK(FindNode<ecpps::ir::SSABranchNode>(body) == nullptr);
 }
 
 TEST_CASE("IR - Static cast from an object pointer to cv void pointer", "[unit][ir][cast]")
