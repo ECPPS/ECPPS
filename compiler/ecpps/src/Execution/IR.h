@@ -533,11 +533,11 @@ namespace ecpps::ir
           [[nodiscard]] TypeRequest TemplateTypeToRequest(const ast::SimpleTemplateIdNode& templateId,
                                                           const Scope* lookupScope, bool requireComplete);
           [[nodiscard]] typeSystem::NonowningTypePointer ParseType(const ast::NodePointer& type);
-          [[nodiscard]] Expression ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType) const;
+          [[nodiscard]] Expression ConvertTo(Expression expression, typeSystem::NonowningTypePointer toType,
+                                             bool isDirect = false) const;
           [[nodiscard]] bool IsEligibleForStringLiteralInitialisation(typeSystem::NonowningTypePointer type) const;
 
-          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source,
-                                                   bool materialise = false) const;
+          [[nodiscard]] Expression MakeNonZeroTest(Expression operand, const Location& source) const;
 
           /// <summary>
           /// Only for integral conversions that are known to be integral conversions. If the conversion is not

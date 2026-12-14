@@ -477,20 +477,15 @@ namespace ecpps::ir::high
      class CompareNode final : public NodeBase
      {
      public:
-          explicit CompareNode(Expression left, Expression right, ComparisonPredicate predicate, Location source,
-                               bool materialise = false)
+          explicit CompareNode(Expression left, Expression right, ComparisonPredicate predicate, Location source)
               : NodeBase(NodeKind::Compare, source), _left(std::move(left)), _right(std::move(right)),
-                _predicate(predicate), _materialise(materialise)
+                _predicate(predicate)
           {
           }
 
           [[nodiscard]] ComparisonPredicate Predicate(void) const noexcept
           {
                return this->_predicate;
-          }
-          [[nodiscard]] bool Materialises(void) const noexcept
-          {
-               return this->_materialise;
           }
           [[nodiscard]] Expression Left(void) &&
           {
@@ -512,7 +507,6 @@ namespace ecpps::ir::high
           Expression _left;
           Expression _right;
           ComparisonPredicate _predicate;
-          bool _materialise;
      };
 
      class DereferenceNode final : public NodeBase

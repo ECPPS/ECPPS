@@ -1226,8 +1226,9 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           const auto width =
                classType != nullptr ? abi::ABI::Current().PointerSize() * typeSystem::CharWidth : param.type->Width();
           const auto alignment = classType != nullptr ? abi::ABI::Current().PointerSize() : param.type->Alignment();
+          const auto storageSize = classType != nullptr ? abi::ABI::Current().PointerSize() : param.type->Size();
           auto allocReg = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{new (allocator) SingleAssignRegisterNode(
-               funcCtx->GetNextRegisterIndex(), paramInfo, width, alignment, node.Source())};
+               funcCtx->GetNextRegisterIndex(), paramInfo, width, alignment, node.Source(), storageSize)};
           auto* allocRegPtr = allocReg.get();
 
           funcCtx->RegisterParamAllocReg(param.name, allocRegPtr);

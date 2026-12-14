@@ -1340,9 +1340,10 @@ void ecpps::ir::IR::EmitConstructorBody(const std::shared_ptr<FunctionScope>& fu
           const auto width = classType != nullptr ? abi::ABI::Current().PointerSize() * typeSystem::CharWidth
                                                   : parameter.type->Width();
           const auto alignment = classType != nullptr ? abi::ABI::Current().PointerSize() : parameter.type->Alignment();
+          const auto storageSize = classType != nullptr ? abi::ABI::Current().PointerSize() : parameter.type->Size();
           auto allocation = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{
-               new (*functionIr.GetContext().nodeAllocator)
-                    SingleAssignRegisterNode(activeFunction->GetNextRegisterIndex(), info, width, alignment, source)};
+               new (*functionIr.GetContext().nodeAllocator) SingleAssignRegisterNode(
+                    activeFunction->GetNextRegisterIndex(), info, width, alignment, source, storageSize)};
           auto* allocationPointer = allocation.get();
           activeFunction->RegisterParamAllocReg(parameter.name, allocationPointer);
           functionIr._built.push_back(std::unique_ptr<AllocationNode, IRDeleter>{
@@ -1475,9 +1476,10 @@ void ecpps::ir::IR::EmitMemberFunctionBody(const ast::MemberDeclarator& declarat
           const auto width = classType != nullptr ? abi::ABI::Current().PointerSize() * typeSystem::CharWidth
                                                   : parameter.type->Width();
           const auto alignment = classType != nullptr ? abi::ABI::Current().PointerSize() : parameter.type->Alignment();
+          const auto storageSize = classType != nullptr ? abi::ABI::Current().PointerSize() : parameter.type->Size();
           auto allocation = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{
                new (*functionIr.GetContext().nodeAllocator) SingleAssignRegisterNode(
-                    activeFunction->GetNextRegisterIndex(), info, width, alignment, declarator.location)};
+                    activeFunction->GetNextRegisterIndex(), info, width, alignment, declarator.location, storageSize)};
           auto* allocationPointer = allocation.get();
           activeFunction->RegisterParamAllocReg(parameter.name, allocationPointer);
           functionIr._built.push_back(std::unique_ptr<AllocationNode, IRDeleter>{new (

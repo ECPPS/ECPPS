@@ -278,9 +278,9 @@ namespace ecpps::ir
      {
      public:
           explicit SingleAssignRegisterNode(std::size_t index, RegisterPriorityInfo info, std::size_t width,
-                                            std::size_t alignment, Location source)
+                                            std::size_t alignment, Location source, std::size_t storageSize = 0)
               : NodeBase(NodeKind::SSA, source), _index(index), _priorityInfo(info), _width(width),
-                _alignmentRequirement(alignment)
+                _alignmentRequirement(alignment), _storageSize(storageSize)
           {
           }
           [[nodiscard]] std::size_t Index(void) const noexcept
@@ -311,6 +311,11 @@ namespace ecpps::ir
           {
                return this->_alignmentRequirement;
           }
+          [[nodiscard]] std::size_t StorageSize(void) const noexcept
+          {
+               if (this->_storageSize != 0) return this->_storageSize;
+               return (this->_width + typeSystem::CharWidth - 1) / typeSystem::CharWidth;
+          }
           // In lower mode: returns true if the node is no longer used; otherwise always true
           bool Use(void) const noexcept
           {
@@ -337,6 +342,7 @@ namespace ecpps::ir
           mutable std::size_t _useCount{};
           std::size_t _width;
           std::size_t _alignmentRequirement;
+          std::size_t _storageSize;
 
           static bool _usageIsDecrement;
      };

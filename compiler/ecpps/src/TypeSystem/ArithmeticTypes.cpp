@@ -54,14 +54,22 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::IntegralType::CompareTo
 {
      if (other == nullptr) return ConversionSequence{std::nullopt};
      SBOVector<ConversionSequence::ConversionKind> sequence{};
-     if (IsBoolean(other))
+     if (IsBoolean(this))
      {
+          if (IsBoolean(other)) return ConversionSequence{sequence};
+          if (IsArray(other)) sequence.Push(ConversionSequence::ConversionKind::ArrayToPointer);
+          else if (other->CastTo<FunctionType>() != nullptr)
+               sequence.Push(ConversionSequence::ConversionKind::FunctionToPointer);
+          else if (!IsArithmetic(other) && !IsPointer(other))
+               return ConversionSequence{std::nullopt};
           sequence.Push(ConversionSequence::ConversionKind::BooleanConversion);
           return ConversionSequence{sequence};
      }
-     if (this->CastTo<BooleanType>() != nullptr && IsPointer(other))
+     if (IsBoolean(other))
      {
-          sequence.Push(ConversionSequence::ConversionKind::BooleanConversion);
+          sequence.Push(this->_kind == TypeKind::Int && this->_sign == Signedness::Signed
+                             ? ConversionSequence::ConversionKind::IntegralPromotion
+                             : ConversionSequence::ConversionKind::IntegralConversion);
           return ConversionSequence{sequence};
      }
 
@@ -166,9 +174,17 @@ std::string ecpps::typeSystem::BooleanType::RawName(void) const noexcept
      built += "bool";
      return built;
 }
+std::size_t ecpps::typeSystem::BooleanType::Size(void) const noexcept
+{
+     return abi::ABI::Current().booleanLayout.size;
+}
+std::size_t ecpps::typeSystem::BooleanType::Alignment(void) const noexcept
+{
+     return abi::ABI::Current().booleanLayout.alignment;
+}
 std::size_t ecpps::typeSystem::BooleanType::Width(void) const noexcept
 {
-     return 1;
+     return abi::ABI::Current().booleanValueWidth;
 }
 
 // predefined builtin types
@@ -227,6 +243,7 @@ std::unique_ptr<ecpps::typeSystem::CharacterType> ecpps::typeSystem::g_constChar
 
 ecpps::typeSystem::IntegerConversionRank ecpps::typeSystem::RankInteger(const IntegralType* integer)
 {
+     if (IsBoolean(integer)) return IntegerConversionRank::Bool;
      switch (integer->Kind())
      {
      case TypeKind::Char: return IntegerConversionRank::Char;
@@ -241,6 +258,7 @@ ecpps::typeSystem::IntegerConversionRank ecpps::typeSystem::RankInteger(const In
 
 ecpps::typeSystem::IntegerConversionRank ecpps::typeSystem::RankInteger(const IntegralType& integer)
 {
+     if (IsBoolean(&integer)) return IntegerConversionRank::Bool;
      switch (integer.Kind())
      {
      case TypeKind::Char: return IntegerConversionRank::Char;
@@ -342,7 +360,6 @@ ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(
      };
      if (other == ir::GetTypeContext().Get(nullptrRequest))
           return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
-     // TODO: boolean conversions!
      if (IsArray(other))
      {
           const auto* const otherArray = other->CastTo<ArrayType>();

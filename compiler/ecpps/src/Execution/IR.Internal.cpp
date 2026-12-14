@@ -139,6 +139,7 @@ namespace ecpps::ir::detail
                const auto* conversionType = candidate->returnType;
                if (const auto* reference = conversionType->CastTo<typeSystem::ReferenceType>())
                     conversionType = reference->BaseType();
+               if (candidate->isExplicit && IsBoolean(targetType) && !IsBoolean(conversionType)) continue;
                const auto conversion = targetType->CompareTo(conversionType);
                if (!conversion.IsValid()) continue;
 

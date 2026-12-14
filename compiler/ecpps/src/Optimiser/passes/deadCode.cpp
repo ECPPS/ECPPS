@@ -32,6 +32,10 @@ namespace
           switch (type)
           {
           case Copy:
+          case CopyTrue:
+          case CopyFalse:
+          case CompareValue:
+          case Select:
           case CopyInteger:
           case Add:
           case Sub:
