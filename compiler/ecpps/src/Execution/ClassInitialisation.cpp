@@ -2620,32 +2620,7 @@ bool ecpps::ir::IR::IsNarrowingConversion([[maybe_unused]] const Expression& exp
 {
      if (expression == nullptr || toType == nullptr) return false;
 
-     const auto* fromIntegral = expression->Type()->CastTo<typeSystem::IntegralType>();
-     const auto* toIntegral = toType->CastTo<typeSystem::IntegralType>();
-     if (IsBoolean(toType))
-     {
-          if (IsBoolean(expression->Type())) return false;
-          if (expression->Type()->CastTo<typeSystem::PointerType>() != nullptr) return true;
-          if (fromIntegral == nullptr) return false;
-
-          std::optional<std::uint64_t> value{};
-          if (expression->IsConstantExpression())
-          {
-               const auto constant = expression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
-               if (constant.has_value() && std::holds_alternative<std::uint64_t>(constant->variant))
-                    value = std::get<std::uint64_t>(constant->variant);
-          }
-          return !value.has_value() || *value > 1;
-     }
-     if (fromIntegral == nullptr || toIntegral == nullptr) return false;
-
-     const auto sourceWidth = fromIntegral->Width();
-     const auto targetWidth = toIntegral->Width();
-     if (sourceWidth == 0 || targetWidth == 0) return true;
-
-     const bool sourceSigned = fromIntegral->Sign() == typeSystem::Signedness::Signed;
-     const bool targetSigned = toIntegral->Sign() == typeSystem::Signedness::Signed;
-     std::optional<std::uint64_t> constantValue;
+     std::optional<std::uint64_t> constantValue{};
      if (expression->IsConstantExpression())
      {
           const auto constant = expression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
@@ -2653,6 +2628,26 @@ bool ecpps::ir::IR::IsNarrowingConversion([[maybe_unused]] const Expression& exp
                constantValue = std::get<std::uint64_t>(constant->variant);
      }
 
+     const auto* fromIntegral = expression->Type()->CastTo<typeSystem::IntegralType>();
+     const auto* toIntegral = toType->CastTo<typeSystem::IntegralType>();
+     if (IsBoolean(toType))
+     {
+          if (IsBoolean(expression->Type())) return false;
+          if (IsPointer(expression->Type()) || IsArray(expression->Type()) ||
+              expression->Type()->CastTo<typeSystem::FunctionType>() != nullptr)
+               return true;
+          if (fromIntegral == nullptr) return false;
+
+          return !constantValue.has_value() || *constantValue > 1;
+     }
+     if (fromIntegral == nullptr || toIntegral == nullptr || IsBoolean(expression->Type())) return false;
+
+     const auto sourceWidth = fromIntegral->Width();
+     const auto targetWidth = toIntegral->Width();
+     if (sourceWidth == 0 || targetWidth == 0) return true;
+
+     const bool sourceSigned = fromIntegral->Sign() == typeSystem::Signedness::Signed;
+     const bool targetSigned = toIntegral->Sign() == typeSystem::Signedness::Signed;
      if (constantValue.has_value())
      {
           const auto rawValue = *constantValue;
