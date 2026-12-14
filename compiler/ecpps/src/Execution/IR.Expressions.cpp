@@ -27,6 +27,7 @@
 #include "../TypeSystem/ArithmeticTypes.h"
 #include "../TypeSystem/ClassType.h"
 #include "../TypeSystem/CompoundTypes.h"
+#include "ClassInheritance.h"
 #include "Constexpr.h"
 #include "Context.h"
 #include "Execution/Diagnostics.h"
@@ -40,6 +41,7 @@
 #include "Shared/BumpAllocator.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
+#include "Shared/RangeCompat.h"
 #include "TypeSystem/ClassInfo.h"
 
 #include "IR.Internal.h"
@@ -60,6 +62,25 @@ using OverloadCandidateDiagnostic = ecpps::ir::overloadDiagnostics::Candidate;
 using OverloadCandidateDetail = ecpps::ir::overloadDiagnostics::CandidateDetail;
 using OverloadSimilarName = ecpps::ir::overloadDiagnostics::SimilarName;
 using ecpps::ir::overloadDiagnostics::SimilarNamesKind;
+
+namespace
+{
+     struct InheritedMemberLookup
+     {
+          const ecpps::typeSystem::ClassInfo* owner{};
+          const ecpps::ir::ClassScope* scope{};
+          std::size_t offset{};
+          ecpps::typeSystem::Access inheritedAccess{ecpps::typeSystem::Access::Public};
+     };
+
+     struct InheritedFunctionReceiver
+     {
+          const ecpps::ir::FunctionScope* function{};
+          ecpps::typeSystem::ClassId baseId{ecpps::typeSystem::InvalidClassId};
+          std::size_t offset{};
+          ecpps::typeSystem::Access effectiveAccess{ecpps::typeSystem::Access::Public};
+     };
+} // namespace
 
 static std::string_view FunctionTemplateName(const ecpps::ast::TemplateNode& node)
 {
@@ -1497,6 +1518,56 @@ Expression ecpps::ir::IR::ParseBinaryExpression(const ast::BinaryOperatorNode& n
                if (!field.name.empty() && field.name == memberName->Value())
                     return this->BuildMemberAccess(std::move(objectPointer), classType->Info(), field, node.Source());
 
+          std::optional<typeSystem::ClassField> inheritedField{};
+          typeSystem::ClassId declaringClass = typeSystem::InvalidClassId;
+          typeSystem::Access declaringAccess = typeSystem::Access::Public;
+          std::size_t inheritedMatchCount{};
+
+          detail::ForEachInheritedField(
+               classType->Info(),
+               [](const typeSystem::ClassId baseId) -> const typeSystem::ClassInfo&
+               {
+                    return GetTypeContext().Class(baseId);
+               },
+               [&](const typeSystem::ClassField& field)
+               {
+                    return field.name == memberName->Value();
+               },
+               [&](const typeSystem::ClassInfo& owner, const typeSystem::ClassField& field, const std::size_t offset,
+                   const typeSystem::Access inheritedAccess)
+               {
+                    inheritedMatchCount++;
+                    if (inheritedMatchCount != 1) return;
+                    declaringClass = owner.id;
+                    declaringAccess = field.access;
+                    inheritedField = field;
+                    inheritedField->offset = offset;
+                    inheritedField->access = inheritedAccess;
+               });
+
+          if (inheritedMatchCount == 1 && inheritedField.has_value())
+          {
+               if (!this->CanAccess(declaringClass, declaringAccess) ||
+                   !this->CanAccess(classType->Info().id, inheritedField->access))
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Member '{}' is not accessible", inheritedField->name), node.Source()));
+                    return nullptr;
+               }
+               return this->BuildMemberAccess(std::move(objectPointer), classType->Info(), *inheritedField,
+                                              node.Source());
+          }
+          if (inheritedMatchCount > 1)
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         std::format("Inherited member '{}' is ambiguous", memberName->Value()), memberName->Source()));
+               return nullptr;
+          }
+
           DiagnosticSink::Report(this->GetContext(),
                                  diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                       std::format("Class '{}' has no data member named '{}'",
@@ -1767,6 +1838,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      if (identifier == nullptr && templateId == nullptr)
           return report("Expected a member function name after the member access operator", memberAccess.Source());
      const auto memberName = templateId != nullptr ? templateId->Value() : identifier->Value();
+     const std::string memberNameString = memberName.Copy();
      const auto memberSource = memberAccess.Right()->Source();
 
      auto receiver = ParseExpression(memberAccess.Left());
@@ -1907,6 +1979,188 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
           }
      }
 
+     std::vector<InheritedMemberLookup> inheritedMemberLookups{};
+     std::vector<InheritedFunctionReceiver> inheritedFunctionReceivers{};
+
+     if (!classScope->memberAccess.contains(memberNameString))
+     {
+          auto visitInheritedMembers = [&](this const auto& self, const typeSystem::ClassInfo& current,
+                                           const std::size_t offset, const typeSystem::Access inheritedAccess)
+          {
+               const auto record = this->GetContext().classTable->classes.find(current.id);
+               const auto* currentScope =
+                    record != this->GetContext().classTable->classes.end() ? record->second.scope : nullptr;
+               if (currentScope != nullptr && currentScope->memberAccess.contains(memberNameString))
+               {
+                    inheritedMemberLookups.push_back({
+                         .owner = &current,
+                         .scope = currentScope,
+                         .offset = offset,
+                         .inheritedAccess = inheritedAccess,
+                    });
+                    return;
+               }
+               std::ranges::for_each(current.bases,
+                                     [&](const typeSystem::ClassBase& base)
+                                     {
+                                          self(GetTypeContext().Class(base.id), offset + base.offset,
+                                               detail::EffectiveInheritedAccess(inheritedAccess, base.access));
+                                     });
+          };
+          std::ranges::for_each(classType->Info().bases,
+                                [&](const typeSystem::ClassBase& base)
+                                {
+                                     visitInheritedMembers(GetTypeContext().Class(base.id), base.offset, base.access);
+                                });
+
+          if (inheritedMemberLookups.size() > 1)
+               return report(std::format("Inherited member '{}' is ambiguous", memberNameString), memberSource);
+
+          if (!inheritedMemberLookups.empty())
+          {
+               const auto& inheritedMember = inheritedMemberLookups.front();
+               const auto inheritedField =
+                    std::ranges::find(inheritedMember.owner->fields, memberNameString, &typeSystem::ClassField::name);
+               if (inheritedField != inheritedMember.owner->fields.end())
+               {
+                    const auto* fieldPointer = inheritedField->type->CastTo<typeSystem::PointerType>();
+                    if (fieldPointer != nullptr &&
+                        fieldPointer->BaseType()->CastTo<typeSystem::FunctionType>() != nullptr)
+                    {
+                         const auto effectiveAccess =
+                              detail::EffectiveInheritedAccess(inheritedMember.inheritedAccess, inheritedField->access);
+                         if (!this->CanAccess(inheritedMember.owner->id, inheritedField->access) ||
+                             !this->CanAccess(classType->Info().id, effectiveAccess))
+                              return report(std::format("Member '{}' is not accessible", memberNameString),
+                                            memberSource);
+
+                         const auto* baseType = GetTypeContext().Get(TypeRequest{
+                              .kind = TypeKind::Compound,
+                              .data = ClassRequest{.id = inheritedMember.owner->id},
+                         });
+                         const auto* qualifiedBaseType = AddQualifiers(baseType, classType->qualifiers());
+                         const auto* sizeType = GetTypeContext().Get(TypeRequest{
+                              .kind = TypeKind::Fundamental,
+                              .data = PlatformIntegerRequest{.kind = PlatformIntegerKind::Size},
+                         });
+                         auto offsetValue =
+                              std::make_unique<PRValue>(sizeType,
+                                                        std::unique_ptr<IntegralNode, IRDeleter>{
+                                                             new (*this->GetContext().nodeAllocator)
+                                                                  IntegralNode(inheritedMember.offset, memberSource)},
+                                                        true);
+                         auto adjustedReceiver = std::make_unique<PRValue>(
+                              PointerTo(qualifiedBaseType),
+                              std::unique_ptr<high::AdditionNode, IRDeleter>{
+                                   new (*this->GetContext().nodeAllocator) high::AdditionNode(
+                                        std::move(receiverPointer), std::move(offsetValue), memberSource)},
+                              false);
+                         auto callee = BuildMemberAccess(std::move(adjustedReceiver), *inheritedMember.owner,
+                                                         *inheritedField, memberSource);
+                         if (callee == nullptr) return nullptr;
+                         return ParseIndirectCall(node, std::move(callee));
+                    }
+               }
+
+               const auto addInheritedCandidate = [&](const std::shared_ptr<FunctionScope>& function)
+               {
+                    if (function == nullptr || function->memberClassInfo == nullptr) return;
+                    sameNameCandidates.push_back(function);
+                    inheritedFunctionReceivers.push_back({
+                         .function = function.get(),
+                         .baseId = inheritedMember.owner->id,
+                         .offset = inheritedMember.offset,
+                         .effectiveAccess =
+                              detail::EffectiveInheritedAccess(inheritedMember.inheritedAccess, function->memberAccess),
+                    });
+               };
+               std::ranges::for_each(inheritedMember.scope->functions |
+                                          std::views::filter(
+                                               [&](const std::shared_ptr<FunctionScope>& function)
+                                               {
+                                                    return function->Name() == memberName;
+                                               }),
+                                     addInheritedCandidate);
+
+               Context probe = this->GetContext();
+               Diagnostics probeDiagnostics;
+               probe.diagnostics = std::ref(probeDiagnostics);
+               auto inheritedFunctionTemplates =
+                    GetTypeContext().Templates() |
+                    std::views::filter(
+                         [&](const typeSystem::TemplateInfo& info)
+                         {
+                              const auto definition = probe.templateTable->definitionScopes.find(info.id);
+                              return info.syntax != nullptr &&
+                                     definition != probe.templateTable->definitionScopes.end() &&
+                                     !definition->second.empty() &&
+                                     &definition->second.back()->GetScope() == inheritedMember.scope;
+                         });
+
+               std::ranges::for_each(
+                    inheritedFunctionTemplates,
+                    [&](const typeSystem::TemplateInfo& info)
+                    {
+                         const auto* member =
+                              dynamic_cast<const ast::MemberDeclarationNode*>(info.syntax->Declaration().get());
+                         if (member == nullptr || member->Declarators().size() != 1) return;
+                         const auto* name = detail::DeclaratorIdentifier(member->Declarators().front());
+                         if (name == nullptr || name->ToString(0) != memberName.View()) return;
+
+                         if (templateId != nullptr)
+                         {
+                              const auto result = probe.TryInstantiate(*templateId, info, true,
+                                                                       Context::InstantiationMode::DeclarationOnly);
+                              if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+                                  function != nullptr && *function != nullptr)
+                                   addInheritedCandidate(*function);
+                              return;
+                         }
+
+                         const auto findFunctionParameters =
+                              [&](const auto& self,
+                                  const ast::Declarator* declarator) -> const std::vector<ast::FunctionParameter>*
+                         {
+                              if (declarator == nullptr) return nullptr;
+                              const auto suffix = std::ranges::find_if(
+                                   declarator->suffixes,
+                                   [](const ast::DeclaratorSuffix& candidate)
+                                   {
+                                        return std::holds_alternative<ast::ParametersAndQualifiers>(candidate);
+                                   });
+                              if (suffix != declarator->suffixes.end())
+                                   return &std::get<ast::ParametersAndQualifiers>(*suffix).parameters;
+                              return self(self, declarator->nested.get());
+                         };
+                         const auto* parameters =
+                              findFunctionParameters(findFunctionParameters, &member->Declarators().front());
+                         if (parameters == nullptr) return;
+
+                         const auto deduced = this->DeduceFunctionTemplateArguments(info, *parameters, arguments);
+                         if (!deduced.has_value()) return;
+
+                         const auto result =
+                              probe.TryInstantiate(info, *deduced, Context::InstantiationMode::DeclarationOnly);
+
+                         if (const auto* function = std::get_if<std::shared_ptr<FunctionScope>>(&result);
+                             function != nullptr && *function != nullptr)
+                              addInheritedCandidate(*function);
+                    });
+          }
+     }
+
+     const auto inheritedReceiverFor = [&](const std::shared_ptr<FunctionScope>& function)
+     {
+          return std::ranges::find(inheritedFunctionReceivers, function.get(), &InheritedFunctionReceiver::function);
+     };
+     const auto isCandidateAccessible = [&](const std::shared_ptr<FunctionScope>& function)
+     {
+          if (!this->CanAccess(function->memberClassInfo->id, function->memberAccess)) return false;
+          const auto inherited = inheritedReceiverFor(function);
+          return inherited == inheritedFunctionReceivers.end() ||
+                 this->CanAccess(classType->Info().id, inherited->effectiveAccess);
+     };
+
      const auto receiverFailuresFor = [&](const std::shared_ptr<FunctionScope>& function)
      {
           std::vector<std::string> failures{};
@@ -1959,8 +2213,8 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                     return std::tuple{score, std::numeric_limits<std::size_t>::max() - qualificationPenalty};
                });
           return best.has_value() && !ambiguous && best->first == expected && !expected->isDeleted &&
-                 this->CanAccess(expected->memberClassInfo->id, expected->memberAccess) &&
-                 expected->returnType != nullptr && expected->returnType->IsComplete() &&
+                 isCandidateAccessible(expected) && expected->returnType != nullptr &&
+                 expected->returnType->IsComplete() &&
                  std::ranges::all_of(expected->parameters,
                                      [](const FunctionScope::Parameter& parameter)
                                      {
@@ -2034,6 +2288,11 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
           if (!this->CanAccess(function->memberClassInfo->id, function->memberAccess))
                candidate.access = accessName(function->memberAccess);
+          else if (const auto inherited = inheritedReceiverFor(function);
+                   inherited != inheritedFunctionReceivers.end() &&
+                   !this->CanAccess(classType->Info().id, inherited->effectiveAccess))
+               candidate.access = accessName(inherited->effectiveAccess);
+
           candidate.isDeleted = function->isDeleted;
           return candidate;
      };
@@ -2165,7 +2424,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      }
 
      const auto& candidate = bestCandidate->function;
-     const bool isAccessible = this->CanAccess(candidate->memberClassInfo->id, candidate->memberAccess);
+     const bool isAccessible = isCandidateAccessible(candidate);
      if (!isAccessible || candidate->isDeleted)
      {
           auto candidateDiagnostic = makeCandidateDiagnostic(candidate, false, false, nullptr);
@@ -2214,11 +2473,39 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
      }
      else
      {
-          evaluatedArguments.push_back(std::move(receiverPointer));
+          auto adjustedReceiver = std::move(receiverPointer);
+          if (const auto inherited = inheritedReceiverFor(candidate); inherited != inheritedFunctionReceivers.end())
+          {
+               const auto* baseType = GetTypeContext().Get(TypeRequest{
+                    .kind = TypeKind::Compound,
+                    .data = ClassRequest{.id = inherited->baseId},
+               });
+               const auto* qualifiedBaseType = AddQualifiers(baseType, classType->qualifiers());
+               const auto* sizeType = GetTypeContext().Get(TypeRequest{
+                    .kind = TypeKind::Fundamental,
+                    .data = PlatformIntegerRequest{.kind = PlatformIntegerKind::Size},
+               });
+               auto offsetValue = std::make_unique<PRValue>(
+                    sizeType,
+                    std::unique_ptr<IntegralNode, IRDeleter>{new (*this->GetContext().nodeAllocator)
+                                                                  IntegralNode(inherited->offset, memberSource)},
+                    true);
+               adjustedReceiver = std::make_unique<PRValue>(
+                    PointerTo(qualifiedBaseType),
+                    std::unique_ptr<high::AdditionNode, IRDeleter>{
+                         new (*this->GetContext().nodeAllocator)
+                              high::AdditionNode(std::move(adjustedReceiver), std::move(offsetValue), memberSource)},
+                    false);
+          }
+          evaluatedArguments.push_back(std::move(adjustedReceiver));
      }
-     for (std::size_t index = 0; index < arguments.size(); index++)
-          evaluatedArguments.push_back(PrepareByValueArgument(
-               std::move(arguments[index]), candidate->parameters[index].type, node.Arguments()[index]->Source()));
+     ecpps::detail::ForEachIndexed(
+          arguments,
+          [&](const std::size_t index, Expression& argument)
+          {
+               evaluatedArguments.push_back(PrepareByValueArgument(
+                    std::move(argument), candidate->parameters[index].type, node.Arguments()[index]->Source()));
+          });
 
      auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{new (*this->GetContext().nodeAllocator) FunctionCallNode(
           candidate, std::move(evaluatedArguments), node.Source())};
