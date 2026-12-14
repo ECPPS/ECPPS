@@ -1984,7 +1984,7 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
 
      if (!classScope->memberAccess.contains(memberNameString))
      {
-          auto visitInheritedMembers = [&, this](this const auto& self, const typeSystem::ClassInfo& current,
+          auto visitInheritedMembers = [&, this](const auto& self, const typeSystem::ClassInfo& current,
                                                  const std::size_t offset, const typeSystem::Access inheritedAccess)
           {
                const auto record = this->GetContext().classTable->classes.find(current.id);
@@ -2003,14 +2003,15 @@ Expression ecpps::ir::IR::ParseMemberCallExpression(const ast::CallOperatorNode&
                std::ranges::for_each(current.bases,
                                      [&](const typeSystem::ClassBase& base)
                                      {
-                                          self(GetTypeContext().Class(base.id), offset + base.offset,
+                                          self(self, GetTypeContext().Class(base.id), offset + base.offset,
                                                detail::EffectiveInheritedAccess(inheritedAccess, base.access));
                                      });
           };
           std::ranges::for_each(classType->Info().bases,
                                 [&](const typeSystem::ClassBase& base)
                                 {
-                                     visitInheritedMembers(GetTypeContext().Class(base.id), base.offset, base.access);
+                                     visitInheritedMembers(visitInheritedMembers, GetTypeContext().Class(base.id),
+                                                           base.offset, base.access);
                                 });
 
           if (inheritedMemberLookups.size() > 1)
