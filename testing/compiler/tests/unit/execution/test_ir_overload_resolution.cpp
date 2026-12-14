@@ -840,6 +840,89 @@ TEST_CASE("IR - Runtime static_cast to bool materialises a value", "[unit][ir][c
      CHECK(FindNode<ecpps::ir::SSABranchNode>(body) == nullptr);
 }
 
+TEST_CASE("IR - Boolean conversions and comparison values", "[unit][ir][bool]")
+{
+     Fixture fixture{};
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const auto* source = GENERATE(
+          "bool cat(int a, int b) { return a < b; }", "int cat(unsigned a, unsigned b) { return (a < b) + (a == b); }",
+          "bool cat(int* p) { return static_cast<bool>(p); }",
+          "bool cat(int a) { bool kitten = a; kitten = a != 256; return !kitten; }",
+          "bool cat() { bool kitten = true; return kitten; }",
+          "bool meow(bool b) { return b; } bool cat(int a) { return meow(a < 0); }",
+          "bool cat() { return static_cast<bool>(nullptr); }", "int cat(bool b) { return b; }");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(FindProcedure(nodes, "cat") != nullptr);
+}
+
+TEST_CASE("IR - Boolean local allocation uses value width", "[unit][ir][bool]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, "void cat() { bool meow = true; }");
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cat");
+     REQUIRE(procedure != nullptr);
+     const auto* allocation = FindNode<ecpps::ir::AllocationNode>(procedure->Body());
+     REQUIRE(allocation != nullptr);
+     CHECK(allocation->Node().Width() == 1);
+     CHECK(allocation->Node().StorageSize() == 1);
+     CHECK(allocation->ToString(0).contains("width=1"));
+}
+
+TEST_CASE("IR - Boolean narrowing and invalid conversions", "[unit][ir][bool]")
+{
+     Fixture fixture{};
+     const auto* source = GENERATE("bool cat() { return nullptr; }", "void cat(bool b) { ++b; }",
+                                   "void cat(int* p) { bool kitten{p}; }", "void cat() { bool kitten{2}; }");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, source);
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - N4950 integer list initialisation narrowing", "[unit][ir][narrowing]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          void cat() {
+               char kitten{-1};
+               int x = 999;
+               char c1 = x;
+               char c4{99};
+               unsigned char uc1 = {5};
+          }
+     )");
+     std::string diagnosticMessages{};
+     for (const auto& diagnostic : fixture.diagnostics.diagnosticsList)
+     {
+          diagnosticMessages += diagnostic->Message();
+          diagnosticMessages += '\n';
+     }
+     CAPTURE(diagnosticMessages);
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(FindProcedure(nodes, "cat") != nullptr);
+}
+
+TEST_CASE("IR - N4950 narrowing list initialisation is diagnosed", "[unit][ir][narrowing]")
+{
+     Fixture fixture{};
+     const auto* source = GENERATE(
+          "void cat() { int kitten = 999; char meow{kitten}; }",
+          "void cat() { const int kitten = 999; char meow{kitten}; }", "void cat() { unsigned char kitten = {-1}; }",
+          "void cat() { unsigned int kitten = {-1}; }", "void cat() { bool kitten = {\"meow\"}; }");
+     CAPTURE(source);
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, source);
+     std::string diagnosticMessages{};
+     for (const auto& diagnostic : fixture.diagnostics.diagnosticsList)
+     {
+          diagnosticMessages += diagnostic->Message();
+          diagnosticMessages += '\n';
+     }
+     CAPTURE(diagnosticMessages);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Narrowing conversion"));
+}
+
 TEST_CASE("IR - Static cast from an object pointer to cv void pointer", "[unit][ir][cast]")
 {
      Fixture fixture{};
