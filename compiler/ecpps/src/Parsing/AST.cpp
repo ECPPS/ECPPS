@@ -1357,17 +1357,23 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
      return std::unique_ptr<InitialiserListNode, ecpps::ast::ASTDeleter>(
           new (context) InitialiserListNode(std::move(initialisers), Peek(-1).location));
 }
+
+NodePointer ecpps::ast::AST::MakePackExpansion(ASTContext& context, NodePointer pattern, const Location& ellipsis)
+{
+     auto source = pattern->Source();
+     source.endPosition = ellipsis.endPosition;
+     return NodePointer{
+          new (context) UnaryOperatorNode(Operator::Ellipsis, std::move(pattern), UnaryOperatorType::Postfix, source)};
+}
+
 NodePointer ecpps::ast::AST::ParseInitialiserClause(ASTContext& context, bool allowPackExpansion)
 {
      auto clause =
           Peek().type == TokenType::LeftBrace ? ParseInitialiserList(context) : ParseAssignmentExpression(context);
      if (clause == nullptr || !allowPackExpansion || !IsOperatorToken(Peek(), "...")) return clause;
 
-     auto source = clause->Source();
-     source.endPosition = Peek().location.endPosition;
      Advance();
-     return NodePointer{
-          new (context) UnaryOperatorNode(Operator::Ellipsis, std::move(clause), UnaryOperatorType::Postfix, source)};
+     return MakePackExpansion(context, std::move(clause), Peek(-1).location);
 }
 ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContext& context)
 {
@@ -2539,14 +2545,19 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      return nullptr;
 }
 
+static bool IsTemplateArgumentTerminator(const ecpps::Token& token)
+{
+     return IsOperatorToken(token, ",") || IsOperatorToken(token, ">") || IsOperatorToken(token, ">>") ||
+            IsOperatorToken(token, "...");
+}
+
 NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
 {
      const auto position = CurrentPosition();
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto typeId = ParseTypeId(context);
 
-     if (typeId.WasSuccessful() && typeId.value != nullptr &&
-         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
+     if (typeId.WasSuccessful() && typeId.value != nullptr && IsTemplateArgumentTerminator(Peek()))
           return std::move(typeId.value);
 
      SetPosition(position);
@@ -2554,9 +2565,7 @@ NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
      diagnostics.resize(diagnosticsBefore);
 
      auto idExpression = ParseIdExpression(context);
-     if (idExpression != nullptr &&
-         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
-          return idExpression;
+     if (idExpression != nullptr && IsTemplateArgumentTerminator(Peek())) return idExpression;
 
      SetPosition(position);
      diagnostics.resize(diagnosticsBefore);
@@ -2638,6 +2647,11 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                     {
                          auto parsed = ParseTemplateArgument(context);
                          if (parsed == nullptr || AtEnd()) break;
+                         if (IsOperatorToken(Peek(), "..."))
+                         {
+                              Advance();
+                              parsed = MakePackExpansion(context, std::move(parsed), Peek(-1).location);
+                         }
                          templateArguments.push_back(std::move(parsed));
                          if (IsOperatorToken(Peek(), ","))
                          {

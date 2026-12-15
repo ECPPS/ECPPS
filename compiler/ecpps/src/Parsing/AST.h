@@ -1214,6 +1214,7 @@ namespace ecpps::ast
           NodePointer ParseStaticAssertDeclaration(ASTContext& context);
           bool IsDeclarationStart(ASTContext& context);
 
+          static NodePointer MakePackExpansion(ASTContext& context, NodePointer pattern, const Location& ellipsis);
           NodePointer ParseInitialiserClause(ASTContext& context, bool allowPackExpansion = false);
           std::unique_ptr<InitialiserListNode, ASTDeleter> ParseInitialiserList(ASTContext& context);
           std::tuple<NodePointer, InitialisationType> ParseInitialiser(ASTContext& context);
