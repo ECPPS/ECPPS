@@ -5,6 +5,7 @@
 #include <Parsing/ASTs/Type.h>
 #include <Parsing/Preprocessor.h>
 #include <catch_amalgamated.hpp>
+#include <algorithm>
 
 namespace
 {
@@ -735,6 +736,32 @@ TEST_CASE("AST - Class base clauses are rejected on declarations", "[unit][parsi
      CHECK(nodes.size() == 2);
      REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
      CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "base classes can only appear on definitions");
+}
+
+TEST_CASE("AST - Malformed declarations identify the expected syntax", "[unit][parsing][ast]")
+{
+     const auto [source, expected] = GENERATE(table<std::string_view, std::string_view>({
+          {"struct Cat { int member };", "Expected ';' after the member declaration"},
+          {"struct Cat { int member[[42]]; };", "Expected an attribute name"},
+          {"struct Cat { int member[[maybe_unused]; };", "Expected ']]' to close the attribute list"},
+          {"struct Cat { void f() const const; };", "Duplicate 'const' qualifier"},
+          {"struct Cat { void f() volatile volatile; };", "Duplicate 'volatile' qualifier"},
+          {"int values[3;", "Expected ']' after the array bound"},
+          {"struct Cat { int member : ; };", "Expected a bit-field width after ':'"},
+          {"struct Cat { void f() noexcept(true; };", "Expected ')' after the noexcept condition"},
+     }));
+     CAPTURE(source);
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(std::string{source}, macros, "");
+     [[maybe_unused]] const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     CHECK(std::ranges::any_of(fixture.diagnostics.diagnosticsList,
+                               [expected](const auto& diagnostic)
+                               {
+                                    return diagnostic->Message() == expected;
+                               }));
 }
 
 TEST_CASE("AST - typename base specifiers diagnose and reach following declarations", "[unit][parsing][ast][classes]")

@@ -1176,8 +1176,8 @@ NodePointer ecpps::ast::AST::ParseMemberDeclaration(ASTContext& context)
      }
      else if (!Match(TokenType::SemiColon))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "Expected ';' after the member declaration", Peek().location));
           SynchroniseMember();
           return nullptr;
      }
@@ -1685,7 +1685,7 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
                if (Peek().type != TokenType::Identifier)
                {
                     this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                         std::make_unique<diagnostics::SyntaxError>("Expected an attribute name", Peek().location));
                     break;
                }
 
@@ -1713,8 +1713,8 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
                     }
                     if (!Match(TokenType::RightParenthesis))
 
-                         this->_diagnostics.get().diagnosticsList.push_back(
-                              std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                         this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                              "Expected ')' after the attribute arguments", Peek().location));
                }
 
                attributeSource.endPosition = Peek(-1).location.endPosition;
@@ -1727,8 +1727,8 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
           }
 
           if (!Match(TokenType::RightBracket) || !Match(TokenType::RightBracket))
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected ']]' to close the attribute list", Peek().location));
      }
 
      return attributes;
@@ -1743,14 +1743,14 @@ void ecpps::ast::AST::ParseCvQualifierSeq(bool& isConst, bool& isVolatile)
           {
                if (isConst)
                     this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                         std::make_unique<diagnostics::SyntaxError>("Duplicate 'const' qualifier", Peek().location));
                isConst = true;
           }
           else if (keyword == "volatile")
           {
                if (isVolatile)
                     this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                         std::make_unique<diagnostics::SyntaxError>("Duplicate 'volatile' qualifier", Peek().location));
                isVolatile = true;
           }
           else
@@ -1912,7 +1912,7 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
      if (!Match(TokenType::LeftParenthesis))
      {
           this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               std::make_unique<diagnostics::SyntaxError>("Expected '(' to start the parameter list", Peek().location));
           return std::nullopt;
      }
 
@@ -1939,8 +1939,8 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
 
           if (!Match(TokenType::RightParenthesis))
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected ')' after the parameter list", Peek().location));
                return std::nullopt;
           }
      }
@@ -1967,14 +1967,14 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
                result.noexceptSpecifier.condition = ParseConditionalExpression(context);
                if (result.noexceptSpecifier.condition == nullptr)
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Expected a constant expression inside 'noexcept(...)'", Peek().location));
                     return std::nullopt;
                }
                if (!Match(TokenType::RightParenthesis))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Expected ')' after the noexcept condition", Peek().location));
                     return std::nullopt;
                }
           }
@@ -2013,8 +2013,8 @@ std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContex
           if (!inner.has_value()) return std::nullopt;
           if (!Match(TokenType::RightParenthesis))
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected ')' after the nested declarator", Peek().location));
                return std::nullopt;
           }
           declarator.nested = std::make_unique<Declarator>(std::move(*inner));
@@ -2052,15 +2052,15 @@ std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContex
                     bound.size = ParseConditionalExpression(context);
                     if (bound.size == nullptr)
                     {
-                         this->_diagnostics.get().diagnosticsList.push_back(
-                              std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                         this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                              "Expected an array bound expression or ']'", Peek().location));
                          return std::nullopt;
                     }
                }
                if (!Match(TokenType::RightBracket))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Expected ']' after the array bound", Peek().location));
                     return std::nullopt;
                }
 
@@ -2091,8 +2091,8 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
           member.attributes = ParseAttributeSpecifierSeq(context);
           if (Peek().type != TokenType::Colon)
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected ':' after the attributes of an unnamed bit-field", Peek().location));
                return std::nullopt;
           }
      }
@@ -2110,8 +2110,8 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
           if (isFunction)
           {
                // TODO: ctor-initialiser (`Foo() : a(1), b{2} {}`)
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Unexpected ':' after a member function declarator", Peek().location));
                return std::nullopt;
           }
 
@@ -2120,8 +2120,8 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
           member.bitFieldWidth = ParseConditionalExpression(context);
           if (member.bitFieldWidth == nullptr)
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a bit-field width after ':'", Peek().location));
                return std::nullopt;
           }
      }
@@ -2173,8 +2173,8 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
           member.initialiser = ParseInitialiserClause(context);
           if (member.initialiser == nullptr)
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("syntax error", Peek().location));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a member initialiser after '='", Peek().location));
                return std::nullopt;
           }
      }
