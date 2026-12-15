@@ -285,11 +285,16 @@ const ecpps::typeSystem::IntegralType* ecpps::typeSystem::PromoteInteger(const I
 
 std::size_t ecpps::typeSystem::PointerType::Size(void) const noexcept
 {
-     return abi::ABI::Current().PointerSize();
+     return abi::ABI::Current().GetPointerLayout(this->BaseType()).size;
 }
 std::size_t ecpps::typeSystem::NullptrType::Size(void) const noexcept
 {
      return abi::ABI::Current().PointerSize();
+}
+
+std::size_t ecpps::typeSystem::NullptrType::Alignment(void) const noexcept
+{
+     return abi::ABI::Current().nullPointer.alignment;
 }
 
 std::string ecpps::typeSystem::FunctionType::RawName(void) const
@@ -348,18 +353,14 @@ ecpps::typeSystem::NonowningTypePointer ecpps::typeSystem::NullptrType::CommonWi
 
 std::size_t ecpps::typeSystem::PointerType::Alignment(void) const noexcept
 {
-     return abi::ABI::Current().PointerSize();
+     return abi::ABI::Current().GetPointerLayout(this->BaseType()).alignment;
 }
 
 ecpps::typeSystem::ConversionSequence ecpps::typeSystem::PointerType::CompareTo(NonowningTypePointer other) const
 {
-     ir::TypeRequest nullptrRequest{
-          .kind = ir::TypeKind::Fundamental,
-          .qualifiers = this->qualifiers(),
-          .data = ir::NullptrRequest{},
-     };
-     if (other == ir::GetTypeContext().Get(nullptrRequest))
-          return ConversionSequence{SBOVector<ConversionSequence::ConversionKind>{}};
+     if (other == nullptr) return ConversionSequence{std::nullopt};
+     if (other->CastTo<NullptrType>() != nullptr)
+          return ConversionSequence{SBOVector{1, ConversionSequence::ConversionKind::PointerConversion}};
      if (IsArray(other))
      {
           const auto* const otherArray = other->CastTo<ArrayType>();

@@ -1,6 +1,8 @@
 #define CATCH_CONFIG_MAIN
 #include <Execution/OverloadDiagnostics.h>
 #include <IRTestHelpers.h>
+#include <Machine/Encoders/API/Target.h>
+#include <Machine/Encoders/Backends/x86_64/Core/encoder.h>
 #include <Parsing/Preprocessor.h>
 #include <catch_amalgamated.hpp>
 #include <algorithm>
@@ -8,7 +10,9 @@
 #include <cctype>
 #include <format>
 #include <iterator>
+#include <ranges>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <Execution/IR.Internal.h>
 
@@ -16,6 +20,39 @@ using namespace irTestHelpers;
 
 namespace
 {
+     struct TestPointerLayout
+     {
+          [[nodiscard]] ecpps::abi::MemberLayoutInput operator()(
+               const ecpps::typeSystem::NonowningTypePointer pointee) const noexcept
+          {
+               if (pointee->CastTo<ecpps::typeSystem::FunctionType>() != nullptr) return {.size = 16, .alignment = 8};
+               if (pointee->CastTo<ecpps::typeSystem::VoidType>() != nullptr) return {.size = 8, .alignment = 4};
+               return {.size = 4, .alignment = 2};
+          }
+     };
+
+     struct ScopedNullPointerAbi
+     {
+          ScopedNullPointerAbi()
+          {
+               ecpps::abi::api::Target target{};
+               const ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{target};
+               auto& abi = ecpps::abi::ABI::Current();
+               saved = std::exchange(abi.nullPointer, encoder.NullPointerRepresentation());
+               savedPointerLayout = std::exchange(abi.pointerLayout, encoder.PointerLayout());
+          }
+
+          ~ScopedNullPointerAbi()
+          {
+               auto& abi = ecpps::abi::ABI::Current();
+               abi.nullPointer = std::move(saved);
+               abi.pointerLayout = std::move(savedPointerLayout);
+          }
+
+          ecpps::abi::NullPointerAbi saved{};
+          ecpps::abi::PointerLayoutQuery savedPointerLayout{};
+     };
+
      std::vector<ecpps::ir::NodePointer> ParseTemplateSource(Fixture& fixture, const std::string& source)
      {
           std::vector<ecpps::MacroReplacement> macros;
@@ -843,7 +880,7 @@ TEST_CASE("IR - Runtime static_cast to bool materialises a value", "[unit][ir][c
 TEST_CASE("IR - Boolean conversions and comparison values", "[unit][ir][bool]")
 {
      Fixture fixture{};
-     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     const ScopedNullPointerAbi abi{};
      const auto* source = GENERATE(
           "bool cat(int a, int b) { return a < b; }", "int cat(unsigned a, unsigned b) { return (a < b) + (a == b); }",
           "bool cat(int* p) { return static_cast<bool>(p); }",
@@ -855,6 +892,51 @@ TEST_CASE("IR - Boolean conversions and comparison values", "[unit][ir][bool]")
      const auto nodes = ParseTemplateSource(fixture, source);
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
      REQUIRE(FindProcedure(nodes, "cat") != nullptr);
+}
+
+TEST_CASE("IR - Null pointer values use the encoder representation", "[unit][ir][nullptr]")
+{
+     const ScopedNullPointerAbi abi{};
+     const ecpps::typeSystem::NullptrType nullptrType{"decltype(nullptr)", ecpps::typeSystem::Qualifiers::None};
+     const ecpps::typeSystem::PointerType voidPointer{ecpps::typeSystem::g_void.get(), "void*",
+                                                      ecpps::typeSystem::Qualifiers::None};
+     CHECK(nullptrType.Size() == voidPointer.Size());
+     CHECK(nullptrType.Alignment() == 8);
+
+     Fixture fixture{};
+     const auto* source =
+          GENERATE("int* cat() { return nullptr; }", "bool cat(int* p) { return p == nullptr; }",
+                   "bool cat(int* p) { return nullptr == p; }", "bool cat() { return nullptr == nullptr; }",
+                   "bool cat(int* p) { return static_cast<bool>(p); }");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, source);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "cat");
+     REQUIRE(procedure != nullptr);
+     const auto* immediate = FindNode<ecpps::ir::SSAImmNode>(procedure->Body());
+     REQUIRE(immediate != nullptr);
+     CHECK(immediate->Value() == 0);
+     CHECK(immediate->Result().Width() == 64);
+     CHECK(FindNode<ecpps::ir::SSAPointerConvertNode>(procedure->Body()) == nullptr);
+}
+
+TEST_CASE("IR - Pointer layout depends on the pointee type", "[unit][ir][nullptr]")
+{
+     using namespace ecpps::typeSystem;
+     const ScopedNullPointerAbi abi{};
+     ecpps::abi::ABI::Current().pointerLayout = TestPointerLayout{};
+     const FunctionType function{
+          g_void.get(), {}, false, false, LanguageLinkage::Cpp, false, false, FunctionRefQualifier::None, "void()"};
+     const std::array pointers{
+          PointerType{g_void.get(), "void*", Qualifiers::None},
+          PointerType{g_int.get(), "int*", Qualifiers::None},
+          PointerType{&function, "void(*)()", Qualifiers::None},
+     };
+     CHECK(std::ranges::equal(pointers | std::views::transform(&PointerType::Size), std::array{8uz, 4uz, 16uz}));
+     CHECK(std::ranges::equal(pointers | std::views::transform(&PointerType::Alignment), std::array{4uz, 2uz, 8uz}));
+
+     const NullptrType nullptrType{"decltype(nullptr)", Qualifiers::None};
+     CHECK(nullptrType.Size() == pointers.front().Size());
 }
 
 TEST_CASE("IR - Boolean local allocation uses value width", "[unit][ir][bool]")
@@ -1024,6 +1106,7 @@ TEST_CASE("IR - Const cast follows qualification and reference rules", "[unit][i
      }
      SECTION("Accepts null pointers and same-type prvalues")
      {
+          const ScopedNullPointerAbi abi{};
           const auto nodes = ParseTemplateSource(fixture, R"(
                int main()
                {
@@ -1447,6 +1530,7 @@ TEST_CASE("IR - Overloaded function arguments use each call candidate's function
 TEST_CASE("IR - Function pointer comparisons apply function and noexcept conversions",
           "[unit][ir][overload-resolution]")
 {
+     const ScopedNullPointerAbi abi{};
      Fixture fixture{};
      [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
           int safe(int value) noexcept { return value; }

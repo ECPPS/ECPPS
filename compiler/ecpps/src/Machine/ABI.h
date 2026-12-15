@@ -1,10 +1,12 @@
 #pragma once
 #include <RuntimeAssert.h>
 #include <cstddef>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
 #include "../TypeSystem/TypeBase.h"
+#include "Execution/NodeBase.h"
 #include "Machine.h"
 #include "Machine/Mangling.h"
 #include "TypeSystem/ClassInfo.h"
@@ -13,6 +15,11 @@
 /// The term "width" is always measured in bits, while "size" in bytes. ECPPS ABI defines one byte to be exactly eight
 /// bits, and the ABI is unsupported on any platform that states otherwise.
 /// </summary>
+
+namespace ecpps::ir
+{
+     struct FunctionContext;
+}
 
 namespace ecpps::abi
 {
@@ -43,6 +50,17 @@ namespace ecpps::abi
      {
           bool constructorsReturnThis{};
      };
+     struct NullPointerAbi
+     {
+          using Materialiser = std::move_only_function<const ir::SingleAssignRegisterNode*(
+               typeSystem::NonowningTypePointer, ir::FunctionContext&, BumpAllocator&, const Location&,
+               std::vector<ir::NodePointer>&) const>;
+
+          std::size_t alignment{};
+          Materialiser materialise{};
+     };
+     using PointerLayoutQuery =
+          std::move_only_function<MemberLayoutInput(typeSystem::NonowningTypePointer) const noexcept>;
 
      template <typename T>
      concept NarrowCharArray = std::same_as<unsigned char[], T> || std::same_as<char8_t[], T>; // NOLINT
@@ -53,6 +71,17 @@ namespace ecpps::abi
           explicit ABI(ISA isa);
           MemberLayoutInput booleanLayout{.size = 1, .alignment = 1};
           std::size_t booleanValueWidth{1};
+          PointerLayoutQuery pointerLayout{};
+          NullPointerAbi nullPointer{};
+
+          [[nodiscard]] const ir::SingleAssignRegisterNode* MaterialiseNullPointer(
+               typeSystem::NonowningTypePointer type, ir::FunctionContext& function, BumpAllocator& allocator,
+               const Location& source, std::vector<ir::NodePointer>& instructions) const
+          {
+               if (!this->nullPointer.materialise)
+                    throw TracedException("The selected target did not configure null pointer materialisation");
+               return this->nullPointer.materialise(type, function, allocator, source, instructions);
+          }
 
           static ABI& Current(void);
 
@@ -71,7 +100,12 @@ namespace ecpps::abi
 
           [[nodiscard]] std::size_t PointerSize(void) const noexcept
           {
-               return this->_pointerSize;
+               return this->GetPointerLayout(typeSystem::g_void.get()).size;
+          }
+          [[nodiscard]] MemberLayoutInput GetPointerLayout(typeSystem::NonowningTypePointer pointee) const noexcept
+          {
+               if (this->pointerLayout) return this->pointerLayout(pointee);
+               return {.size = this->_pointerSize, .alignment = this->_pointerSize};
           }
           void SetPointerSize(std::size_t newSize) noexcept
           {
