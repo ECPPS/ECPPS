@@ -906,8 +906,7 @@ TEST_CASE("IR - Class definition records field layout", "[unit][ir][classes]")
      ast.push_back(fixture.MakeStructDefinition("PairForLayout", {{"int", "number"}, {"char", "marker"}}));
 
      [[maybe_unused]] const auto nodes = fixture.Parse(ast);
-     const std::string className{"PairForLayout"};
-     const auto& info = FindClassInfo(fixture, className);
+     const auto& info = FindClassInfo(fixture, "PairForLayout");
 
      REQUIRE((info.state == ecpps::typeSystem::ClassState::Complete));
      REQUIRE((info.fields.size() == 2));
