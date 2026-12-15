@@ -517,6 +517,8 @@ namespace ecpps::abi::encoders::x8664
           {
                bytes.push_back(static_cast<char8_t>(value ? _boolean.truth : _boolean.falsity));
           }
+          [[nodiscard]] PointerLayoutQuery PointerLayout(void) const final;
+          [[nodiscard]] NullPointerAbi NullPointerRepresentation(void) const final;
 
           [[nodiscard]] std::vector<ir::abstract::Instruction> Encode(
                const std::vector<ir::abstract::VirtualInstruction>& input) final;

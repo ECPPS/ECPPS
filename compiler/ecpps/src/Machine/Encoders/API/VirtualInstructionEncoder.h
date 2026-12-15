@@ -26,6 +26,8 @@ namespace ecpps::abi::api
           [[nodiscard]] virtual MemberLayoutInput BooleanLayout(void) const noexcept = 0;
           [[nodiscard]] virtual std::size_t BooleanValueWidth(void) const noexcept = 0;
           virtual void AppendBoolean(std::vector<char8_t>& bytes, bool value) const = 0;
+          [[nodiscard]] virtual PointerLayoutQuery PointerLayout(void) const = 0;
+          [[nodiscard]] virtual NullPointerAbi NullPointerRepresentation(void) const = 0;
 
           [[nodiscard]] virtual std::vector<ir::abstract::Instruction> Encode(
                const std::vector<ir::abstract::VirtualInstruction>& input) = 0;

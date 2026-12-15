@@ -13,6 +13,7 @@
 #include <utility>
 #include "CodeGeneration/AbstractNodes.h"
 #include "Execution/Context.h"
+#include "Execution/Operations.h"
 #include "Machine/Encoders/API/Target.h"
 #include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
 #include "Parsing/Tokeniser.h"
@@ -20,6 +21,40 @@
 #include "Shared/Diagnostics.h"
 
 [[nodiscard]] static std::string FormatRegister(ecpps::abi::encoders::x8664::RegisterIndex index);
+
+namespace
+{
+     [[nodiscard]] ecpps::abi::MemberLayoutInput FlatPointerLayout(
+          [[maybe_unused]] ecpps::typeSystem::NonowningTypePointer pointerType) noexcept
+     {
+          return {.size = 8, .alignment = 8};
+     }
+
+     [[nodiscard]] const ecpps::ir::SingleAssignRegisterNode* MaterialiseNullPointer(
+          const ecpps::typeSystem::NonowningTypePointer type, ecpps::ir::FunctionContext& function,
+          ecpps::BumpAllocator& allocator, const ecpps::Location& source,
+          std::vector<ecpps::ir::NodePointer>& instructions)
+     {
+          using namespace ecpps::ir;
+          const RegisterPriorityInfo priority{.regClass = RegisterClass::Temporary};
+          auto result = SSAPointer{new (allocator) SingleAssignRegisterNode(function.GetNextRegisterIndex(), priority,
+                                                                            type->Width(), type->Alignment(), source)};
+          const auto* resultPtr = result.get();
+          instructions.push_back(NodePointer{new (allocator) SSAImmNode(std::move(result), 0, source)});
+          return resultPtr;
+     }
+} // namespace
+
+ecpps::abi::PointerLayoutQuery ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::PointerLayout(void) const
+{
+     return FlatPointerLayout;
+}
+
+ecpps::abi::NullPointerAbi ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::NullPointerRepresentation(
+     void) const
+{
+     return {.alignment = 8, .materialise = MaterialiseNullPointer};
+}
 
 std::vector<std::string_view> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::PredefinedMacroNames(
      void) const
