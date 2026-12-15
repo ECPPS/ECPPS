@@ -680,7 +680,8 @@ Expression ecpps::ir::IR::ConvertTo(Expression expression, typeSystem::Nonowning
           {
                const auto wasConstexpr = expression->IsConstantExpression();
                const auto source = expression->Value()->Source();
-               const bool isPRValue = expression->IsPRValue();
+               const bool isPRValue =
+                    expression->IsPRValue() || expression->Type()->CastTo<typeSystem::NullptrType>() != nullptr;
                const bool isXValue = expression->IsXValue();
                const bool isLValue = expression->IsLValue();
 
@@ -752,8 +753,11 @@ Expression ecpps::ir::IR::MakeNonZeroTest(Expression operand, const Location& so
                std::unique_ptr<IntegralNode, IRDeleter>{new (allocator) IntegralNode(integer->Value() != 0, source)},
                wasConstexpr);
 
-     auto zero = std::make_unique<PRValue>(
-          operandType, std::unique_ptr<IntegralNode, IRDeleter>{new (allocator) IntegralNode(0, source)}, true);
+     auto zero = std::make_unique<PRValue>(operandType,
+                                           operandType->CastTo<typeSystem::PointerType>() != nullptr
+                                                ? NodePointer{new (allocator) high::NullptrNode(source)}
+                                                : NodePointer{new (allocator) IntegralNode(0, source)},
+                                           true);
 
      auto compare = std::unique_ptr<high::CompareNode, IRDeleter>{new (allocator) high::CompareNode(
           std::move(operand), std::move(zero), ComparisonPredicate::NotEqual, source)};
@@ -846,10 +850,10 @@ Expression ecpps::ir::IR::ParseRelationalExpression(Expression left, const ast::
      if ((leftPointer != nullptr || leftNullptrType != nullptr) &&
          (rightPointer != nullptr || rightNullptrType != nullptr))
      {
-          const auto* commonPointerType = leftPointer;
-          if (!leftPointer->CompareTo(right->Type()).IsValid())
+          const auto* commonPointerType = leftPointer != nullptr ? left->Type() : right->Type();
+          if (!commonPointerType->CompareTo(right->Type()).IsValid())
           {
-               if (!rightPointer->CompareTo(left->Type()).IsValid())
+               if (rightPointer == nullptr || !rightPointer->CompareTo(left->Type()).IsValid())
                {
                     DiagnosticSink::Report(this->GetContext(),
                                            diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
