@@ -9,6 +9,7 @@
 #include <Shared/BumpAllocator.h>
 #include <Shared/Diagnostics.h>
 #include <algorithm>
+#include <concepts>
 #include <string>
 #include <utility>
 #include <vector>
@@ -188,13 +189,12 @@ namespace irTestHelpers
           return it == nodes.end() ? nullptr : dynamic_cast<const TNode*>(it->get());
      }
 
-     [[nodiscard]] inline const ecpps::typeSystem::ClassInfo& FindClassInfo(const Fixture& fixture,
-                                                                            const std::string& name)
+     [[nodiscard]] inline const ecpps::typeSystem::ClassInfo& FindClassInfo(
+          const Fixture& fixture, std::convertible_to<std::string> auto&& name)
      {
-          const auto id = fixture.context.globalScope->classes.at(name);
+          const auto id = fixture.context.globalScope->classes.at(std::forward<decltype(name)>(name));
           return ecpps::ir::GetTypeContext().Class(id);
      }
-
      [[nodiscard]] inline bool HasTypeErrorContaining(const ecpps::Diagnostics& diagnostics, const std::string& message)
      {
           return std::ranges::any_of(diagnostics.diagnosticsList,

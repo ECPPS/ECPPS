@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -905,8 +906,7 @@ TEST_CASE("IR - Class definition records field layout", "[unit][ir][classes]")
      ast.push_back(fixture.MakeStructDefinition("PairForLayout", {{"int", "number"}, {"char", "marker"}}));
 
      [[maybe_unused]] const auto nodes = fixture.Parse(ast);
-     const std::string className{"PairForLayout"};
-     const auto& info = FindClassInfo(fixture, className);
+     const auto& info = FindClassInfo(fixture, "PairForLayout");
 
      REQUIRE((info.state == ecpps::typeSystem::ClassState::Complete));
      REQUIRE((info.fields.size() == 2));
@@ -918,6 +918,785 @@ TEST_CASE("IR - Class definition records field layout", "[unit][ir][classes]")
      REQUIRE((info.alignment == 4));
      REQUIRE(info.triviallyCopyable);
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Empty base subobjects use distinct addresses and do not increase layout size",
+          "[unit][ir][classes][inheritance]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Empty", {}));
+
+     const auto addDerived = [&](const std::string_view name, const std::vector<std::string_view>& baseNames,
+                                 std::vector<ecpps::ast::NodePointer> members = {})
+     {
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.reserve(baseNames.size());
+          std::ranges::for_each(baseNames,
+                                [&](const std::string_view baseName)
+                                {
+                                     bases.push_back({
+                                          .access = ecpps::ast::AccessSpecifier::Public,
+                                          .node = fixture.MakeIdentifier(std::string{baseName}),
+                                          .isVirtual = false,
+                                     });
+                                });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern(name),
+                                                              ecpps::ast::ClassKey::Struct, std::move(members), false,
+                                                              false, Source, std::move(bases)));
+     };
+
+     std::vector<ecpps::ast::NodePointer> withValueMembers{};
+     withValueMembers.push_back(fixture.MakeMemberDeclaration("int", "value"));
+     addDerived("WithValue", {"Empty"}, std::move(withValueMembers));
+     std::vector<ecpps::ast::NodePointer> withSameTypeMembers{};
+     withSameTypeMembers.push_back(fixture.MakeMemberDeclaration("Empty", "member"));
+     addDerived("WithSameTypeMember", {"Empty"}, std::move(withSameTypeMembers));
+     addDerived("Left", {"Empty"});
+     addDerived("Right", {"Empty"});
+     addDerived("Diamond", {"Left", "Right"});
+
+     static_cast<void>(fixture.Parse(ast));
+     const auto& empty = FindClassInfo(fixture, "Empty");
+     const auto& withValue = FindClassInfo(fixture, "WithValue");
+     const auto& withSameTypeMember = FindClassInfo(fixture, "WithSameTypeMember");
+     const auto& diamond = FindClassInfo(fixture, "Diamond");
+     const auto& left = FindClassInfo(fixture, "Left");
+     const auto& right = FindClassInfo(fixture, "Right");
+
+     CHECK(empty.isEmpty);
+     REQUIRE(withValue.bases.size() == 1);
+     CHECK(withValue.bases.front().offset == 0);
+     REQUIRE(withValue.fields.size() == 1);
+     CHECK(withValue.fields.front().offset == 0);
+     CHECK(withValue.size == withValue.fields.front().type->Size());
+     REQUIRE(withSameTypeMember.bases.size() == 1);
+     REQUIRE(withSameTypeMember.fields.size() == 1);
+     CHECK(withSameTypeMember.bases.front().offset != withSameTypeMember.fields.front().offset);
+     REQUIRE(diamond.bases.size() == 2);
+     const auto leftEmptyOffset = diamond.bases[0].offset + left.bases.front().offset;
+     const auto rightEmptyOffset = diamond.bases[1].offset + right.bases.front().offset;
+     CHECK(leftEmptyOffset != rightEmptyOffset);
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Class definition registers and lays out one direct base", "[unit][ir][classes][inheritance]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Animal", {{"int", "legs"}}));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Animal"),
+          .isVirtual = false,
+     });
+     std::vector<ecpps::ast::NodePointer> members{};
+     members.push_back(fixture.MakeMemberDeclaration("char", "age"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(members), false, false,
+                                                         Source, std::move(bases)));
+
+     static_cast<void>(fixture.Parse(ast));
+     const auto& animal = FindClassInfo(fixture, "Animal");
+     const auto& cat = FindClassInfo(fixture, "Cat");
+
+     REQUIRE(cat.bases.size() == 1);
+     CHECK(cat.bases.front().id == animal.id);
+     CHECK(cat.bases.front().access == ecpps::typeSystem::Access::Public);
+     CHECK(cat.bases.front().offset == 0);
+     REQUIRE(cat.fields.size() == 1);
+     CHECK(cat.fields.front().offset == animal.size);
+     CHECK(cat.size == 8);
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Class definition lays out direct bases before its own fields", "[unit][ir][classes][inheritance]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Cat", {{"int", "paws"}}));
+     ast.push_back(fixture.MakeStructDefinition("Dog", {{"int", "tail"}}));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Dog"),
+          .isVirtual = false,
+     });
+     std::vector<ecpps::ast::NodePointer> members{};
+     members.push_back(fixture.MakeMemberDeclaration("char", "age"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Kitten"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(members), false, false,
+                                                         Source, std::move(bases)));
+     auto inheritedMember = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+          fixture.astAllocator, fixture.MakeIdentifier("value"), ecpps::ast::Operator::FullStop,
+          fixture.MakeIdentifier("paws"), Source);
+     ast.push_back(
+          MakeReturningFunction(fixture, "int", "readPaws", {{"Kitten", "value"}}, std::move(inheritedMember)));
+     auto inheritedTail = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+          fixture.astAllocator, fixture.MakeIdentifier("value"), ecpps::ast::Operator::FullStop,
+          fixture.MakeIdentifier("tail"), Source);
+     ast.push_back(MakeReturningFunction(fixture, "int", "readTail", {{"Kitten", "value"}}, std::move(inheritedTail)));
+     const auto nodes = fixture.Parse(ast);
+     const auto& baseInfo = FindClassInfo(fixture, "Cat");
+     const auto& otherBaseInfo = FindClassInfo(fixture, "Dog");
+     const auto& derivedInfo = FindClassInfo(fixture, "Kitten");
+
+     REQUIRE(derivedInfo.bases.size() == 2);
+     CHECK(derivedInfo.bases.front().id == baseInfo.id);
+     CHECK(derivedInfo.bases.front().access == ecpps::typeSystem::Access::Public);
+     CHECK(derivedInfo.bases.front().offset == 0);
+     CHECK(derivedInfo.bases.back().id == otherBaseInfo.id);
+     CHECK(derivedInfo.bases.back().access == ecpps::typeSystem::Access::Public);
+     CHECK(derivedInfo.bases.back().offset == baseInfo.size);
+     REQUIRE(derivedInfo.fields.size() == 1);
+     CHECK(derivedInfo.fields.front().name == "age");
+     CHECK(derivedInfo.fields.front().offset == baseInfo.size + otherBaseInfo.size);
+     CHECK(derivedInfo.size == 12);
+     CHECK(FindProcedure(nodes, "readPaws") != nullptr);
+     CHECK(FindProcedure(nodes, "readTail") != nullptr);
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Class definition instantiates a template-id base", "[unit][ir][classes][inheritance][templates]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     ecpps::ast::TemplateHead head{};
+     head.parameters.emplace_back(
+          ecpps::ast::TemplateTypeParameter{.name = fixture.MakeIdentifier("T"), .defaultValue = nullptr});
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(MakeASTNode<ecpps::ast::TemplateNode>(
+          fixture.astAllocator, std::move(head), fixture.MakeStructDefinition("CatBox", {{"T", "paws"}}), Source));
+
+     std::vector<ecpps::ast::NodePointer> templateArguments{};
+     templateArguments.push_back(fixture.MakeBasicType("int"));
+     auto templateBase = MakeASTNode<ecpps::ast::SimpleTemplateIdNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("CatBox"), std::move(templateArguments), Source);
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = std::move(templateBase),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+     auto inheritedMember = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+          fixture.astAllocator, fixture.MakeIdentifier("value"), ecpps::ast::Operator::FullStop,
+          fixture.MakeIdentifier("paws"), Source);
+     ast.push_back(
+          MakeReturningFunction(fixture, "int", "readPaws", {{"Kitten", "value"}}, std::move(inheritedMember)));
+
+     auto astOwner = std::make_shared<std::vector<ecpps::ast::NodePointer>>(std::move(ast));
+     fixture.context.astOwner = astOwner;
+     const auto nodes = fixture.Parse(*astOwner);
+     struct ResetTemplateSyntax
+     {
+          ecpps::typeSystem::TemplateInfo* info;
+          ~ResetTemplateSyntax(void)
+          {
+               this->info->syntax.reset();
+          }
+     } resetTemplateSyntax{&ecpps::ir::GetTypeContext().Template(ecpps::ir::GetTypeContext().Templates().back().id)};
+     std::string diagnosticMessages{};
+     std::ranges::for_each(fixture.diagnostics.diagnosticsList,
+                           [&](const auto& diagnostic)
+                           {
+                                diagnosticMessages += diagnostic->Name() + ": " + diagnostic->Message() + "\n";
+                           });
+     CAPTURE(diagnosticMessages);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto& derivedInfo = FindClassInfo(fixture, "Kitten");
+     REQUIRE(derivedInfo.bases.size() == 1);
+     const auto& baseInfo = ecpps::ir::GetTypeContext().Class(derivedInfo.bases.front().id);
+     CHECK(baseInfo.name == "CatBox");
+     REQUIRE(baseInfo.fields.size() == 1);
+     CHECK(baseInfo.fields.front().type->Name() == "int");
+     CHECK(derivedInfo.size == baseInfo.size);
+     CHECK(FindProcedure(nodes, "readPaws") != nullptr);
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Class definition resolves a namespace-qualified base", "[unit][ir][classes][inheritance]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(MakeNamespace(fixture, "Cats", AstNodes(fixture.MakeStructDefinition("Cat", {{"int", "paws"}}))));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = MakeQualifiedType(fixture, {"Cats"}, "Cat"),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     static_cast<void>(fixture.Parse(ast));
+     const auto& derivedInfo = FindClassInfo(fixture, "Kitten");
+     REQUIRE(derivedInfo.bases.size() == 1);
+     CHECK(ecpps::ir::GetTypeContext().Class(derivedInfo.bases.front().id).DisplayName() == "Cats::Cat");
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("IR - Inherited member calls adjust the receiver to the base subobject", "[unit][ir][classes][inheritance]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Dog", {{"int", "tail"}}));
+
+     ecpps::ast::DeclSpecifierSequence methodSpecifiers{};
+     methodSpecifiers.definingTypeSpecifier = fixture.MakeBasicType("int");
+     ecpps::ast::MemberDeclarator purr{};
+     purr.declaredIdExpression = fixture.MakeIdentifier("purr");
+     purr.suffixes.emplace_back(ecpps::ast::ParametersAndQualifiers{});
+     purr.functionBody = ecpps::ast::FunctionBodyKind::Block;
+     auto pawCount = MakeASTNode<ecpps::ast::BinaryOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("this"),
+                                                                 ecpps::ast::Operator::Arrow,
+                                                                 fixture.MakeIdentifier("paws"), Source);
+     purr.body.push_back(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, std::move(pawCount), Source));
+     std::vector<ecpps::ast::MemberDeclarator> catDeclarators{};
+     catDeclarators.push_back(std::move(purr));
+     std::vector<ecpps::ast::NodePointer> catMembers{};
+     catMembers.push_back(fixture.MakeMemberDeclaration("int", "paws"));
+     catMembers.push_back(MakeASTNode<ecpps::ast::MemberDeclarationNode>(
+          fixture.astAllocator, std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>>{},
+          std::move(methodSpecifiers), std::move(catDeclarators), Source));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(catMembers), false,
+                                                         false, Source));
+
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Dog"),
+          .isVirtual = false,
+     });
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     auto purrCall = MakeASTNode<ecpps::ast::CallOperatorNode>(
+          fixture.astAllocator,
+          MakeASTNode<ecpps::ast::BinaryOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("kitten"),
+                                                      ecpps::ast::Operator::FullStop, fixture.MakeIdentifier("purr"),
+                                                      Source),
+          ecpps::SBOVector<ecpps::ast::NodePointer>{}, Source);
+     ast.push_back(MakeReturningFunction(fixture, "int", "readPurr", {{"Kitten", "kitten"}}, std::move(purrCall)));
+
+     const auto nodes = fixture.Parse(ast);
+     const auto* procedure = FindProcedure(nodes, "readPurr");
+     REQUIRE(procedure != nullptr);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto& derivedInfo = FindClassInfo(fixture, "Kitten");
+     REQUIRE(derivedInfo.bases.size() == 2);
+     const auto& catInfo = ecpps::ir::GetTypeContext().Class(derivedInfo.bases.back().id);
+     CHECK(derivedInfo.bases.back().offset == ecpps::ir::GetTypeContext().Class(derivedInfo.bases.front().id).size);
+
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "purr");
+     REQUIRE(call->Arguments().size() == 1);
+     const auto receiverAdjusted = std::ranges::any_of(
+          procedure->Body(),
+          [&](const auto& node)
+          {
+               const auto* add = dynamic_cast<const ecpps::ir::SSAAddNode*>(node.get());
+               if (add == nullptr || &add->Result() != call->Arguments().front()) return false;
+               return std::ranges::any_of(procedure->Body(),
+                                          [&](const auto& offsetNode)
+                                          {
+                                               const auto* immediate =
+                                                    dynamic_cast<const ecpps::ir::SSAImmNode*>(offsetNode.get());
+                                               return immediate != nullptr && &immediate->Result() == &add->Right() &&
+                                                      immediate->Value() == catInfo.size;
+                                          });
+          });
+     INFO(procedure->ToString(0));
+     CHECK(receiverAdjusted);
+}
+
+TEST_CASE("IR - Derived object construction and destruction include its base", "[unit][ir][classes][inheritance]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     std::vector<ecpps::ast::NodePointer> catMembers{};
+     catMembers.push_back(fixture.MakeMemberDeclaration("int", "value"));
+     catMembers.push_back(MakeConstructorDeclaration(fixture, "Cat", ecpps::ast::FunctionBodyKind::Block));
+     catMembers.push_back(MakeDestructor(fixture, "Cat"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(catMembers), false,
+                                                         false, Source));
+     std::vector<ecpps::ast::NodePointer> dogMembers{};
+     dogMembers.push_back(fixture.MakeMemberDeclaration("int", "tail"));
+     dogMembers.push_back(MakeConstructorDeclaration(fixture, "Dog", ecpps::ast::FunctionBodyKind::Block));
+     dogMembers.push_back(MakeDestructor(fixture, "Dog"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Dog"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(dogMembers), false,
+                                                         false, Source));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Dog"),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     ecpps::SBOVector<ecpps::ast::NodePointer> body{};
+     body.Push(fixture.MakeVariableDeclaration("Kitten", "kitten", nullptr));
+     body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
+     ast.push_back(
+          fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("void", "lifetime", {}), std::move(body)));
+
+     const auto nodes = fixture.Parse(ast);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* lifetime = FindProcedure(nodes, "lifetime");
+     REQUIRE(lifetime != nullptr);
+     std::vector<std::string> callNames{};
+     std::ranges::for_each(lifetime->Body(),
+                           [&](const auto& node)
+                           {
+                                if (const auto* call = dynamic_cast<const ecpps::ir::SSACallNode*>(node.get()))
+                                     callNames.push_back(call->Function().Name().value_or(""));
+                           });
+     const auto catConstructor = std::ranges::find(callNames, "Cat");
+     const auto dogConstructor = std::ranges::find(callNames, "Dog");
+     const auto dogDestructor = std::ranges::find(callNames, "~Dog");
+     const auto catDestructor = std::ranges::find(callNames, "~Cat");
+     REQUIRE(catConstructor != callNames.end());
+     REQUIRE(dogConstructor != callNames.end());
+     REQUIRE(dogDestructor != callNames.end());
+     REQUIRE(catDestructor != callNames.end());
+     CHECK(catConstructor < dogConstructor);
+     CHECK(dogDestructor < catDestructor);
+}
+
+TEST_CASE("IR - Defaulted derived copy and move constructors process their base", "[unit][ir][classes][inheritance]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     std::vector<ecpps::ast::NodePointer> catMembers{};
+     catMembers.push_back(fixture.MakeMemberDeclaration("int", "value"));
+     catMembers.push_back(MakeConstructorDeclaration(fixture, "Cat", ecpps::ast::FunctionBodyKind::Defaulted));
+     catMembers.push_back(MakeCopyConstructor(fixture, "Cat"));
+     catMembers.push_back(MakeMoveConstructor(fixture, "Cat"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(catMembers), false,
+                                                         false, Source));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     ecpps::SBOVector<ecpps::ast::NodePointer> copyBody{};
+     copyBody.Push(fixture.MakeVariableDeclaration("Kitten", "source", nullptr));
+     copyBody.Push(MakeEqualInitialisedVariable(fixture, "Kitten", "copy", fixture.MakeIdentifier("source")));
+     copyBody.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
+     ast.push_back(
+          fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("void", "copyKitten", {}), std::move(copyBody)));
+
+     ecpps::SBOVector<ecpps::ast::NodePointer> moveBody{};
+     moveBody.Push(fixture.MakeVariableDeclaration("Kitten", "source", nullptr));
+     moveBody.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, fixture.MakeIdentifier("source"), Source));
+     ast.push_back(fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("Kitten", "moveKitten", {}),
+                                                  std::move(moveBody)));
+
+     const auto nodes = fixture.Parse(ast);
+     const auto* copyKitten = FindProcedure(nodes, "copyKitten");
+     const auto* moveKitten = FindProcedure(nodes, "moveKitten");
+     REQUIRE(copyKitten != nullptr);
+     REQUIRE(moveKitten != nullptr);
+     std::string diagnosticMessages{};
+     std::ranges::for_each(fixture.diagnostics.diagnosticsList,
+                           [&](const auto& diagnostic)
+                           {
+                                diagnosticMessages += diagnostic->Name() + ": " + diagnostic->Message() + "\n";
+                           });
+     CAPTURE(diagnosticMessages);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(std::ranges::any_of(copyKitten->Body(),
+                               SpecialMemberCallPredicate{"Cat", ecpps::typeSystem::ReferenceType::Kind::LValue}));
+     CHECK(std::ranges::any_of(moveKitten->Body(),
+                               SpecialMemberCallPredicate{"Cat", ecpps::typeSystem::ReferenceType::Kind::RValue}));
+}
+
+TEST_CASE("IR - Inherited data member access observes base access", "[unit][ir][classes][inheritance]")
+{
+     SECTION("Protected base members are accessible from derived member functions")
+     {
+          ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> catMembers{};
+          catMembers.push_back(MakeASTNode<ecpps::ast::AccessSpecifierNode>(
+               fixture.astAllocator, ecpps::ast::AccessSpecifier::Protected, Source));
+          catMembers.push_back(fixture.MakeMemberDeclaration("int", "paws"));
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                              ecpps::ast::ClassKey::Struct, std::move(catMembers),
+                                                              false, false, Source));
+
+          ecpps::ast::DeclSpecifierSequence specifiers{};
+          specifiers.definingTypeSpecifier = fixture.MakeBasicType("int");
+          ecpps::ast::MemberDeclarator readPaws{};
+          readPaws.declaredIdExpression = fixture.MakeIdentifier("readPaws");
+          readPaws.suffixes.emplace_back(ecpps::ast::ParametersAndQualifiers{});
+          readPaws.functionBody = ecpps::ast::FunctionBodyKind::Block;
+          auto inheritedMember = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+               fixture.astAllocator, fixture.MakeIdentifier("this"), ecpps::ast::Operator::Arrow,
+               fixture.MakeIdentifier("paws"), Source);
+          readPaws.body.push_back(
+               MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, std::move(inheritedMember), Source));
+          std::vector<ecpps::ast::MemberDeclarator> declarators{};
+          declarators.push_back(std::move(readPaws));
+          std::vector<ecpps::ast::NodePointer> kittenMembers{};
+          kittenMembers.push_back(MakeASTNode<ecpps::ast::MemberDeclarationNode>(
+               fixture.astAllocator, std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>>{},
+               std::move(specifiers), std::move(declarators), Source));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::move(kittenMembers), false, false, Source, std::move(bases)));
+
+          const auto nodes = fixture.Parse(ast);
+          CHECK(FindProcedure(nodes, "readPaws") != nullptr);
+          CHECK(fixture.diagnostics.diagnosticsList.empty());
+     }
+
+     SECTION("Private inheritance makes an inherited public member private")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(fixture.MakeStructDefinition("Cat", {{"int", "paws"}}));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Private,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("PrivateKitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+          auto inheritedMember = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+               fixture.astAllocator, fixture.MakeIdentifier("value"), ecpps::ast::Operator::FullStop,
+               fixture.MakeIdentifier("paws"), Source);
+          ast.push_back(MakeReturningFunction(fixture, "int", "readPaws", {{"PrivateKitten", "value"}},
+                                              std::move(inheritedMember)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "Member 'paws' is not accessible"));
+     }
+
+     SECTION("Duplicate inherited data member names diagnose ambiguity")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(fixture.MakeStructDefinition("Cat", {{"int", "sound"}}));
+          ast.push_back(fixture.MakeStructDefinition("Dog", {{"int", "sound"}}));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Dog"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("NoisyKitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+          auto inheritedMember = MakeASTNode<ecpps::ast::BinaryOperatorNode>(
+               fixture.astAllocator, fixture.MakeIdentifier("value"), ecpps::ast::Operator::FullStop,
+               fixture.MakeIdentifier("sound"), Source);
+          ast.push_back(MakeReturningFunction(fixture, "int", "readSound", {{"NoisyKitten", "value"}},
+                                              std::move(inheritedMember)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "Inherited member 'sound' is ambiguous"));
+     }
+}
+
+TEST_CASE("IR - Virtual bases warn and retain ordinary base layout", "[unit][ir][classes][inheritance]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Cat", {{"int", "paws"}}));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = true,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     static_cast<void>(fixture.Parse(ast));
+     const auto& baseInfo = FindClassInfo(fixture, "Cat");
+     const auto& derivedInfo = FindClassInfo(fixture, "Kitten");
+
+     REQUIRE(derivedInfo.bases.size() == 1);
+     CHECK(derivedInfo.bases.front().isVirtual);
+     CHECK(derivedInfo.bases.front().offset == 0);
+     CHECK(derivedInfo.size == baseInfo.size);
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Level() == ecpps::diagnostics::DiagnosticsLevel::Warning);
+}
+
+TEST_CASE("IR - Invalid class bases diagnose", "[unit][ir][classes][inheritance]")
+{
+     SECTION("Unknown base class")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("MissingCat"),
+               .isVirtual = false,
+          });
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "Base 'MissingCat' does not name a class type"));
+     }
+
+     SECTION("Incomplete base class")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(MakeASTNode<ecpps::ast::ClassType>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                           ecpps::ast::ClassKey::Struct, false, false, Source));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "Base class 'Cat' is incomplete"));
+     }
+
+     SECTION("A union cannot have bases")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(fixture.MakeStructDefinition("Cat", {}));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("KittenUnion"), ecpps::ast::ClassKey::Union,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "A union cannot have base classes"));
+     }
+
+     SECTION("Self-inheritance")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Kitten"),
+               .isVirtual = false,
+          });
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "A class cannot derive from itself"));
+     }
+
+     SECTION("A union cannot be used as a base")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("CatUnion"), ecpps::ast::ClassKey::Union,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("CatUnion"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "A union cannot be used as a base class"));
+     }
+
+     SECTION("Duplicate direct bases")
+     {
+          Fixture fixture{};
+          std::vector<ecpps::ast::NodePointer> ast{};
+          ast.push_back(fixture.MakeStructDefinition("Cat", {}));
+          std::vector<ecpps::ast::ClassBaseClause> bases{};
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          bases.push_back({
+               .access = ecpps::ast::AccessSpecifier::Public,
+               .node = fixture.MakeIdentifier("Cat"),
+               .isVirtual = false,
+          });
+          ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+               fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+               std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+          static_cast<void>(fixture.Parse(ast));
+          REQUIRE(HasTypeErrorContaining(fixture.diagnostics, "Base class 'Cat' is specified more than once"));
+     }
+}
+
+TEST_CASE("IR - Aggregate initialisation visits public bases before members", "[unit][ir][classes][inheritance]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeStructDefinition("Cat", {{"int", "paws"}}));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     std::vector<ecpps::ast::NodePointer> members{};
+     members.push_back(fixture.MakeMemberDeclaration("int", "meows"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Kitten"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(members), false, false,
+                                                         Source, std::move(bases)));
+
+     std::vector<ecpps::ast::NodePointer> initialisers{};
+     initialisers.push_back(fixture.MakeIntegerLiteral(7));
+     initialisers.push_back(fixture.MakeIntegerLiteral(9));
+     auto initialiserList =
+          MakeASTNode<ecpps::ast::InitialiserListNode>(fixture.astAllocator, std::move(initialisers), Source);
+     ecpps::SBOVector<ecpps::ast::NodePointer> body{};
+     body.Push(fixture.MakeVariableDeclaration("Kitten", "kitten", std::move(initialiserList)));
+     body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
+     ast.push_back(fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("void", "initialiseKitten", {}),
+                                                  std::move(body)));
+
+     const auto nodes = fixture.Parse(ast);
+     const auto* procedure = FindProcedure(nodes, "initialiseKitten");
+     REQUIRE(procedure != nullptr);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto stores = GetAggregateFieldStores(procedure->Body());
+     REQUIRE(stores.size() == 2);
+     CHECK(stores[0].value == 7);
+     CHECK(stores[0].offset == 0);
+     CHECK(stores[1].value == 9);
+     CHECK(stores[1].offset == 4);
+}
+
+TEST_CASE("IR - Implicit copy and move assignment process base subobjects", "[unit][ir][classes][inheritance]")
+{
+     ecpps::abi::ABI::Current().SetPointerSize(sizeof(std::uintptr_t));
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     std::vector<ecpps::ast::NodePointer> catMembers{};
+     catMembers.push_back(fixture.MakeMemberDeclaration("int", "value"));
+     catMembers.push_back(MakeDestructor(fixture, "Cat"));
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(fixture.astAllocator, fixture.astAllocator.Intern("Cat"),
+                                                         ecpps::ast::ClassKey::Struct, std::move(catMembers), false,
+                                                         false, Source));
+     std::vector<ecpps::ast::ClassBaseClause> bases{};
+     bases.push_back({
+          .access = ecpps::ast::AccessSpecifier::Public,
+          .node = fixture.MakeIdentifier("Cat"),
+          .isVirtual = false,
+     });
+     ast.push_back(MakeASTNode<ecpps::ast::ClassDefNode>(
+          fixture.astAllocator, fixture.astAllocator.Intern("Kitten"), ecpps::ast::ClassKey::Struct,
+          std::vector<ecpps::ast::NodePointer>{}, false, false, Source, std::move(bases)));
+
+     const auto makeAssignmentFunction = [&](const std::string& name, const bool move)
+     {
+          ecpps::SBOVector<ecpps::ast::NodePointer> body{};
+          body.Push(fixture.MakeVariableDeclaration("Kitten", "left", nullptr));
+          body.Push(fixture.MakeVariableDeclaration("Kitten", "right", nullptr));
+          ecpps::ast::NodePointer source = fixture.MakeIdentifier("right");
+          if (move)
+               source = MakeASTNode<ecpps::ast::CastNode>(
+                    fixture.astAllocator, std::move(source),
+                    MakeClassReferenceType(fixture, "Kitten", ecpps::ast::ReferenceType::Kind::RValue, false),
+                    ecpps::ast::CastNode::CastType::StaticCast, Source);
+          body.Push(MakeASTNode<ecpps::ast::BinaryOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("left"),
+                                                                ecpps::ast::Operator::Assignment, std::move(source),
+                                                                Source));
+          body.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, nullptr, Source));
+          return fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("void", name, {}), std::move(body));
+     };
+     ast.push_back(makeAssignmentFunction("copyKitten", false));
+     ast.push_back(makeAssignmentFunction("moveKitten", true));
+
+     const auto nodes = fixture.Parse(ast);
+     const auto* copyKitten = FindProcedure(nodes, "copyKitten");
+     const auto* moveKitten = FindProcedure(nodes, "moveKitten");
+     REQUIRE(copyKitten != nullptr);
+     REQUIRE(moveKitten != nullptr);
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto countStores = [](const ecpps::ir::ProcedureNode& procedure)
+     {
+          return std::ranges::count_if(procedure.Body(),
+                                       [](const auto& node)
+                                       {
+                                            return dynamic_cast<const ecpps::ir::SSAIndirectStoreNode*>(node.get()) !=
+                                                   nullptr;
+                                       });
+     };
+     CHECK(countStores(*copyKitten) >= 1);
+     CHECK(countStores(*moveKitten) >= 1);
 }
 
 TEST_CASE("IR - Aggregate initialisation stores the provided field value", "[unit][ir][classes]")
