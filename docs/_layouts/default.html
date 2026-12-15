@@ -8,6 +8,10 @@
 </head>
 
 <body>
+    <nav aria-label="Main navigation">
+        <a href="{{ '/' | relative_url }}">Home</a>
+        <a href="{{ '/releases/' | relative_url }}">Release notes</a>
+    </nav>
     <main>
         {{ content }}
     </main>
