@@ -146,10 +146,7 @@ namespace ecpps::typeSystem
           [[nodiscard]] std::string RawName(void) const noexcept final;
 
           [[nodiscard]] std::size_t Size(void) const noexcept final;
-          [[nodiscard]] std::size_t Alignment(void) const noexcept final
-          {
-               return Size();
-          }
+          [[nodiscard]] std::size_t Alignment(void) const noexcept final;
 
           [[nodiscard]] TypeTraits Traits(void) const noexcept override
           {

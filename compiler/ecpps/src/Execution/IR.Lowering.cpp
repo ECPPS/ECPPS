@@ -203,6 +203,9 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
 
      NodeBase* valueNode = expression->Value().get();
      const Location source = valueNode->Source();
+     if (dynamic_cast<high::NullptrNode*>(valueNode) != nullptr)
+          return abi::ABI::Current().MaterialiseNullPointer(expression->Type(), *functionCtx, allocator, source, built);
+
      if (auto* const integralNode = dynamic_cast<IntegralNode*>(valueNode))
      {
           const auto* type = expression->Type();
@@ -460,6 +463,16 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
                return LowerExpressionLoaded(std::move(*ptrConvNode).Operand(), built);
 
           auto operand = std::move(*ptrConvNode).Operand();
+          if (operand->Type()->CastTo<typeSystem::NullptrType>() != nullptr)
+          {
+               if (dynamic_cast<high::NullptrNode*>(operand->Value().get()) == nullptr &&
+                   LowerExpressionLoaded(std::move(operand), built) == nullptr)
+                    return nullptr;
+
+               return abi::ABI::Current().MaterialiseNullPointer(ptrConvNode->TargetType(), *functionCtx, allocator,
+                                                                 source, built);
+          }
+
           const auto* srcReg = expression->IsPRValue() ? LowerExpressionLoaded(std::move(operand), built)
                                                        : LowerExpression(std::move(operand), built);
           if (srcReg == nullptr) return nullptr;
@@ -851,19 +864,6 @@ const ecpps::ir::SingleAssignRegisterNode* ecpps::ir::IR::LowerExpression(Expres
                new (allocator) SSALoadNode(std::move(result), thisAlloc, AccessFor(expression->Type()), source)});
           return resultPtr;
      }
-     if ([[maybe_unused]] const auto* nullptrNode = dynamic_cast<high::NullptrNode*>(valueNode))
-     {
-          const auto* type = expression->Type();
-          const auto width = type->Width();
-          auto result = CreateTemporaryRegister(*functionCtx, source, width, type->Alignment());
-          auto* resultPtr = result.get();
-          built.push_back(
-               std::unique_ptr<SSAImmNode, IRDeleter>{new (allocator) SSAImmNode(std::move(result), 0, source)});
-          // TODO: Consult ABI for the actual value.. or the actual methodology for null pointers. not all platforms use
-          // a plain 0 for nullptr
-          return resultPtr;
-     }
-
      DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                                      "Cannot lower expression to SSA: unsupported node kind", source));
      return nullptr;

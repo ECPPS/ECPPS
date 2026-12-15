@@ -540,17 +540,21 @@ TEST_CASE("Type Comparison - Nullptr and void* conversions", "[typesystem][type_
           INFO("T* to void* conversion should be valid");
           REQUIRE((intPtr != nullptr));
      }
-     SECTION("T* to nullptr conversion")
+     SECTION("nullptr to T* conversion")
      {
-          REQUIRE((intPtr->CompareTo(nullptrType).SameAs()));
+          const auto conversion = intPtr->CompareTo(nullptrType);
+          REQUIRE(conversion.IsValid());
+          REQUIRE(conversion.Sequence().Size() == 1);
+          CHECK(*conversion.Sequence().begin() ==
+                ecpps::typeSystem::ConversionSequence::ConversionKind::PointerConversion);
      }
      SECTION("nullptr to nullptr conversion")
      {
           REQUIRE((nullptrType->CompareTo(nullptrType).SameAs()));
      }
-     SECTION("nullptr to T* conversion")
+     SECTION("T* does not convert to nullptr_t")
      {
-          REQUIRE_FALSE((nullptrType->CompareTo(intPtr).SameAs()));
+          REQUIRE_FALSE((nullptrType->CompareTo(intPtr).IsValid()));
      }
 }
 
