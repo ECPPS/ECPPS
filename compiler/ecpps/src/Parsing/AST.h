@@ -332,12 +332,39 @@ namespace ecpps::ast
           FunctionSignature _signature;
      };
 
+     class InitialiserListNode final : public Node
+     {
+     public:
+          explicit InitialiserListNode(std::vector<NodePointer> initialisers, Location source)
+              : Node(source), _initialisers(std::move(initialisers))
+          {
+          }
+          [[nodiscard]] const std::vector<NodePointer>& Initialisers(void) const noexcept
+          {
+               return this->_initialisers;
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const override;
+
+     private:
+          std::vector<NodePointer> _initialisers;
+     };
+
+     struct MemberInitialiser
+     {
+          NodePointer target{};
+          std::unique_ptr<InitialiserListNode, ASTDeleter> arguments{};
+          bool isBraced{};
+          bool isPackExpansion{};
+     };
+
      class FunctionDefinitionNode final : public Node
      {
      public:
           explicit FunctionDefinitionNode(FunctionSignature signature, SBOVector<NodePointer> body, Location source,
-                                          FunctionBodyKind bodyKind = FunctionBodyKind::Block)
-              : Node(source), _signature(std::move(signature)), _body(std::move(body)), _bodyKind(bodyKind)
+                                          FunctionBodyKind bodyKind = FunctionBodyKind::Block,
+                                          std::vector<MemberInitialiser> memberInitialisers = {})
+              : Node(source), _signature(std::move(signature)), _body(std::move(body)), _bodyKind(bodyKind),
+                _memberInitialisers(std::move(memberInitialisers))
           {
           }
 
@@ -356,10 +383,16 @@ namespace ecpps::ast
                return this->_bodyKind;
           }
 
+          [[nodiscard]] const std::vector<MemberInitialiser>& MemberInitialisers(void) const noexcept
+          {
+               return this->_memberInitialisers;
+          }
+
      private:
           FunctionSignature _signature;
           SBOVector<NodePointer> _body;
           FunctionBodyKind _bodyKind{FunctionBodyKind::Block};
+          std::vector<MemberInitialiser> _memberInitialisers;
      };
      class CastNode final : public Node
      {
@@ -993,23 +1026,6 @@ namespace ecpps::ast
           NodePointer _message;
      };
 
-     class InitialiserListNode final : public Node
-     {
-     public:
-          explicit InitialiserListNode(std::vector<NodePointer> initialisers, Location source)
-              : Node(source), _initialisers(std::move(initialisers))
-          {
-          }
-          [[nodiscard]] const std::vector<NodePointer>& Initialisers(void) const noexcept
-          {
-               return this->_initialisers;
-          }
-          [[nodiscard]] std::string ToString(std::size_t indent) const override;
-
-     private:
-          std::vector<NodePointer> _initialisers;
-     };
-
      class DesignatedInitialiserNode final : public Node
      {
      public:
@@ -1090,6 +1106,7 @@ namespace ecpps::ast
 
           FunctionBodyKind functionBody = FunctionBodyKind::None;
           std::vector<NodePointer> body{};
+          std::vector<MemberInitialiser> memberInitialisers{};
      };
 
      class MemberDeclarationNode final : public Node
@@ -1197,8 +1214,9 @@ namespace ecpps::ast
           NodePointer ParseStaticAssertDeclaration(ASTContext& context);
           bool IsDeclarationStart(ASTContext& context);
 
-          NodePointer ParseInitialiserClause(ASTContext& context);
-          NodePointer ParseInitialiserList(ASTContext& context);
+          static NodePointer MakePackExpansion(ASTContext& context, NodePointer pattern, const Location& ellipsis);
+          NodePointer ParseInitialiserClause(ASTContext& context, bool allowPackExpansion = false);
+          std::unique_ptr<InitialiserListNode, ASTDeleter> ParseInitialiserList(ASTContext& context);
           std::tuple<NodePointer, InitialisationType> ParseInitialiser(ASTContext& context);
 
           [[nodiscard]] DeclSpecifierSequence ParseDeclSpecifiers(ASTContext& context);
@@ -1261,6 +1279,8 @@ namespace ecpps::ast
           void ParseCvQualifierSeq(bool& isConst, bool& isVolatile);
           std::vector<ecpps::ast::PtrOperator> ParsePtrOperators(ASTContext& context);
           NodePointer ParseDeclaratorId(ASTContext& context);
+          NodePointer ParseClassOrDecltype(ASTContext& context); // class-or-decltype
+          bool ParseCtorInitialiser(ASTContext& context, std::vector<MemberInitialiser>& initialisers);
           std::optional<ParametersAndQualifiers> ParseParametersAndQualifiers(ASTContext& context);
           std::optional<Declarator> ParseDeclarator(ASTContext& context);
           void ParseBlockBody(ASTContext& context, std::vector<NodePointer>& body);

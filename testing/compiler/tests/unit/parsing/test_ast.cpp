@@ -725,6 +725,96 @@ TEST_CASE("AST - Class definitions retain base specifiers", "[unit][parsing][ast
      CHECK(kitten->Bases()[2].node->ToString(0) == "Mouse");
 }
 
+TEST_CASE("AST - Class bases retain qualified and decltype specifiers", "[unit][parsing][ast][classes]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse("struct Derived : scope::Base<int> {};", macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 1);
+     const auto* derived = dynamic_cast<const ClassDefNode*>(nodes.front().get());
+     REQUIRE(derived != nullptr);
+     REQUIRE(derived->Bases().size() == 1);
+     CHECK(derived->Bases()[0].node->ToString(0) == "scope::Base<int>");
+}
+
+TEST_CASE("AST - Constructors retain member initialisers and their bodies", "[unit][parsing][ast][classes]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(R"(
+          struct Widget {
+               Widget() : scope::Base(), member({1}, 2), other{3}, Bases(args...)... { return; }
+               Widget(int);
+               unsigned bits : 2;
+          };
+          Widget::Widget(int) : Widget() {}
+     )",
+                                            macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 2);
+     const auto* widget = dynamic_cast<const ClassDefNode*>(nodes.front().get());
+     REQUIRE(widget != nullptr);
+     REQUIRE(widget->MemberSpecifiers().size() == 3);
+     const auto* constructor = dynamic_cast<const MemberDeclarationNode*>(widget->MemberSpecifiers().front().get());
+     REQUIRE(constructor != nullptr);
+     REQUIRE(constructor->Declarators().size() == 1);
+     const auto& declarator = constructor->Declarators().front();
+     CHECK_FALSE(declarator.isBitField);
+     CHECK(declarator.functionBody == FunctionBodyKind::Block);
+     CHECK(declarator.body.size() == 1);
+     REQUIRE(declarator.memberInitialisers.size() == 4);
+     const auto& base = declarator.memberInitialisers[0];
+     const auto& member = declarator.memberInitialisers[1];
+     const auto& other = declarator.memberInitialisers[2];
+     CHECK(base.target->ToString(0) == "scope::Base");
+     CHECK(base.arguments->Initialisers().empty());
+     CHECK(member.target->ToString(0) == "member");
+     CHECK_FALSE(member.isBraced);
+     REQUIRE(member.arguments->Initialisers().size() == 2);
+     CHECK(dynamic_cast<const InitialiserListNode*>(member.arguments->Initialisers().front().get()) != nullptr);
+     CHECK(other.target->ToString(0) == "other");
+     CHECK(other.isBraced);
+     CHECK(other.arguments->Initialisers().size() == 1);
+     const auto& pack = declarator.memberInitialisers[3];
+     CHECK(pack.isPackExpansion);
+     REQUIRE(pack.arguments->Initialisers().size() == 1);
+     CHECK(pack.arguments->Initialisers().front()->ToString(0) == "args...");
+
+     const auto* bits = dynamic_cast<const MemberDeclarationNode*>(widget->MemberSpecifiers().back().get());
+     REQUIRE(bits != nullptr);
+     REQUIRE(bits->Declarators().size() == 1);
+     CHECK(bits->Declarators().front().isBitField);
+
+     const auto* definition = dynamic_cast<const FunctionDefinitionNode*>(nodes.back().get());
+     REQUIRE(definition != nullptr);
+     REQUIRE(definition->MemberInitialisers().size() == 1);
+     CHECK(definition->MemberInitialisers().front().target->ToString(0) == "Widget");
+     CHECK(definition->ToString(0).contains(" : Widget()"));
+}
+
+TEST_CASE("AST - Constructor initialiser lists require a body", "[unit][parsing][ast][classes]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse("struct S { S() : member(); int member; };", macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "Expected a body after constructor initialisers");
+     REQUIRE(nodes.size() == 1);
+     CHECK(nodes.front()->ToString(0).contains("int member;"));
+}
+
 TEST_CASE("AST - Class base clauses are rejected on declarations", "[unit][parsing][ast][classes]")
 {
      Fixture fixture{};
@@ -832,6 +922,39 @@ TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast]
           CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
                 "virtual can appear only once in a base-specifier");
      }
+}
+
+TEST_CASE("AST - Alias templates retain template argument pack expansions", "[unit][parsing][ast][templates]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(R"(
+          template <typename Q, typename... Ts> using mp_apply = Q::template fn<Ts...>;
+          template <typename Q, typename... Ts> using nested = Q::template fn<Ts*..., Wrap<Ts...>>;
+     )",
+                                            macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 2);
+     const auto* declaration = dynamic_cast<const TemplateNode*>(nodes.front().get());
+     REQUIRE(declaration != nullptr);
+     const auto* alias = dynamic_cast<const TypeAliasNode*>(declaration->Declaration().get());
+     REQUIRE(alias != nullptr);
+     CHECK(alias->AliasName()->ToString(0) == "mp_apply");
+     const auto* target = dynamic_cast<const QualifiedType*>(alias->TargetType().get());
+     REQUIRE(target != nullptr);
+     const auto* fn = dynamic_cast<const SimpleTemplateIdNode*>(target->UnqualifiedType().get());
+     REQUIRE(fn != nullptr);
+     CHECK(fn->Value() == "fn");
+     REQUIRE(fn->Arguments().size() == 1);
+     const auto* expansion = dynamic_cast<const UnaryOperatorNode*>(fn->Arguments().front().get());
+     REQUIRE(expansion != nullptr);
+     CHECK(expansion->Value() == Operator::Ellipsis);
+     CHECK(expansion->Operand()->ToString(0) == "Ts");
+     CHECK(nodes.back()->ToString(0).contains("Q::fn<Ts*..., Wrap<Ts...>>"));
 }
 
 TEST_CASE("AST - Specialisation declarations retain their heads and declared ids", "[unit][parsing][ast][templates]")

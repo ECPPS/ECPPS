@@ -483,6 +483,7 @@ void ecpps::ir::IR::ParseClassMember(const ast::NodePointer& member, const typeS
                                      std::vector<DeferredMemberInitialiser>& deferredInitialisers,
                                      std::vector<DeferredFunctionBody>& deferredFunctionBodies)
 {
+     if (member == nullptr) return;
      // auto& classScope = this->GetContext().contextSequence.back()->GetScope<ClassScope>();
 
      if (const auto* spec = dynamic_cast<const ast::AccessSpecifierNode*>(member.get()))

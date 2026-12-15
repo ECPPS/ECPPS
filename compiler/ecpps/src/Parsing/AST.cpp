@@ -759,7 +759,7 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                }
                else
                {
-                    base = ParseIdExpression(context);
+                    base = ParseClassOrDecltype(context);
                }
                if (base == nullptr)
                {
@@ -907,6 +907,10 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
                     "A constructor cannot have cv-qualifiers or a ref-qualifier", parameters->location));
           SBOVector<NodePointer> body{};
           auto bodyKind = FunctionBodyKind::Block;
+
+          std::vector<MemberInitialiser> memberInitialisers{};
+          if (Peek().type == TokenType::Colon && !ParseCtorInitialiser(context, memberInitialisers)) return nullptr;
+
           if (Match(TokenType::LeftBrace))
           {
                std::vector<NodePointer> statements{};
@@ -952,8 +956,8 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
           signature.isVariadic = parameters->isVariadic;
           signature.noexceptSpecifier = std::move(parameters->noexceptSpecifier);
           source.endPosition = Peek(-1).location.endPosition;
-          return std::unique_ptr<FunctionDefinitionNode, ASTDeleter>(
-               new (context) FunctionDefinitionNode(std::move(signature), std::move(body), source, bodyKind));
+          return std::unique_ptr<FunctionDefinitionNode, ASTDeleter>(new (context) FunctionDefinitionNode(
+               std::move(signature), std::move(body), source, bodyKind, std::move(memberInitialisers)));
      }
 
      bool isExtern = false;
@@ -1288,7 +1292,8 @@ std::tuple<NodePointer, ecpps::ast::InitialisationType> ecpps::ast::AST::ParseIn
 
      return {std::move(initialiser), initialisationType};
 }
-NodePointer ecpps::ast::AST::ParseInitialiserList(ASTContext& context)
+std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::ast::AST::ParseInitialiserList(
+     ASTContext& context)
 {
      if (!Match(TokenType::LeftBrace))
      {
@@ -1329,7 +1334,7 @@ NodePointer ecpps::ast::AST::ParseInitialiserList(ASTContext& context)
           }
           else
           {
-               initialiser = ParseInitialiserClause(context);
+               initialiser = ParseInitialiserClause(context, true);
           }
 
           if (initialiser == nullptr) return nullptr;
@@ -1352,9 +1357,23 @@ NodePointer ecpps::ast::AST::ParseInitialiserList(ASTContext& context)
      return std::unique_ptr<InitialiserListNode, ecpps::ast::ASTDeleter>(
           new (context) InitialiserListNode(std::move(initialisers), Peek(-1).location));
 }
-NodePointer ecpps::ast::AST::ParseInitialiserClause(ASTContext& context)
+
+NodePointer ecpps::ast::AST::MakePackExpansion(ASTContext& context, NodePointer pattern, const Location& ellipsis)
 {
-     return Peek().type == TokenType::LeftBrace ? ParseInitialiserList(context) : ParseAssignmentExpression(context);
+     auto source = pattern->Source();
+     source.endPosition = ellipsis.endPosition;
+     return NodePointer{
+          new (context) UnaryOperatorNode(Operator::Ellipsis, std::move(pattern), UnaryOperatorType::Postfix, source)};
+}
+
+NodePointer ecpps::ast::AST::ParseInitialiserClause(ASTContext& context, bool allowPackExpansion)
+{
+     auto clause =
+          Peek().type == TokenType::LeftBrace ? ParseInitialiserList(context) : ParseAssignmentExpression(context);
+     if (clause == nullptr || !allowPackExpansion || !IsOperatorToken(Peek(), "...")) return clause;
+
+     Advance();
+     return MakePackExpansion(context, std::move(clause), Peek(-1).location);
 }
 ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContext& context)
 {
@@ -1904,6 +1923,106 @@ NodePointer ecpps::ast::AST::ParseDeclaratorId(ASTContext& context)
      return nullptr;
 }
 
+NodePointer ecpps::ast::AST::ParseClassOrDecltype(ASTContext& context)
+{
+     auto source = Peek().location;
+     NodePointer decltypeSpecifier{};
+     if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "decltype")
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               "decltype-specifiers are not supported yet", Peek().location));
+          return nullptr;
+     }
+
+     if (IsWord(Peek(), "template"))
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected a qualifier before 'template'", Peek().location));
+          return nullptr;
+     }
+
+     auto name = ParseIdExpression(context);
+     if (name == nullptr) return nullptr;
+     const auto* terminal = TerminalId(name);
+
+     if (dynamic_cast<const IdentifierNode*>(terminal) == nullptr &&
+         dynamic_cast<const SimpleTemplateIdNode*>(terminal) == nullptr)
+     {
+          this->_diagnostics.get().diagnosticsList.push_back(
+               std::make_unique<diagnostics::SyntaxError>("Expected a type name", terminal->Source()));
+          return nullptr;
+     }
+     if (decltypeSpecifier == nullptr) return name;
+
+     std::vector<NodePointer> path{};
+     if (auto* qualified = dynamic_cast<QualifiedIdNode*>(name.get())) path = std::move(*qualified).TakePath();
+     else
+          path.push_back(std::move(name));
+     path.insert(path.begin(), std::move(decltypeSpecifier));
+     source.endPosition = Peek(-1).location.endPosition;
+     return NodePointer{new (context) QualifiedIdNode(std::move(path), source)};
+}
+
+bool ecpps::ast::AST::ParseCtorInitialiser(ASTContext& context, std::vector<MemberInitialiser>& initialisers)
+{
+     Advance(); // :
+     do
+     {
+          auto target = ParseClassOrDecltype(context);
+          if (target == nullptr) return false;
+
+          auto source = Peek().location;
+          const bool isBraced = Peek().type == TokenType::LeftBrace;
+          std::unique_ptr<InitialiserListNode, ASTDeleter> arguments;
+          if (isBraced)
+          {
+               arguments = ParseInitialiserList(context);
+               if (arguments == nullptr) return false;
+          }
+          else if (Match(TokenType::LeftParenthesis))
+          {
+               std::vector<NodePointer> clauses{};
+               if (Peek().type != TokenType::RightParenthesis)
+               {
+                    do
+                    {
+                         auto clause = ParseInitialiserClause(context, true);
+                         if (clause == nullptr) return false;
+                         clauses.push_back(std::move(clause));
+                    } while (IsOperatorToken(Peek(), ",") && (Advance(), true));
+               }
+               if (AtEnd() || !Match(TokenType::RightParenthesis))
+               {
+                    this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                         "Expected ')' after constructor initialiser arguments", Peek().location));
+                    return false;
+               }
+               source.endPosition = Peek(-1).location.endPosition;
+               arguments.reset(new (context) InitialiserListNode(std::move(clauses), source));
+          }
+          else
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected '(' or '{' after constructor initialiser target", Peek().location));
+               return false;
+          }
+
+          const bool isPackExpansion = IsOperatorToken(Peek(), "...");
+          if (isPackExpansion) Advance();
+          initialisers.push_back({
+               .target = std::move(target),
+               .arguments = std::move(arguments),
+               .isBraced = isBraced,
+               .isPackExpansion = isPackExpansion,
+          });
+     } while (IsOperatorToken(Peek(), ",") && (Advance(), true));
+
+     if (!AtEnd() && Peek().type == TokenType::LeftBrace) return true;
+     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+          "Expected a body after constructor initialisers", Peek().location));
+     return false;
+}
+
 std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParametersAndQualifiers(ASTContext& context)
 {
      ParametersAndQualifiers result{};
@@ -2105,29 +2224,16 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
 
      const bool isFunction = member.IsFunction();
 
-     if (Peek().type == TokenType::Colon)
+     if (isFunction)
      {
-          if (isFunction)
+          if (Peek().type == TokenType::Colon)
           {
-               // TODO: ctor-initialiser (`Foo() : a(1), b{2} {}`)
-               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                    "Unexpected ':' after a member function declarator", Peek().location));
-               return std::nullopt;
+               if (!ParseCtorInitialiser(context, member.memberInitialisers)) return std::nullopt;
           }
-
-          Advance(); // :
-          member.isBitField = true;
-          member.bitFieldWidth = ParseConditionalExpression(context);
-          if (member.bitFieldWidth == nullptr)
+          else
           {
-               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                    "Expected a bit-field width after ':'", Peek().location));
-               return std::nullopt;
+               ParseVirtSpecifierSeq(member.isOverride, member.isFinal);
           }
-     }
-     else if (isFunction)
-     {
-          ParseVirtSpecifierSeq(member.isOverride, member.isFinal);
 
           if (IsOperatorToken(Peek(), "="))
           {
@@ -2164,6 +2270,18 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
           }
 
           return std::optional<MemberDeclarator>{std::move(member)};
+     }
+
+     if (Match(TokenType::Colon))
+     {
+          member.isBitField = true;
+          member.bitFieldWidth = ParseConditionalExpression(context);
+          if (member.bitFieldWidth == nullptr)
+          {
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected a bit-field width after ':'", Peek().location));
+               return std::nullopt;
+          }
      }
 
      if (IsOperatorToken(Peek(), "="))
@@ -2427,14 +2545,19 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      return nullptr;
 }
 
+static bool IsTemplateArgumentTerminator(const ecpps::Token& token)
+{
+     return IsOperatorToken(token, ",") || IsOperatorToken(token, ">") || IsOperatorToken(token, ">>") ||
+            IsOperatorToken(token, "...");
+}
+
 NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
 {
      const auto position = CurrentPosition();
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto typeId = ParseTypeId(context);
 
-     if (typeId.WasSuccessful() && typeId.value != nullptr &&
-         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
+     if (typeId.WasSuccessful() && typeId.value != nullptr && IsTemplateArgumentTerminator(Peek()))
           return std::move(typeId.value);
 
      SetPosition(position);
@@ -2442,9 +2565,7 @@ NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
      diagnostics.resize(diagnosticsBefore);
 
      auto idExpression = ParseIdExpression(context);
-     if (idExpression != nullptr &&
-         (IsOperatorToken(Peek(), ",") || IsOperatorToken(Peek(), ">") || IsOperatorToken(Peek(), ">>")))
-          return idExpression;
+     if (idExpression != nullptr && IsTemplateArgumentTerminator(Peek())) return idExpression;
 
      SetPosition(position);
      diagnostics.resize(diagnosticsBefore);
@@ -2526,6 +2647,11 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                     {
                          auto parsed = ParseTemplateArgument(context);
                          if (parsed == nullptr || AtEnd()) break;
+                         if (IsOperatorToken(Peek(), "..."))
+                         {
+                              Advance();
+                              parsed = MakePackExpansion(context, std::move(parsed), Peek(-1).location);
+                         }
                          templateArguments.push_back(std::move(parsed));
                          if (IsOperatorToken(Peek(), ","))
                          {

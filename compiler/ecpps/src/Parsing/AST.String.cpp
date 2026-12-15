@@ -140,11 +140,43 @@ namespace ecpps::ast
           return built + ";";
      }
 
+     static std::string FormatCtorInitialisers(const std::vector<MemberInitialiser>& initialisers)
+     {
+          std::string result;
+          for (const auto& initialiser : initialisers)
+          {
+               result += result.empty() ? " : " : ", ";
+               result += initialiser.target->ToString(0);
+               if (initialiser.isBraced)
+               {
+                    result += initialiser.arguments->ToString(0);
+               }
+               else
+               {
+                    result += '(';
+                    const auto& arguments = initialiser.arguments->Initialisers();
+                    for (const auto& argument : arguments)
+                    {
+                         result += argument == nullptr ? "__unknown, " : (argument->ToString(0) + ", ");
+                    }
+                    if (result.ends_with(", "))
+                    {
+                         result.pop_back();
+                         result.pop_back();
+                    }
+                    result += ')';
+               }
+               if (initialiser.isPackExpansion) result += "...";
+          }
+          return result;
+     }
+
      std::string FunctionDefinitionNode::ToString(const std::size_t indent) const
      {
           std::string built = std::string(indent * PrettyIndent, ' ') + this->_signature.ToString();
           if (this->_bodyKind == FunctionBodyKind::Defaulted) return built + " = default;";
           if (this->_bodyKind == FunctionBodyKind::Deleted) return built + " = delete;";
+          built += FormatCtorInitialisers(this->_memberInitialisers);
           built += "\n" + std::string(indent * PrettyIndent, ' ') + "{";
 
           for (const auto& line : this->_body)
@@ -584,6 +616,7 @@ namespace ecpps::ast
                if (member.functionBody == FunctionBodyKind::Deleted) text += " = delete";
                if (member.functionBody == FunctionBodyKind::Block)
                {
+                    text += FormatCtorInitialisers(member.memberInitialisers);
                     text += " {";
                     for (const auto& statement : member.body)
                          if (statement != nullptr) text += " " + statement->ToString(indent);
