@@ -157,7 +157,7 @@ namespace ecpps::ast
                     const auto& arguments = initialiser.arguments->Initialisers();
                     for (const auto& argument : arguments)
                     {
-                         result += argument == nullptr ? "__unknown, " : argument->ToString(0) + ", ";
+                         result += argument == nullptr ? "__unknown, " : (argument->ToString(0) + ", ");
                     }
                     if (result.ends_with(", "))
                     {
