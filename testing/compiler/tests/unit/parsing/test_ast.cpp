@@ -924,6 +924,39 @@ TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast]
      }
 }
 
+TEST_CASE("AST - Alias templates retain template argument pack expansions", "[unit][parsing][ast][templates]")
+{
+     using namespace ecpps::ast;
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = preprocessor.Parse(R"(
+          template <typename Q, typename... Ts> using mp_apply = Q::template fn<Ts...>;
+          template <typename Q, typename... Ts> using nested = Q::template fn<Ts*..., Wrap<Ts...>>;
+     )",
+                                            macros, "");
+     const auto nodes = fixture.Parse(ecpps::Tokeniser::Tokenise(tokens, fixture.allocator));
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 2);
+     const auto* declaration = dynamic_cast<const TemplateNode*>(nodes.front().get());
+     REQUIRE(declaration != nullptr);
+     const auto* alias = dynamic_cast<const TypeAliasNode*>(declaration->Declaration().get());
+     REQUIRE(alias != nullptr);
+     CHECK(alias->AliasName()->ToString(0) == "mp_apply");
+     const auto* target = dynamic_cast<const QualifiedType*>(alias->TargetType().get());
+     REQUIRE(target != nullptr);
+     const auto* fn = dynamic_cast<const SimpleTemplateIdNode*>(target->UnqualifiedType().get());
+     REQUIRE(fn != nullptr);
+     CHECK(fn->Value() == "fn");
+     REQUIRE(fn->Arguments().size() == 1);
+     const auto* expansion = dynamic_cast<const UnaryOperatorNode*>(fn->Arguments().front().get());
+     REQUIRE(expansion != nullptr);
+     CHECK(expansion->Value() == Operator::Ellipsis);
+     CHECK(expansion->Operand()->ToString(0) == "Ts");
+     CHECK(nodes.back()->ToString(0).contains("Q::fn<Ts*..., Wrap<Ts...>>"));
+}
+
 TEST_CASE("AST - Specialisation declarations retain their heads and declared ids", "[unit][parsing][ast][templates]")
 {
      using namespace ecpps::ast;
