@@ -3083,6 +3083,23 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
           return std::unique_ptr<NewExpressionNode, ecpps::ast::ASTDeleter>(
                new (context) NewExpressionNode(std::move(type.value), std::move(initialiser), source));
      }
+     if (currentToken.type == TokenType::Keyword &&
+         std::get<InternedString>(currentToken.value) == "delete") // TODO: ::delete syntax
+     {
+          Advance();
+          DeleteExpressionNode::DeleteType type = DeleteExpressionNode::DeleteType::Single;
+          if (Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::RightBracket)
+          {
+               type = DeleteExpressionNode::DeleteType::Array;
+               Advance();
+               Advance();
+          }
+          auto operand = ParseCastExpression(context);
+          auto source = currentToken.location;
+          source.endPosition = Peek().location.endPosition;
+          return std::unique_ptr<DeleteExpressionNode, ecpps::ast::ASTDeleter>(
+               new (context) DeleteExpressionNode(std::move(operand), type, source));
+     }
 
      // TODO:
      // unary-operator cast-expression

@@ -666,4 +666,14 @@ namespace ecpps::ast
                  std::format("new {}{}", this->_typeId == nullptr ? "__unknown_type" : this->_typeId->ToString(0),
                              this->_initialiser->ToString(0));
      }
+
+     std::string DeleteExpressionNode::ToString(std::size_t indent) const
+     {
+          if (this->_type == DeleteType::Single)
+               return std::string(indent * PrettyIndent, ' ') +
+                      std::format("delete {}", this->_operand == nullptr ? "__unknown" : this->_operand->ToString(0));
+
+          return std::string(indent * PrettyIndent, ' ') +
+                 std::format("delete[] {}", this->_operand == nullptr ? "__unknown" : this->_operand->ToString(0));
+     }
 } // namespace ecpps::ast

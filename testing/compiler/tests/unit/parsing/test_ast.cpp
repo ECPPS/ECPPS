@@ -1,4 +1,5 @@
 // NOLINTBEGIN
+#include "Parsing/Tokeniser.h"
 #define CATCH_CONFIG_MAIN
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
@@ -191,6 +192,41 @@ TEST_CASE("AST - static_assert-declaration parses condition and optional message
           CHECK(declaration->Message() != nullptr);
           CHECK(fixture.diagnostics.diagnosticsList.empty());
      }
+}
+
+TEST_CASE("AST - Delete expressions parses expressions", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> expression{Keyword("delete"), Identifier("x")};
+     const auto nodes = fixture.Parse(ZeroArgumentFunction("deallocate", std::move(expression)));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* function = GetFunction(nodes);
+     REQUIRE(function != nullptr);
+     const auto* result = GetReturn(*function);
+     REQUIRE(result != nullptr);
+     const auto* deallocation = dynamic_cast<const ecpps::ast::DeleteExpressionNode*>(result->Value().get());
+     REQUIRE(deallocation != nullptr);
+     REQUIRE(deallocation->Operand() != nullptr);
+     CHECK(deallocation->Type() == ecpps::ast::DeleteExpressionNode::DeleteType::Single);
+     CHECK(deallocation->Operand()->ToString(0) == "x");
+}
+
+TEST_CASE("AST - Delete[] expressions parses expressions", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> expression{Keyword("delete"), Punctuation(ecpps::TokenType::LeftBracket),
+                                          Punctuation(ecpps::TokenType::RightBracket), Identifier("x")};
+     const auto nodes = fixture.Parse(ZeroArgumentFunction("deallocate", std::move(expression)));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* function = GetFunction(nodes);
+     REQUIRE(function != nullptr);
+     const auto* result = GetReturn(*function);
+     REQUIRE(result != nullptr);
+     const auto* deallocation = dynamic_cast<const ecpps::ast::DeleteExpressionNode*>(result->Value().get());
+     REQUIRE(deallocation != nullptr);
+     REQUIRE(deallocation->Operand() != nullptr);
+     CHECK(deallocation->Type() == ecpps::ast::DeleteExpressionNode::DeleteType::Array);
+     CHECK(deallocation->Operand()->ToString(0) == "x");
 }
 
 TEST_CASE("AST - New expressions preserve the allocated type and initialiser", "[unit][parsing][ast]")
