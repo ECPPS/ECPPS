@@ -29,10 +29,6 @@
 #include "Shared/Error.h"
 #include "TypeSystem/ClassType.h"
 
-using IRNodePointer = ecpps::ir::NodePointer;
-using ASTNodePointer = ecpps::ast::NodePointer;
-using ecpps::Expression;
-
 static bool IsExplicitlyConstObjectType(const ecpps::ast::Node* type)
 {
      if (const auto* basicType = dynamic_cast<const ecpps::ast::BasicType*>(type); basicType != nullptr)
@@ -66,7 +62,7 @@ std::optional<std::uint64_t> ecpps::ir::IR::InferArrayLength(const ast::NodePoin
          listInitialiser != nullptr)
      {
           std::uint64_t count{};
-          for ([[maybe_unused]] const auto& element : listInitialiser->Initialisers()) ++count;
+          for ([[maybe_unused]] const auto& element : listInitialiser->Initialisers()) count++;
 
           if (count == 0)
           {
@@ -87,8 +83,9 @@ std::optional<std::uint64_t> ecpps::ir::IR::InferArrayLength(const ast::NodePoin
      return std::nullopt;
 }
 
-Expression ecpps::ir::IR::ParseArrayInitialiser(const ast::NodePointer& initialiser,
-                                                typeSystem::NonowningTypePointer arrayTypeBase, const std::string& name)
+ecpps::Expression ecpps::ir::IR::ParseArrayInitialiser(const ast::NodePointer& initialiser,
+                                                       typeSystem::NonowningTypePointer arrayTypeBase,
+                                                       const std::string& name)
 {
      const auto* arrayType = arrayTypeBase->CastTo<typeSystem::ArrayType>();
      runtime_assert(arrayType != nullptr, "Expected an array type for array initialisers");
@@ -364,150 +361,137 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
           this->_built.push_back(std::unique_ptr<ir::AllocationNode, IRDeleter>{
                new (allocator) ir::AllocationNode(std::move(ssaNodeUnique), decl.name->Source())});
 
-          const auto arrayContainsClass = [](typeSystem::NonowningTypePointer type)
-          {
-               while (true)
-               {
-                    const auto* arrayType = type->CastTo<typeSystem::ArrayType>();
-                    if (arrayType == nullptr) break;
-                    type = arrayType->ElementType();
-               }
-               return typeSystem::IsClass(type);
-          };
-          const auto diagnoseConstScalarDefaultInitialisation = [&](typeSystem::NonowningTypePointer type)
-          {
-               const auto* qualifiedType = type->CastTo<typeSystem::QualifiedType>();
-               if (qualifiedType == nullptr || !qualifiedType->IsConst()) return;
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         "A const-qualified scalar object requires an initialiser during default-initialisation",
-                         decl.name->Source()));
-          };
+          InitialiseLocal(decl, variableType, varName, ssaNode, isArray);
+     }
+}
 
-          if (typeSystem::IsClass(variableType))
-          {
-               const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
-               if (decl.initialiser == nullptr)
-                    InitialiseAtAddress(variableType, objectAddress, nullptr, ast::InitialisationType::Default,
-                                        ObjectInitialisationMode::Default, decl.name->Source());
-               else
-                    InitialiseAtAddress(variableType, objectAddress, &decl.initialiser, decl.initialiserType,
-                                        ObjectInitialisationMode::Explicit, decl.initialiser->Source());
-               RegisterObjectForDestruction(variableType, objectAddress, decl.name->Source());
-               continue;
-          }
+void ecpps::ir::IR::InitialiseLocal(const ast::VariableDeclarationNode::Declarator& decl,
+                                    typeSystem::NonowningTypePointer variableType, const std::string& varName,
+                                    SingleAssignRegisterNode* ssaNode, bool isArray)
+{
+     auto& allocator = *this->GetContext().nodeAllocator;
+     const auto* elementType = detail::StripArrayLayers(variableType);
+     const auto diagnoseConstScalarDefaultInitialisation = [&](typeSystem::NonowningTypePointer type)
+     {
+          const auto* qualifiedType = type->CastTo<typeSystem::QualifiedType>();
+          if (qualifiedType == nullptr || !qualifiedType->IsConst()) return;
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "A const-qualified scalar object requires an initialiser during default-initialisation",
+                    decl.name->Source()));
+     };
 
-          if (variableType->CastTo<typeSystem::ReferenceType>() != nullptr)
-          {
-               if (decl.initialiser == nullptr)
-               {
-                    DiagnosticSink::Report(this->GetContext(),
-                                           diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                "A reference variable requires an initialiser", decl.name->Source()));
-                    continue;
-               }
-               const auto* referenceStorage = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
-               InitialiseReferenceAtAddress(variableType, referenceStorage, &decl.initialiser, decl.initialiserType,
-                                            decl.initialiser->Source());
-               continue;
-          }
+     if (typeSystem::IsClass(variableType))
+     {
+          const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
+          if (decl.initialiser == nullptr)
+               InitialiseAtAddress(variableType, objectAddress, nullptr, ast::InitialisationType::Default,
+                                   ObjectInitialisationMode::Default, decl.name->Source());
+          else
+               InitialiseAtAddress(variableType, objectAddress, &decl.initialiser, decl.initialiserType,
+                                   ObjectInitialisationMode::Explicit, decl.initialiser->Source());
+          RegisterObjectForDestruction(variableType, objectAddress, decl.name->Source());
+          return;
+     }
 
+     if (variableType->CastTo<typeSystem::ReferenceType>() != nullptr)
+     {
           if (decl.initialiser == nullptr)
           {
-               if (isArray && arrayContainsClass(variableType))
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "A reference variable requires an initialiser", decl.name->Source()));
+               return;
+          }
+          const auto* referenceStorage = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
+          InitialiseReferenceAtAddress(variableType, referenceStorage, &decl.initialiser, decl.initialiserType,
+                                       decl.initialiser->Source());
+          return;
+     }
+
+     if (decl.initialiser == nullptr)
+     {
+          if (isArray && typeSystem::IsClass(elementType))
+          {
+               const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
+               InitialiseAtAddress(variableType, objectAddress, nullptr, ast::InitialisationType::Default,
+                                   ObjectInitialisationMode::Default, decl.name->Source());
+               RegisterObjectForDestruction(variableType, objectAddress, decl.name->Source());
+          }
+          else
+               diagnoseConstScalarDefaultInitialisation(elementType);
+          return;
+     }
+
+     if (isArray)
+     {
+          if (typeSystem::IsClass(elementType))
+          {
+               const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
+               if (dynamic_cast<const ast::InitialiserListNode*>(decl.initialiser.get()) != nullptr)
                {
-                    const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
-                    InitialiseAtAddress(variableType, objectAddress, nullptr, ast::InitialisationType::Default,
-                                        ObjectInitialisationMode::Default, decl.name->Source());
+                    InitialiseAtAddress(variableType, objectAddress, &decl.initialiser, decl.initialiserType,
+                                        ObjectInitialisationMode::Explicit, decl.initialiser->Source());
                     RegisterObjectForDestruction(variableType, objectAddress, decl.name->Source());
-               }
-               else if (isArray)
-               {
-                    const auto* elementType = variableType;
-                    while (const auto* arrayType = elementType->CastTo<typeSystem::ArrayType>())
-                         elementType = arrayType->ElementType();
-                    diagnoseConstScalarDefaultInitialisation(elementType);
                }
                else
                {
-                    diagnoseConstScalarDefaultInitialisation(variableType);
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              "An array of class objects requires a braced initialiser", decl.initialiser->Source()));
                }
-               continue;
+               return;
           }
 
-          if (isArray)
-          {
-               if (arrayContainsClass(variableType))
-               {
-                    const auto* objectAddress = AddressOfAllocation(ssaNode, variableType, decl.name->Source());
-                    if (dynamic_cast<const ast::InitialiserListNode*>(decl.initialiser.get()) != nullptr)
-                    {
-                         InitialiseAtAddress(variableType, objectAddress, &decl.initialiser, decl.initialiserType,
-                                             ObjectInitialisationMode::Explicit, decl.initialiser->Source());
-                         RegisterObjectForDestruction(variableType, objectAddress, decl.name->Source());
-                    }
-                    else
-                    {
-                         DiagnosticSink::Report(this->GetContext(),
-                                                diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                                     "An array of class objects requires a braced initialiser",
-                                                     decl.initialiser->Source()));
-                    }
-                    continue;
-               }
-               // Arrays are initialised with a single aggregate store. Elements without an initialiser are
-               // value-initialised (zero), which is part of the aggregate that is stored.
-               auto arrayInitialiser = ParseArrayInitialiser(decl.initialiser, variableType, varName);
-               if (arrayInitialiser == nullptr) continue;
+          auto arrayInitialiser = ParseArrayInitialiser(decl.initialiser, variableType, varName);
+          if (arrayInitialiser == nullptr) return;
 
-               auto ownedArrayNode = std::move(*arrayInitialiser).Value();
-               this->_built.push_back(std::unique_ptr<ir::SSAArrayStoreNode, IRDeleter>{new (
-                    allocator) ir::SSAArrayStoreNode(ssaNode, std::move(ownedArrayNode), decl.initialiser->Source())});
-               continue;
-          }
+          auto ownedArrayNode = std::move(*arrayInitialiser).Value();
+          this->_built.push_back(std::unique_ptr<ir::SSAArrayStoreNode, IRDeleter>{
+               new (allocator) ir::SSAArrayStoreNode(ssaNode, std::move(ownedArrayNode), decl.initialiser->Source())});
+          return;
+     }
 
-          const auto diagnosticsBefore = DiagnosticSink::List(this->GetContext()).size();
-          auto initExpr = PickInitialiser(decl.initialiser, variableType, decl.initialiserType);
-          if (initExpr == nullptr)
-          {
-               if (std::ranges::any_of(DiagnosticSink::List(this->GetContext()) | std::views::drop(diagnosticsBefore),
-                                       [](const auto& diagnostic)
-                                       {
-                                            return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
-                                       }))
-                    continue;
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         "Invalid initialiser for variable '" + varName + "'", decl.initialiser->Source()));
-               continue;
-          }
+     const auto diagnosticsBefore = DiagnosticSink::List(this->GetContext()).size();
+     auto initExpr = PickInitialiser(decl.initialiser, variableType, decl.initialiserType);
+     if (initExpr == nullptr)
+     {
+          if (std::ranges::any_of(DiagnosticSink::List(this->GetContext()) | std::views::drop(diagnosticsBefore),
+                                  [](const auto& diagnostic)
+                                  {
+                                       return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                  }))
+               return;
+          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                          "Invalid initialiser for variable '" + varName + "'",
+                                                          decl.initialiser->Source()));
+          return;
+     }
 
-          if (const auto* integralInitExpr = dynamic_cast<IntegralNode*>(initExpr->Value().get());
-              integralInitExpr != nullptr && !IsBoolean(variableType))
+     if (const auto* integralInitExpr = dynamic_cast<IntegralNode*>(initExpr->Value().get());
+         integralInitExpr != nullptr && !IsBoolean(variableType))
+     {
+          this->_built.push_back(std::unique_ptr<ir::SSAStoreIntegerNode, IRDeleter>{
+               new (allocator)
+                    ir::SSAStoreIntegerNode(ssaNode, integralInitExpr->Value(), detail::AccessForStorage(variableType),
+                                            decl.initialiser->Source(), IsBoolean(variableType))});
+     }
+     else
+     {
+          const auto* initReg = LowerExpressionLoaded(std::move(initExpr), this->_built);
+          if (initReg != nullptr)
           {
-               this->_built.push_back(std::unique_ptr<ir::SSAStoreIntegerNode, IRDeleter>{
-                    new (allocator) ir::SSAStoreIntegerNode(ssaNode, integralInitExpr->Value(),
-                                                            detail::AccessForStorage(variableType),
-                                                            decl.initialiser->Source(), IsBoolean(variableType))});
-          }
-          else
-          {
-               // The initialiser is read as a VALUE (lvalue-to-rvalue), e.g. `int* p = otherP;` loads otherP.
-               const auto* initReg = LowerExpressionLoaded(std::move(initExpr), this->_built);
-               if (initReg != nullptr)
-               {
-                    this->_built.push_back(
-                         std::unique_ptr<ir::SSAStoreNode, IRDeleter>{new (allocator) ir::SSAStoreNode(
-                              ssaNode, initReg, detail::AccessForStorage(variableType), decl.initialiser->Source())});
-               }
+               this->_built.push_back(std::unique_ptr<ir::SSAStoreNode, IRDeleter>{new (allocator) ir::SSAStoreNode(
+                    ssaNode, initReg, detail::AccessForStorage(variableType), decl.initialiser->Source())});
           }
      }
 }
 
-Expression ecpps::ir::IR::PickInitialiser(const ast::NodePointer& expression,
-                                          typeSystem::NonowningTypePointer desiredType, ast::InitialisationType type)
+ecpps::Expression ecpps::ir::IR::PickInitialiser(const ast::NodePointer& expression,
+                                                 typeSystem::NonowningTypePointer desiredType,
+                                                 ast::InitialisationType type)
 {
      switch (type)
      {
@@ -531,8 +515,8 @@ Expression ecpps::ir::IR::PickInitialiser(const ast::NodePointer& expression,
      throw TracedException(std::logic_error("Unknown initialisation type"));
 }
 
-Expression ecpps::ir::IR::ParseDirectInitialisation(const ecpps::ast::NodePointer& expression,
-                                                    ecpps::typeSystem::NonowningTypePointer desiredType)
+ecpps::Expression ecpps::ir::IR::ParseDirectInitialisation(const ecpps::ast::NodePointer& expression,
+                                                           ecpps::typeSystem::NonowningTypePointer desiredType)
 {
      auto operand = ParseExpression(expression, desiredType);
      if (operand == nullptr) return nullptr;
@@ -549,8 +533,8 @@ Expression ecpps::ir::IR::ParseDirectInitialisation(const ecpps::ast::NodePointe
      return converted;
 }
 
-Expression ecpps::ir::IR::ParseCopyInitialisation(const ecpps::ast::NodePointer& expression,
-                                                  ecpps::typeSystem::NonowningTypePointer desiredType)
+ecpps::Expression ecpps::ir::IR::ParseCopyInitialisation(const ecpps::ast::NodePointer& expression,
+                                                         ecpps::typeSystem::NonowningTypePointer desiredType)
 {
      runtime_assert(desiredType != nullptr, "Invalid variable type");
 
@@ -573,7 +557,8 @@ Expression ecpps::ir::IR::ParseCopyInitialisation(const ecpps::ast::NodePointer&
      return converted;
 }
 
-Expression ecpps::ir::IR::ParseZeroInitialisation(typeSystem::NonowningTypePointer desiredType, const Location& source)
+ecpps::Expression ecpps::ir::IR::ParseZeroInitialisation(typeSystem::NonowningTypePointer desiredType,
+                                                         const Location& source)
 {
      if (desiredType == nullptr) return nullptr;
      if (desiredType->CastTo<typeSystem::PointerType>() != nullptr)
@@ -609,15 +594,16 @@ Expression ecpps::ir::IR::ParseZeroInitialisation(typeSystem::NonowningTypePoint
      return nullptr;
 }
 
-Expression ecpps::ir::IR::ParseValueInitialisation(typeSystem::NonowningTypePointer desiredType, const Location& source)
+ecpps::Expression ecpps::ir::IR::ParseValueInitialisation(typeSystem::NonowningTypePointer desiredType,
+                                                          const Location& source)
 {
      // TODO: Classes
      if (desiredType == nullptr) return nullptr;
      return ParseZeroInitialisation(desiredType, source);
 }
 
-Expression ecpps::ir::IR::ParseListInitialisation(const ast::NodePointer& expression,
-                                                  typeSystem::NonowningTypePointer desiredType)
+ecpps::Expression ecpps::ir::IR::ParseListInitialisation(const ast::NodePointer& expression,
+                                                         typeSystem::NonowningTypePointer desiredType)
 {
      if (expression == nullptr || desiredType == nullptr) return nullptr;
      const auto* initialiserListNode = dynamic_cast<const ast::InitialiserListNode*>(expression.get());

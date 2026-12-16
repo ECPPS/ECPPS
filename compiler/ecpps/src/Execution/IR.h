@@ -225,6 +225,9 @@ namespace ecpps::ir
           [[nodiscard]] bool ParseConstructorDefinition(const ast::FunctionDefinitionNode& node);
           void ParseReturn(const ast::ReturnNode& node);
           void ParseVariableDeclaration(const ast::VariableDeclarationNode& node);
+          void InitialiseLocal(const ast::VariableDeclarationNode::Declarator& decl,
+                               typeSystem::NonowningTypePointer variableType, const std::string& varName,
+                               SingleAssignRegisterNode* ssaNode, bool isArray);
           void ParseNamespace(const ast::NamespaceNode& node);
           void ParseIfStatement(const ast::IfStatementNode& node);
           void ParseWhileStatement(const ast::WhileStatementNode& node);
@@ -255,6 +258,9 @@ namespace ecpps::ir
                                                             const Location& source) const;
           [[nodiscard]] Expression ParseBinaryOrExpression(Expression left, Expression right,
                                                            const Location& source) const;
+          template <typename Node>
+          [[nodiscard]] Expression ParseBitwiseExpression(Expression left, Expression right, const Location& source,
+                                                          std::string_view operation) const;
           [[nodiscard]] Expression ParseBinaryAndExpression(Expression left, Expression right,
                                                             const Location& source) const;
           [[nodiscard]] Expression ParseBinaryXorExpression(Expression left, Expression right,
@@ -274,6 +280,23 @@ namespace ecpps::ir
 
           Expression ParseUnaryExpression(const ast::UnaryOperatorNode& node);
           Expression ParseBinaryExpression(const ast::BinaryOperatorNode& node);
+          Expression ParseDataMemberAccess(const ast::BinaryOperatorNode& node, Expression left);
+          Expression BuildSelectedCall(const std::shared_ptr<FunctionScope>& function,
+                                       std::vector<Expression> arguments, const Location& source);
+          Expression BuildDirectCall(const ast::CallOperatorNode& node, const std::shared_ptr<FunctionScope>& candidate,
+                                     std::vector<Expression> arguments,
+                                     const std::vector<bool>& deferredTargetArguments, bool instantiated,
+                                     const Location& calleeSource);
+          struct CallLookup;
+          struct CallCandidates;
+          struct MemberLookup;
+          struct MemberReceiver;
+
+          Expression ParseNamedCall(const ast::CallOperatorNode& node, const ast::QualifiedIdNode* qualifiedFunction);
+
+          std::optional<Expression> LookupMemberFunctions(const ast::CallOperatorNode& node,
+                                                          const std::vector<Expression>& arguments,
+                                                          Expression& receiverPointer, MemberLookup& lookup);
           Expression ParseCallExpression(const ast::CallOperatorNode& node);
           [[nodiscard]] bool IsLocalFunctionName(const std::string& name) const;
           Expression ParseFunctionAddress(const ast::IdentifierNode& expression);

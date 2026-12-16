@@ -129,4 +129,20 @@ namespace ecpps::ir::detail
      [[nodiscard]] const ast::IdentifierNode* DeclaratorIdentifier(const ast::Declarator& declarator);
      [[nodiscard]] bool FunctionTemplateAccepts(const ast::TemplateNode& patternTemplate,
                                                 const ast::TemplateNode& argumentTemplate);
+     [[nodiscard]] bool InstantiateSelectedFunction(Context& context, const std::shared_ptr<FunctionScope>& candidate,
+                                                    const Location& source);
+     [[nodiscard]] const std::vector<ast::FunctionParameter>* FunctionTemplateParameters(const ast::TemplateNode& node);
+     [[nodiscard]] Expression MakeExpressionProbe(const Expression& expression, typeSystem::NonowningTypePointer type,
+                                                  BumpAllocator& allocator);
 } // namespace ecpps::ir::detail
+
+namespace ecpps::ir
+{
+     struct IR::CallCandidates
+     {
+          std::vector<detail::CompareByPriority::Candidate> viable;
+          bool Consider(IR& ir, const std::shared_ptr<FunctionScope>& function,
+                        const std::vector<Expression>& arguments, std::size_t qualificationPenalty = 0);
+          [[nodiscard]] const detail::CompareByPriority::Candidate* Best() const;
+     };
+} // namespace ecpps::ir
