@@ -982,6 +982,28 @@ namespace ecpps::ast
           bool _canBeTypeId;
      };
 
+     class NewExpressionNode final : public Node
+     {
+     public:
+          explicit NewExpressionNode(NodePointer typeId, NodePointer initialiser, Location source)
+              : Node(source), _typeId(std::move(typeId)), _initialiser(std::move(initialiser))
+          {
+          }
+          [[nodiscard]] const NodePointer& TypeId(void) const noexcept
+          {
+               return this->_typeId;
+          }
+          [[nodiscard]] const NodePointer& Initialiser(void) const noexcept
+          {
+               return this->_initialiser;
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const final;
+
+     private:
+          NodePointer _typeId;
+          NodePointer _initialiser;
+     };
+
      class AlignOfNode final : public Node
      {
      public:
