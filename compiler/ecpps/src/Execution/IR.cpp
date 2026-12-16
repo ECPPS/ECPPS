@@ -178,9 +178,19 @@ namespace
           }
      };
 
+     [[nodiscard]] std::string FunctionName(const ecpps::ast::Node* name)
+     {
+          if (name == nullptr) return "__unknown_func";
+          if (const auto* op = dynamic_cast<const ecpps::ast::OperatorFunctionId*>(name);
+              op != nullptr && op->GetOperator() == ecpps::ast::Operator::New)
+               return "operator new";
+          return name->ToString(0);
+     }
+
      [[nodiscard]] std::optional<std::string> ValidateNonMemberOperatorFunction(
           const ecpps::ast::FunctionSignature& signature,
-          const std::vector<ecpps::ir::FunctionScope::Parameter>& parameters)
+          const std::vector<ecpps::ir::FunctionScope::Parameter>& parameters,
+          ecpps::typeSystem::NonowningTypePointer returnType, bool isGlobal)
      {
           if (dynamic_cast<const ecpps::ast::ConversionFunctionId*>(signature.name.get()) != nullptr)
                return "A conversion function must be a non-static member function";
@@ -190,6 +200,25 @@ namespace
 
           using ecpps::ast::Operator;
           const auto operatorValue = operatorId->GetOperator();
+          if (operatorValue == Operator::New)
+          {
+               if (!isGlobal || (signature.storageClassSpecifier & ecpps::ast::StorageClassSpecifier::Static))
+                    return "operator new must have external linkage at global scope";
+
+               const auto* pointer = returnType->CastTo<ecpps::typeSystem::PointerType>();
+               if (pointer == nullptr || *pointer->BaseType() != ecpps::typeSystem::g_void.get())
+                    return "operator new must return void*";
+
+               const auto* sizeType = ecpps::ir::GetTypeContext().Get({
+                    .kind = ecpps::ir::TypeKind::Fundamental,
+                    .data = ecpps::ir::PlatformIntegerRequest{ecpps::ir::PlatformIntegerKind::Size},
+               });
+
+               if (parameters.empty() || *parameters.front().type != sizeType || parameters.front().hasDefaultArgument)
+                    return "The first parameter of operator new must be size_t without a default argument";
+               return std::nullopt;
+          }
+
           if (operatorValue == Operator::QuestionMark || operatorValue == Operator::FullStop ||
               operatorValue == Operator::PointerToMemberObject || operatorValue == Operator::Ellipsis)
                return std::format("operator{} cannot be overloaded", ecpps::ast::ToString(operatorValue));
@@ -252,7 +281,6 @@ namespace
           using ecpps::ast::Operator;
           switch (operatorId->GetOperator())
           {
-          case Operator::New:
           case Operator::Delete:
           case Operator::Spaceship:
                return std::format("operator {} overloads are not implemented",
@@ -494,7 +522,7 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      if (!parsedParameters.has_value()) return;
      if (!signature.externOptional.has_value() && signature.name != nullptr)
      {
-          const auto name = signature.name->ToString(0);
+          const auto name = FunctionName(signature.name.get());
           const auto& declarations = this->GetContext().contextSequence.back()->GetScope().functions;
           const bool hasCLinkageDeclaration =
                std::ranges::any_of(declarations,
@@ -542,11 +570,12 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
           return; // TODO: Fallback to int, and maybe eventually guess the type?
 
      const auto namespacePath = NamespacePathFromContext();
-     const std::string name = signature.name == nullptr ? "__unknown_func" : signature.name->ToString(0);
+     const std::string name = FunctionName(signature.name.get());
      if (!ValidateFunctionReturnType(this->GetContext(), returnType, namespacePath.empty() && name == "main", source))
           return;
 
-     if (const auto error = ValidateNonMemberOperatorFunction(signature, parameters); error.has_value())
+     if (const auto error = ValidateNonMemberOperatorFunction(signature, parameters, returnType, namespacePath.empty());
+         error.has_value())
      {
           DiagnosticSink::Report(this->GetContext(),
                                  diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(*error, source));
@@ -1003,7 +1032,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      if (!parsedParameters.has_value()) return;
      if (!node.Signature().externOptional.has_value() && node.Signature().name != nullptr)
      {
-          const auto name = node.Signature().name->ToString(0);
+          const auto name = FunctionName(node.Signature().name.get());
           const auto& declarations = this->GetContext().contextSequence.back()->GetScope().functions;
           const bool hasCLinkageDeclaration =
                std::ranges::any_of(declarations,
@@ -1058,11 +1087,13 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           return; // TODO: Fallback to int, and maybe eventually guess the type?
 
      const auto namespacePath = NamespacePathFromContext();
-     const std::string name = node.Signature().name == nullptr ? "__unknown_func" : node.Signature().name->ToString(0);
+     const std::string name = FunctionName(node.Signature().name.get());
      const bool isMain = namespacePath.empty() && name == "main";
      if (!ValidateFunctionReturnType(this->GetContext(), returnType, isMain, node.Source())) return;
 
-     if (const auto error = ValidateNonMemberOperatorFunction(node.Signature(), parameters); error.has_value())
+     if (const auto error =
+              ValidateNonMemberOperatorFunction(node.Signature(), parameters, returnType, namespacePath.empty());
+         error.has_value())
      {
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
                                                           *error, node.Source()));

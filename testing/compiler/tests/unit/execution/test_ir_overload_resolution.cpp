@@ -291,16 +291,67 @@ TEST_CASE("IR - Invalid non-member conversion operators are diagnosed", "[unit][
                                  }) == 2);
 }
 
-TEST_CASE("IR - Unsupported allocation and spaceship operators are diagnosed", "[unit][ir][operators]")
+TEST_CASE("IR - Scalar new resolves global allocation functions", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     const auto* sizeType = ecpps::ir::GetTypeContext().Get({
+          .kind = ecpps::ir::TypeKind::Fundamental,
+          .data = ecpps::ir::PlatformIntegerRequest{ecpps::ir::PlatformIntegerKind::Size},
+     });
+     const auto size = sizeType->RawName();
+     bool replacement = false;
+     std::string source;
+     SECTION("Implicit declaration")
+     {
+          source = "int* make() { return new int; }";
+     }
+     SECTION("Replacement definition")
+     {
+          replacement = true;
+          source = "void* operator new(" + size + " n) { return nullptr; } int* make() { return new int; }";
+     }
+     SECTION("An initialiser is not an allocator argument")
+     {
+          source = "void* operator new(" + size + " n, int tag); int* make() { return new int(42); }";
+     }
+     SECTION("A defaulted extra parameter makes the call ambiguous")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "void* operator new(" + size +
+                                                               " n, int tag = 0); int* make() { return new int; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "ambiguous"));
+          return;
+     }
+     const auto nodes = ParseTemplateSource(fixture, source);
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "make");
+     REQUIRE(procedure != nullptr);
+     const auto* call = FindCall(*procedure);
+     REQUIRE(call != nullptr);
+     CHECK(call->Function().Name() == "operator new");
+     REQUIRE(call->Function().parameters.size() == 1);
+     CHECK(*call->Function().parameters.front().type == sizeType);
+     REQUIRE(call->Arguments().size() == 1);
+     CHECK(call->Function().isMemberFunctionDefined == replacement);
+     const auto* immediate = FindNode<ecpps::ir::SSAImmNode>(procedure->Body());
+     REQUIRE(immediate != nullptr);
+     CHECK(&immediate->Result() == call->Arguments().front());
+     const auto* pointer = procedure->Scope()->returnType->CastTo<ecpps::typeSystem::PointerType>();
+     REQUIRE(pointer != nullptr);
+     CHECK(immediate->Value() == pointer->BaseType()->Size());
+}
+
+TEST_CASE("IR - Invalid allocation and unsupported operators are diagnosed", "[unit][ir][operators]")
 {
      Fixture fixture{};
      std::vector<ecpps::ast::NodePointer> ast{};
-     ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::New, {"size_t"}));
+     ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::New, {"int"}));
      ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::Delete, {"void*"}));
      ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::Spaceship, {"Thing", "Thing"}));
      [[maybe_unused]] const auto nodes = fixture.Parse(ast);
 
-     CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator new overloads are not implemented"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator new must return void*"));
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator delete overloads are not implemented"));
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator <=> overloads are not implemented"));
 }
