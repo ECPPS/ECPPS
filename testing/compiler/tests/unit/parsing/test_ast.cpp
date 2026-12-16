@@ -193,6 +193,22 @@ TEST_CASE("AST - static_assert-declaration parses condition and optional message
      }
 }
 
+TEST_CASE("AST - Delete expressions parses expressions", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::Token> expression{Keyword("new"), Keyword("x")};
+     const auto nodes = fixture.Parse(ZeroArgumentFunction("deallocate", std::move(expression)));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* function = GetFunction(nodes);
+     REQUIRE(function != nullptr);
+     const auto* result = GetReturn(*function);
+     REQUIRE(result != nullptr);
+     const auto* deallocation = dynamic_cast<const ecpps::ast::DeleteExpressionNode*>(result->Value().get());
+     REQUIRE(deallocation != nullptr);
+     REQUIRE(deallocation->Operand() != nullptr);
+     CHECK(deallocation->Operand()->ToString(0) == "x");
+}
+
 TEST_CASE("AST - New expressions preserve the allocated type and initialiser", "[unit][parsing][ast]")
 {
      Fixture fixture{};

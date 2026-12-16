@@ -1003,6 +1003,32 @@ namespace ecpps::ast
           NodePointer _typeId;
           NodePointer _initialiser;
      };
+     class DeleteExpressionNode final : public Node
+     {
+     public:
+          enum struct DeleteType : bool
+          {
+               Single = true,
+               Array = false,
+          };
+          explicit DeleteExpressionNode(NodePointer operand, DeleteType type, Location source)
+              : Node(source), _operand(std::move(operand)), _type(type)
+          {
+          }
+          [[nodiscard]] const NodePointer& Operand(void) const noexcept
+          {
+               return this->_operand;
+          }
+          [[nodiscard]] DeleteType Type(void) const noexcept
+          {
+               return this->_type;
+          }
+          [[nodiscard]] std::string ToString(std::size_t indent) const final;
+
+     private:
+          NodePointer _operand;
+          DeleteType _type;
+     };
 
      class AlignOfNode final : public Node
      {
