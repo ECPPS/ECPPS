@@ -143,6 +143,24 @@ namespace
                  integral->Sign() == ecpps::typeSystem::Signedness::Signed;
      }
 
+     [[nodiscard]] bool ValidateFunctionReturnType(ecpps::ir::Context& context,
+                                                   ecpps::typeSystem::NonowningTypePointer returnType,
+                                                   const bool isMain, const ecpps::Location& source)
+     {
+          if (returnType->CastTo<ecpps::typeSystem::ArrayType>() != nullptr)
+               ecpps::ir::DiagnosticSink::Report<ecpps::diagnostics::TypeError>(
+                    context, "A function cannot return an array by value", source);
+          else if (returnType->CastTo<ecpps::typeSystem::FunctionType>() != nullptr)
+               ecpps::ir::DiagnosticSink::Report<ecpps::diagnostics::TypeError>(
+                    context, "A function cannot return a function type", source);
+          else if (isMain && !IsIntType(returnType))
+               ecpps::ir::DiagnosticSink::Report<ecpps::diagnostics::TypeError>(context, "'main' must return 'int'",
+                                                                                source);
+          else
+               return true;
+          return false;
+     }
+
      struct FunctionSignatureMatcher
      {
           std::string_view name;
@@ -499,6 +517,11 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
                                                       }))
           return; // TODO: Fallback to int, and maybe eventually guess the type?
 
+     const auto namespacePath = NamespacePathFromContext();
+     const std::string name = signature.name == nullptr ? "__unknown_func" : signature.name->ToString(0);
+     if (!ValidateFunctionReturnType(this->GetContext(), returnType, namespacePath.empty() && name == "main", source))
+          return;
+
      if (const auto error = ValidateNonMemberOperatorFunction(signature, parameters); error.has_value())
      {
           DiagnosticSink::Report(this->GetContext(),
@@ -546,9 +569,6 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
                }
           }
      }
-     const auto namespacePath = NamespacePathFromContext();
-
-     const std::string name = signature.name == nullptr ? "__unknown_func" : signature.name->ToString(0);
      std::shared_ptr<FunctionScope> functionScope{
           MakeFunctionScope()
                .Name(name)
@@ -998,6 +1018,11 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                                                       }))
           return; // TODO: Fallback to int, and maybe eventually guess the type?
 
+     const auto namespacePath = NamespacePathFromContext();
+     const std::string name = node.Signature().name == nullptr ? "__unknown_func" : node.Signature().name->ToString(0);
+     const bool isMain = namespacePath.empty() && name == "main";
+     if (!ValidateFunctionReturnType(this->GetContext(), returnType, isMain, node.Source())) return;
+
      if (const auto error = ValidateNonMemberOperatorFunction(node.Signature(), parameters); error.has_value())
      {
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -1052,9 +1077,6 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           }
      }
 
-     const auto namespacePath = NamespacePathFromContext();
-
-     const std::string name = node.Signature().name == nullptr ? "__unknown_func" : node.Signature().name->ToString(0);
      std::shared_ptr<FunctionScope> functionScope{
           MakeFunctionScope()
                .Name(name)
@@ -1279,7 +1301,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                std::unique_ptr<SSAReturnNode, IRDeleter>{new (allocator) SSAReturnNode(nullptr, node.Source())});
      }
 
-     if (canReachEnd && name == "main" && !isVoidReturnType && !endsWithReturn)
+     if (canReachEnd && isMain && !endsWithReturn)
      {
           ir.EmitTemporaryDestructorsFrom(0);
           ir.EmitDestructorsFrom(0);

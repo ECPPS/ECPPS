@@ -26,26 +26,39 @@ namespace ecpps::ir
      }
 
      bool SpecialisationPatternMatcher::CanDeduce(const SpecialisationPattern& pattern,
-                                                  const SpecialisationPattern& actual, SpecialisationBindings& bindings)
+                                                  const SpecialisationPattern& actual, SpecialisationBindings& bindings,
+                                                  const bool isArrayBound)
      {
           if (IsParameter(pattern))
           {
                if (IsValue(pattern) != IsValue(actual) || (pattern.isConst && !actual.isConst) ||
                    (pattern.isVolatile && !actual.isVolatile))
                     return false;
+               if (IsValue(pattern) && pattern.type != nullptr && actual.type != nullptr && !isArrayBound &&
+                   pattern.type != actual.type)
+                    return false;
+               if (IsValue(pattern) && !pattern.children.empty() && actual.type != nullptr &&
+                   !CanDeduce(pattern.children.front(), SpecialisationPatternBuilder::Canonical(actual.type), bindings))
+                    return false;
                auto& binding = bindings.at(pattern.indexOrValue);
                auto value = actual;
+               if (IsValue(pattern) && pattern.type != nullptr) value.type = pattern.type;
                value.isConst &= !pattern.isConst;
                value.isVolatile &= !pattern.isVolatile;
                if (!binding) binding = value;
                return *binding == value;
           }
+          if (pattern.kind == SpecialisationPattern::Kind::Array && actual.kind == SpecialisationPattern::Kind::Array &&
+              pattern.children.size() == 1 && !actual.children.empty())
+               return CanDeduce(pattern.children.front(), actual.children.front(), bindings);
           if (pattern.kind != actual.kind || pattern.type != actual.type ||
               pattern.indexOrValue != actual.indexOrValue || pattern.isConst != actual.isConst ||
               pattern.isVolatile != actual.isVolatile || pattern.children.size() != actual.children.size())
                return false;
           for (const auto [left, right] : std::views::zip(pattern.children, actual.children))
-               if (!CanDeduce(left, right, bindings)) return false;
+               if (!CanDeduce(left, right, bindings,
+                              pattern.kind == SpecialisationPattern::Kind::Array && IsValue(left)))
+                    return false;
           return true;
      }
 
@@ -135,7 +148,21 @@ namespace ecpps::ir
                result.isConst = cv->IsConst();
                result.isVolatile = cv->IsVolatile();
           }
-          if (const auto* ptr = type->CastTo<typeSystem::PointerType>())
+          if (const auto* array = type->CastTo<typeSystem::ArrayType>())
+          {
+               result.kind = Kind::Array;
+               result.children.push_back(Canonical(array->ElementType()));
+               if (array->ElementCount() != 0)
+               {
+                    const auto* sizeType = GetTypeContext().Get(TypeRequest{
+                         .kind = TypeKind::Fundamental,
+                         .data = PlatformIntegerRequest{.kind = PlatformIntegerKind::Size},
+                    });
+                    result.children.push_back(
+                         Pattern{.kind = Kind::Value, .type = sizeType, .indexOrValue = array->ElementCount()});
+               }
+          }
+          else if (const auto* ptr = type->CastTo<typeSystem::PointerType>())
           {
                result.kind = Kind::Pointer;
                result.children.push_back(Canonical(ptr->BaseType()));
@@ -159,6 +186,16 @@ namespace ecpps::ir
      SpecialisationPatternBuilder::Type SpecialisationPatternBuilder::TryGetType(const Pattern& pattern)
      {
           if (pattern.kind == Kind::Type) return pattern.type;
+          if (pattern.kind == Kind::Array && !pattern.children.empty())
+          {
+               const auto* elementType = TryGetType(pattern.children.front());
+               if (elementType == nullptr) return nullptr;
+               const auto size = pattern.children.size() > 1 ? pattern.children[1].indexOrValue : 0;
+               return GetTypeContext().Get(TypeRequest{
+                    .kind = TypeKind::Compound,
+                    .data = BoundedArrayRequest{.elementType = elementType, .size = size},
+               });
+          }
           if (pattern.children.size() != 1) return nullptr;
 
           const auto* elementType = TryGetType(pattern.children.front());
@@ -272,6 +309,18 @@ namespace ecpps::ir
                     const auto kind = std::holds_alternative<ast::TemplateTypeParameter>(parameters[i])
                                            ? Kind::TypeParameter
                                            : Kind::ValueParameter;
+                    if (kind == Kind::ValueParameter)
+                    {
+                         const auto& valueParameter = std::get<ast::FunctionParameter>(parameters[i]);
+                         if (valueParameter.isParameterPack || valueParameter.type == nullptr) return {};
+                         auto declaredType = PatternFor(valueParameter.type, parameters, ir);
+                         if (!declaredType) return {};
+                         if (declaredType->kind == Kind::TypeParameter)
+                              return Pattern{.kind = kind, .indexOrValue = i, .children = {*declaredType}};
+                         const auto* type = ir.ParseType(valueParameter.type);
+                         if (type == nullptr || type->CastTo<typeSystem::IntegralType>() == nullptr) return {};
+                         return Pattern{.kind = kind, .type = type, .indexOrValue = i};
+                    }
                     return Pattern{
                          .kind = kind,
                          .indexOrValue = i,
@@ -304,6 +353,23 @@ namespace ecpps::ir
                if (value == nullptr) return {};
 
                return Pattern{.kind = Kind::Value, .type = expectedValue, .indexOrValue = *value};
+          }
+          if (const auto* array = dynamic_cast<const ast::ArrayType*>(syntax.get()))
+          {
+               auto element = PatternFor(array->elementType, parameters, ir);
+               if (!element || SpecialisationPatternMatcher::IsValue(*element)) return {};
+               Pattern result{.kind = Kind::Array, .children = {*element}};
+               if (array->size)
+               {
+                    const auto* sizeType = GetTypeContext().Get(TypeRequest{
+                         .kind = TypeKind::Fundamental,
+                         .data = PlatformIntegerRequest{.kind = PlatformIntegerKind::Size},
+                    });
+                    auto bound = PatternFor(array->size, parameters, ir, sizeType);
+                    if (!bound || !SpecialisationPatternMatcher::IsValue(*bound)) return {};
+                    result.children.push_back(std::move(*bound));
+               }
+               return result;
           }
           if (const auto* ptr = dynamic_cast<const ast::PointerType*>(syntax.get()))
           {

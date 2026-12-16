@@ -256,6 +256,26 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context, bool t
 
      if (type == nullptr) return ASTExpected{std::move(type)};
 
+     if (Peek().type == TokenType::LeftBracket)
+     {
+          std::vector<NodePointer> bounds;
+          while (Match(TokenType::LeftBracket))
+          {
+               NodePointer bound;
+               if (Peek().type != TokenType::RightBracket)
+               {
+                    bound = ParseConditionalExpression(context);
+                    if (bound == nullptr) return ASTExpected{nullptr};
+               }
+               if (!Match(TokenType::RightBracket)) return ASTExpected{nullptr};
+               source.endPosition = Peek(-1).location.endPosition;
+               bounds.push_back(std::move(bound));
+          }
+          for (auto& bound : bounds | std::views::reverse)
+               type = std::unique_ptr<ArrayType, ASTDeleter>(new (context)
+                                                                  ArrayType(std::move(type), std::move(bound), source));
+     }
+
      while (true)
      {
           if (IsOperatorToken(Peek(), "*"))

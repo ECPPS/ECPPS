@@ -103,6 +103,33 @@ namespace ecpps::ir
                if (this->_active) this->_context->templateInstantiationTrace.pop_back();
           }
      };
+
+     static bool MatchesSpecialisationPattern(const TemplateSideTable::DeclaredSpecialisation& pattern,
+                                              const TemplateSideTable::DeclaredSpecialisation& argument)
+     {
+          SpecialisationBindings bindings(pattern.declaration->Head().parameters.size());
+          return SpecialisationPatternMatcher::IsMatch(pattern.arguments, argument.arguments, bindings);
+     }
+
+     static const TemplateSideTable::DeclaredSpecialisation* SelectMostSpecialised(
+          const std::span<const TemplateSideTable::DeclaredSpecialisation* const> candidates)
+     {
+          const TemplateSideTable::DeclaredSpecialisation* selected = nullptr;
+          for (const auto* candidate : candidates)
+          {
+               const bool isMostSpecialised = std::ranges::all_of(
+                    candidates,
+                    [candidate](const auto* other)
+                    {
+                         return candidate == other || (MatchesSpecialisationPattern(*other, *candidate) &&
+                                                       !MatchesSpecialisationPattern(*candidate, *other));
+                    });
+               if (!isMostSpecialised) continue;
+               if (selected != nullptr) return nullptr;
+               selected = candidate;
+          }
+          return selected;
+     }
 } // namespace ecpps::ir
 
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
@@ -210,6 +237,7 @@ bool ecpps::ir::Context::IsTypeArgument(const ecpps::ast::Node& argument)
      return dynamic_cast<const BasicType*>(&argument) != nullptr ||
             dynamic_cast<const ClassType*>(&argument) != nullptr ||
             dynamic_cast<const PointerType*>(&argument) != nullptr ||
+            dynamic_cast<const ArrayType*>(&argument) != nullptr ||
             dynamic_cast<const ReferenceType*>(&argument) != nullptr ||
             dynamic_cast<const QualifiedType*>(&argument) != nullptr ||
             dynamic_cast<const SimpleTemplateIdNode*>(&argument) != nullptr;
@@ -710,8 +738,8 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::TryInstantiate(const ast::
                     matchingPartialSpecialisations.push_back(&candidate);
           }
 
-     if (declaredSpecialisation == nullptr && matchingPartialSpecialisations.size() == 1)
-          declaredSpecialisation = matchingPartialSpecialisations.front();
+     if (declaredSpecialisation == nullptr)
+          declaredSpecialisation = SelectMostSpecialised(matchingPartialSpecialisations);
 
      const bool hasDeclaredSpecialisation = declaredSpecialisation != nullptr;
      const ast::TemplateNode* selectedSpecialisation = nullptr;
