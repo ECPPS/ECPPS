@@ -300,6 +300,7 @@ namespace ecpps::ir
           Expression ParseAlignofExpression(const ast::AlignOfNode& expression);
           Expression ParseCastExpression(const ast::CastNode& expression);
           Expression ParseNullptrLiteral(const ast::NullptrNode& expression);
+          Expression ParseNewExpression(const ast::NewExpressionNode& expression);
 
           enum struct CastFailure : std::uint8_t
           {

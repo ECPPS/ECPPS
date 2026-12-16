@@ -180,7 +180,10 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
 
      if (const auto* array = dynamic_cast<const ast::ArrayType*>(base))
      {
-          const auto* element = typeContext.Get(TypeASTToRequest(array->elementType, false));
+          auto elementRequest = TypeASTToRequest(array->elementType, false);
+          if (elementRequest.kind == TypeKind::Error) return elementRequest;
+
+          const auto* element = typeContext.Get(elementRequest);
           if (element == nullptr || element->CastTo<typeSystem::ReferenceType>() != nullptr) return ErrorRequest();
           const auto length =
                array->size ? EvaluateArrayBound(array->size, array->ToString(0)) : std::optional<std::uint64_t>{0};
@@ -298,7 +301,9 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
      }
      if (const auto* pointerType = dynamic_cast<const ast::PointerType*>(base); pointerType != nullptr)
      {
-          const auto baseTypeRequest = TypeASTToRequest(pointerType->BaseType(), false);
+          auto baseTypeRequest = TypeASTToRequest(pointerType->BaseType(), false);
+          if (baseTypeRequest.kind == TypeKind::Error) return baseTypeRequest;
+
           const auto* baseType = typeContext.Get(baseTypeRequest);
           if (baseType == nullptr) return ErrorRequest();
           request.kind = TypeKind::Compound;
@@ -309,7 +314,9 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
      }
      if (const auto* referenceType = dynamic_cast<const ast::ReferenceType*>(base); referenceType != nullptr)
      {
-          const auto baseTypeRequest = TypeASTToRequest(referenceType->BaseType(), false);
+          auto baseTypeRequest = TypeASTToRequest(referenceType->BaseType(), false);
+          if (baseTypeRequest.kind == TypeKind::Error) return baseTypeRequest;
+
           const auto* baseType = typeContext.Get(baseTypeRequest);
           if (baseType == nullptr) return ErrorRequest();
           auto referenceKind = referenceType->GetKind() == ast::ReferenceType::Kind::LValue
@@ -443,7 +450,10 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
 ecpps::typeSystem::NonowningTypePointer ecpps::ir::IR::ParseType(const ast::NodePointer& type)
 {
      auto& typeContext = GetTypeContext();
-     const auto request = TypeASTToRequest(type);
+     auto request = TypeASTToRequest(type);
+     if (auto* invalid = std::get_if<InvalidRequest>(&request.data))
+          for (auto& diagnostic : invalid->diagnostics)
+               DiagnosticSink::Report(this->GetContext(), std::move(diagnostic));
 
      return typeContext.Get(request);
 }

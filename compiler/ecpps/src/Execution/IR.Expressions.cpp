@@ -3191,6 +3191,21 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           else
                argumentTargetCandidates = scope->Lookup<ScopeNameKind::Function>(name);
 
+          const auto& definitions = this->GetContext().templateTable->definitionScopes;
+          auto templates = GetTypeContext().Templates() |
+                           std::views::filter(
+                                [&](const auto& info)
+                                {
+                                     if (info.syntax == nullptr || FunctionTemplateName(*info.syntax) != name)
+                                          return false;
+                                     const auto definition = definitions.find(info.id);
+                                     return definition != definitions.end() && !definition->second.empty() &&
+                                            &definition->second.back()->GetScope() == scope;
+                                });
+          if (argumentTargetCandidates.empty() && templates.empty() &&
+              context != this->GetContext().contextSequence.front())
+               continue;
+
           std::vector<Expression> arguments{};
           std::vector<bool> deferredTargetArguments{};
           arguments.reserve(node.Arguments().Size());
@@ -3248,19 +3263,14 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
           else
           {
-               functions = scope->Lookup<ScopeNameKind::Function>(name);
+               functions = std::move(argumentTargetCandidates);
                didMatchName = !functions.empty();
 
                Context probe = this->GetContext();
                Diagnostics probeDiagnostics;
                probe.diagnostics = std::ref(probeDiagnostics);
-               for (const auto& info : GetTypeContext().Templates())
+               for (const auto& info : templates)
                {
-                    const auto definition = probe.templateTable->definitionScopes.find(info.id);
-                    if (info.syntax == nullptr || FunctionTemplateName(*info.syntax) != name ||
-                        definition == probe.templateTable->definitionScopes.end() || definition->second.empty() ||
-                        &definition->second.back()->GetScope() != scope)
-                         continue;
                     didMatchName = true;
                     const auto* parameters = FunctionTemplateParameters(*info.syntax);
                     if (parameters == nullptr) continue;
@@ -3854,6 +3864,119 @@ Expression ecpps::ir::IR::ParseNullptrLiteral(const ast::NullptrNode& expression
                                            *this->GetContext().nodeAllocator) high::NullptrNode(expression.Source())},
                                       true);
 }
+Expression ecpps::ir::IR::ParseNewExpression(const ast::NewExpressionNode& expression)
+{
+     // TODO: Resolve operator new[] for array allocation.
+     // TODO: Supply alignment and placement arguments after the allocation size.
+     // TODO: Search the allocated class first when class-specific lookup applies.
+
+     auto& context = this->GetContext();
+     const auto source = expression.Source();
+     const auto* type = ParseType(expression.TypeId());
+     if (type == nullptr) return nullptr;
+
+     if (IsArray(type) || !IsObject(type))
+     {
+          DiagnosticSink::Report<diagnostics::TypeError>(context,
+                                                         IsArray(type) ? "Array allocation is not implemented"
+                                                                       : "A new-expression requires an object type",
+                                                         source);
+          return nullptr;
+     }
+
+     if (!RequireComplete(type, source, "a new-expression")) return nullptr;
+
+     const auto* sizeType = GetTypeContext().Get(
+          {.kind = TypeKind::Fundamental, .data = PlatformIntegerRequest{PlatformIntegerKind::Size}});
+     std::vector<Expression> arguments;
+     arguments.push_back(std::make_unique<PRValue>(
+          sizeType,
+          std::unique_ptr<IntegralNode, IRDeleter>{new (*context.nodeAllocator) IntegralNode(type->Size(), source)},
+          true));
+
+     const std::string name = "operator new";
+     auto functions = context.globalScope->Lookup<ScopeNameKind::Function>(name);
+     if (std::ranges::none_of(functions,
+                              [sizeType](const auto& function)
+                              {
+                                   return !function->isVariadic && function->parameters.size() == 1 &&
+                                          *function->parameters.front().type == sizeType;
+                              }))
+     {
+          auto allocation = MakeFunctionScope()
+                                 .Name(name)
+                                 .ReturnType(PointerTo(typeSystem::g_void.get()))
+                                 .CallingConvention(abi::ABI::Current().DefaultCallingConventionName())
+                                 .Linkage(abi::Linkage::External)
+                                 .IsInline(false)
+                                 .IsStatic(false)
+                                 .IsFriend(false)
+                                 .IsExtern(true)
+                                 .ConstexprSpecifier(ConstexprType::None)
+                                 .IsDllImportExport(false)
+                                 .Parameters({{.name = "size", .type = sizeType}})
+                                 .Source(source)
+                                 .NamespacePath({})
+                                 .Build();
+          functions.emplace_back(std::move(allocation));
+          context.globalScope->functions.push_back(functions.back());
+     }
+
+     std::vector<CompareByPriority::Candidate> candidates;
+     for (const auto& function : functions)
+     {
+          std::vector<std::size_t> costs;
+          const auto score = MatchFunction(function, arguments, &costs);
+          if (score != MatchingScore::NotMatching)
+               candidates.push_back({.argumentScore = score, .argumentCosts = std::move(costs), .function = function});
+     }
+
+     if (candidates.empty())
+     {
+          DiagnosticSink::Report(context, overloadDiagnostics::NoMatchingOverload("operator new", source, {}, {},
+                                                                                  SimilarNamesKind::Functions));
+          return nullptr;
+     }
+
+     const auto* best = SelectBestFunctionCandidate(candidates);
+     if (best == nullptr)
+     {
+          DiagnosticSink::Report(context, overloadDiagnostics::AmbiguousOverload("operator new", source));
+          return nullptr;
+     }
+
+     const auto& function = best->function;
+     if (function->isDeleted)
+     {
+          DiagnosticSink::Report(context, overloadDiagnostics::SelectedOverloadFailure(
+                                               FormatFunctionSignature(function), source, false, true));
+          return nullptr;
+     }
+
+     auto call = std::unique_ptr<FunctionCallNode, IRDeleter>{
+          new (*context.nodeAllocator) FunctionCallNode(function, std::move(arguments), source)};
+     auto result = BuildFunctionCallResult(function->returnType, std::move(call), source);
+     const auto* pointer = PointerTo(type);
+     auto converted = TryStaticCast(result, pointer, source);
+     if (!converted) return nullptr;
+
+     if (!expression.Initialiser() && !IsClass(type)) return std::move(*converted);
+
+     const auto* address = LowerExpressionLoaded(std::move(*converted), this->_built);
+     if (address == nullptr) return nullptr;
+     const bool braced = dynamic_cast<const ast::InitialiserListNode*>(expression.Initialiser().get()) != nullptr;
+
+     InitialiseAtAddress(
+          type, address, expression.Initialiser() ? &expression.Initialiser() : nullptr,
+          braced ? ast::InitialisationType::BracedInitialiser : ast::InitialisationType::ParenthesisedExpressionList,
+          expression.Initialiser() ? ObjectInitialisationMode::Explicit : ObjectInitialisationMode::Default, source);
+
+     return std::make_unique<PRValue>(pointer,
+                                      std::unique_ptr<SSARegisterReferenceNode, IRDeleter>{
+                                           new (*context.nodeAllocator) SSARegisterReferenceNode(address, source)},
+                                      false);
+}
+
 ecpps::ir::IR::CastAttempt ecpps::ir::IR::TryStaticCast(Expression& operand, typeSystem::NonowningTypePointer target,
                                                         const Location& source) const
 {
@@ -4361,6 +4484,8 @@ Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& expression)
           return this->ParseCastExpression(*castNode);
      if (auto* const nullptrNode = dynamic_cast<ast::NullptrNode*>(expression.get()); nullptrNode != nullptr)
           return this->ParseNullptrLiteral(*nullptrNode);
+     if (auto* const newNode = dynamic_cast<ast::NewExpressionNode*>(expression.get()); newNode != nullptr)
+          return this->ParseNewExpression(*newNode);
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

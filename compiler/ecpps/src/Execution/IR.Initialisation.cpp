@@ -139,11 +139,13 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 {
      auto& allocator = *this->GetContext().nodeAllocator;
 
+     const auto typeDiagnosticsBefore = DiagnosticSink::Count(this->GetContext());
      if (node.GetFlags().isTypedef)
      {
           const auto* declaredType = ParseType(node.Type());
           if (declaredType == nullptr)
           {
+               if (DiagnosticSink::Count(this->GetContext()) != typeDiagnosticsBefore) return;
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -187,6 +189,7 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
      const auto* declaredType = ParseType(node.Type());
      if (declaredType == nullptr)
      {
+          if (DiagnosticSink::Count(this->GetContext()) != typeDiagnosticsBefore) return;
           DiagnosticSink::Report(
                this->GetContext(),
                diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
