@@ -38,7 +38,16 @@ static bool IsOperatorToken(const ecpps::Token& token, std::string_view op)
 
 static std::optional<ecpps::ast::Operator> MatchOverloadedOperator(const ecpps::Token& token)
 {
-     if (token.type != ecpps::TokenType::Operator) return std::nullopt;
+     if (token.type != ecpps::TokenType::Operator)
+     {
+          if (token.type == ecpps::TokenType::Keyword)
+          {
+               if (token.AsKeyword() == "new") return ecpps::ast::Operator::New;
+               if (token.AsKeyword() == "delete") return ecpps::ast::Operator::Delete;
+          }
+
+          return std::nullopt;
+     }
 
      using ecpps::ast::Operator;
      static const std::unordered_map<std::string_view, Operator> operators{

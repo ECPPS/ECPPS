@@ -273,6 +273,38 @@ TEST_CASE("IR - Non-member operator declarations validate arity and member-only 
      CHECK_FALSE(HasTypeErrorContaining(fixture.diagnostics, "Non-member operator! must have exactly 1 parameter"));
 }
 
+TEST_CASE("IR - Invalid non-member conversion operators are diagnosed", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     [[maybe_unused]] const auto nodes = ParseTemplateSource(fixture, R"(
+          using T = int;
+          void* operator T(size_t n) { return nullptr; }
+          void* operator fbhefyvbrefreyvufvyreufvyruefvyurevfyur(size_t n) { return nullptr; }
+          int main() {}
+     )");
+
+     CHECK(std::ranges::count_if(fixture.diagnostics.diagnosticsList,
+                                 [](const auto& diagnostic)
+                                 {
+                                      return diagnostic->Message().contains(
+                                           "A conversion function must be a non-static member function");
+                                 }) == 2);
+}
+
+TEST_CASE("IR - Unsupported allocation and spaceship operators are diagnosed", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::New, {"size_t"}));
+     ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::Delete, {"void*"}));
+     ast.push_back(MakeNonMemberOperatorDeclaration(fixture, ecpps::ast::Operator::Spaceship, {"Thing", "Thing"}));
+     [[maybe_unused]] const auto nodes = fixture.Parse(ast);
+
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator new overloads are not implemented"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator delete overloads are not implemented"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "operator <=> overloads are not implemented"));
+}
+
 TEST_CASE("IR - Overload resolution prefers promotion to conversion", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};

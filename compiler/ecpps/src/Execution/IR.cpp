@@ -225,6 +225,24 @@ namespace
 
           return std::nullopt;
      }
+
+     [[nodiscard]] std::optional<std::string> UnsupportedOperator(const ecpps::ast::Node* name)
+     {
+          const auto* operatorId = dynamic_cast<const ecpps::ast::OperatorFunctionId*>(name);
+          if (operatorId == nullptr) return std::nullopt;
+
+          using ecpps::ast::Operator;
+          switch (operatorId->GetOperator())
+          {
+          case Operator::New:
+          case Operator::Delete:
+          case Operator::Spaceship:
+               return std::format("operator {} overloads are not implemented",
+                                  ecpps::ast::ToString(operatorId->GetOperator()));
+          default: return std::nullopt;
+          }
+     }
+
 } // namespace
 
 std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vector<ASTNodePointer>& ast)
@@ -442,6 +460,12 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionDeclarationNode&
 
 void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signature, const Location& source)
 {
+     if (const auto error = UnsupportedOperator(signature.name.get()); error.has_value())
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(*error, source));
+          return;
+     }
      const auto& astParams = signature.parameters.parameters;
      auto functionLanguageLinkage = signature.externOptional.has_value() && signature.externOptional->View() == "C"
                                          ? typeSystem::LanguageLinkage::C
@@ -930,6 +954,21 @@ bool ecpps::ir::IR::ParseConstructorDefinition(const ast::FunctionDefinitionNode
 void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& node)
 {
      if (ParseConstructorDefinition(node)) return;
+
+     if (const auto error = UnsupportedOperator(node.Signature().name.get()); error.has_value())
+     {
+          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                                          *error, node.Source()));
+          return;
+     }
+
+     if (dynamic_cast<const ast::ConversionFunctionId*>(node.Signature().name.get()) != nullptr)
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "A conversion function must be a non-static member function", node.Source()));
+          return;
+     }
 
      const bool isDeletedDefinition = node.BodyKind() == ast::FunctionBodyKind::Deleted;
 

@@ -112,6 +112,9 @@ namespace ecpps::ast
           Increment,        // ++
           Decrement,        // --
           Comma,            // ,
+
+          New,    // new
+          Delete, // delete
      };
      [[nodiscard]] std::string ToString(Operator op) noexcept;
 
