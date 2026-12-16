@@ -291,6 +291,23 @@ namespace ecpps::ast
           std::vector<ClassBaseClause> _bases;
      };
 
+     class ArrayType final : public Node
+     {
+     public:
+          explicit ArrayType(NodePointer element, NodePointer bound, Location source)
+              : Node(source), elementType(std::move(element)), size(std::move(bound))
+          {
+          }
+
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               return elementType->ToString(indent) + "[" + (size ? size->ToString(0) : "") + "]";
+          }
+
+          NodePointer elementType;
+          NodePointer size;
+     };
+
      class PointerType final : public Node
      {
      public:

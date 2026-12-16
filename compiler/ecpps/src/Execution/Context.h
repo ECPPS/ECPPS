@@ -1375,6 +1375,7 @@ namespace ecpps::ir
                     TypeParameter,
                     ValueParameter,
                     Pointer,
+                    Array,
                     LValue,
                     RValue,
                     Template,
