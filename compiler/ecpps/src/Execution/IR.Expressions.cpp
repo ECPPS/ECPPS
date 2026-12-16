@@ -3191,6 +3191,21 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           else
                argumentTargetCandidates = scope->Lookup<ScopeNameKind::Function>(name);
 
+          const auto& definitions = this->GetContext().templateTable->definitionScopes;
+          auto templates = GetTypeContext().Templates() |
+                           std::views::filter(
+                                [&](const auto& info)
+                                {
+                                     if (info.syntax == nullptr || FunctionTemplateName(*info.syntax) != name)
+                                          return false;
+                                     const auto definition = definitions.find(info.id);
+                                     return definition != definitions.end() && !definition->second.empty() &&
+                                            &definition->second.back()->GetScope() == scope;
+                                });
+          if (argumentTargetCandidates.empty() && templates.empty() &&
+              context != this->GetContext().contextSequence.front())
+               continue;
+
           std::vector<Expression> arguments{};
           std::vector<bool> deferredTargetArguments{};
           arguments.reserve(node.Arguments().Size());
@@ -3248,19 +3263,14 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
           if (instantiatedFunction != nullptr) functions.push_back(instantiatedFunction);
           else
           {
-               functions = scope->Lookup<ScopeNameKind::Function>(name);
+               functions = std::move(argumentTargetCandidates);
                didMatchName = !functions.empty();
 
                Context probe = this->GetContext();
                Diagnostics probeDiagnostics;
                probe.diagnostics = std::ref(probeDiagnostics);
-               for (const auto& info : GetTypeContext().Templates())
+               for (const auto& info : templates)
                {
-                    const auto definition = probe.templateTable->definitionScopes.find(info.id);
-                    if (info.syntax == nullptr || FunctionTemplateName(*info.syntax) != name ||
-                        definition == probe.templateTable->definitionScopes.end() || definition->second.empty() ||
-                        &definition->second.back()->GetScope() != scope)
-                         continue;
                     didMatchName = true;
                     const auto* parameters = FunctionTemplateParameters(*info.syntax);
                     if (parameters == nullptr) continue;

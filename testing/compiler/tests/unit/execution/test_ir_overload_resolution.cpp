@@ -291,6 +291,27 @@ TEST_CASE("IR - Invalid non-member conversion operators are diagnosed", "[unit][
                                  }) == 2);
 }
 
+TEST_CASE("IR - Unsupported parameter types are diagnosed", "[unit][ir][functions]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, "int test(double n) { return 0; }");
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "The type 'double' is not supported yet"));
+     CHECK(FindProcedure(nodes, "test") == nullptr);
+}
+
+TEST_CASE("IR - Unknown types in function signatures are diagnosed", "[unit][ir][functions]")
+{
+     Fixture fixture{};
+     const auto* source = GENERATE("void* test(aaasize_t n) { return malloc(n); }", "void test(aaasize_t n);",
+                                   "void test(aaasize_t* n);", "aaasize_t& test();", "aaasize_t test() {}");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, std::string{source} + " int main() {}");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'aaasize_t'"));
+     CHECK(FindProcedure(nodes, "test") == nullptr);
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
 TEST_CASE("IR - Scalar new resolves global allocation functions", "[unit][ir][operators]")
 {
      Fixture fixture{};
@@ -1393,11 +1414,12 @@ TEST_CASE("IR - Qualified ids are resolved when parsing call expressions", "[uni
           const auto nodes = ParseTemplateSource(fixture, R"(
                namespace outer { namespace inner {
                     int value(int input) { return input; }
-                    double value(double input) { return input; }
+                    long long value(long long input) { return input; }
                } }
                int main() { return outer::inner::value(1); }
           )");
 
+          CHECK(nodes.size() == 3);
           REQUIRE(fixture.diagnostics.diagnosticsList.empty());
           const auto* main = FindProcedure(nodes, "main");
           REQUIRE(main != nullptr);
@@ -1550,7 +1572,7 @@ TEST_CASE("IR - Function designators decay in target-directed function pointer c
      Fixture fixture{};
      const auto nodes = ParseTemplateSource(fixture, R"(
           int choose(int value) { return value; }
-          double choose(double value) { return value; }
+          long long choose(long long value) { return value; }
           int invoke(int (*fn)(int)) { return fn(1); }
           int main() {
                int (*single)(int) = *choose;
@@ -1560,6 +1582,7 @@ TEST_CASE("IR - Function designators decay in target-directed function pointer c
           }
      )");
 
+     CHECK(fixture.context.globalScope->Lookup<ecpps::ir::ScopeNameKind::Function>("choose").size() == 2);
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
      const auto* invoke = FindProcedure(nodes, "invoke");
      REQUIRE(invoke != nullptr);
@@ -1574,7 +1597,7 @@ TEST_CASE("IR - Function pointer assignment and calls through dereference preser
      Fixture fixture{};
      const auto nodes = ParseTemplateSource(fixture, R"(
           int choose(int value) { return value; }
-          double choose(double value) { return value; }
+          long long choose(long long value) { return value; }
           int main() {
                int (*op)(int) = choose;
                op = *choose;
@@ -1582,6 +1605,7 @@ TEST_CASE("IR - Function pointer assignment and calls through dereference preser
           }
      )");
 
+     CHECK(fixture.context.globalScope->Lookup<ecpps::ir::ScopeNameKind::Function>("choose").size() == 2);
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
      const auto* main = FindProcedure(nodes, "main");
      REQUIRE(main != nullptr);
@@ -1596,12 +1620,13 @@ TEST_CASE("IR - Overloaded function arguments use each call candidate's function
      Fixture fixture{};
      const auto nodes = ParseTemplateSource(fixture, R"(
           int choose(int value) { return value; }
-          double choose(double value) { return value; }
+          long long choose(long long value) { return value; }
           int invoke(int (*fn)(int)) { return fn(1); }
           int invoke(int (*fn)(long)) { return fn(1); }
           int main() { return invoke(choose); }
      )");
 
+     CHECK(fixture.context.globalScope->Lookup<ecpps::ir::ScopeNameKind::Function>("choose").size() == 2);
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
      const auto* main = FindProcedure(nodes, "main");
      REQUIRE(main != nullptr);
