@@ -21,10 +21,10 @@ namespace std
      {
           return static_cast<_T&&>(__t);
      }
-     template <typename _T, typename _U> constexpr _T exchange(_T& __object, _U&& newValue) noexcept
+     template <typename _T, typename _U> constexpr _T exchange(_T& __object, _U&& __newValue) noexcept
      {
           _T __oldValue = std::move(__object);
-          __object = std::forward<_U>(newValue);
+          __object = std::forward<_U>(__newValue);
           return __oldValue;
      }
 } // namespace std
