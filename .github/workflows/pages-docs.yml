@@ -26,6 +26,27 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Fetch published nightly release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p docs/_nightly_releases
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == true and (.tag_name | startswith("nightly-"))) | [.tag_name, .published_at, .html_url, (.body // "")] | @tsv' > /tmp/nightly-releases.tsv
+          while IFS=$'\t' read -r tag published url body; do
+            date="${published%%T*}"
+            override="docs/releases/${date}.md"
+            if [[ -f "$override" ]]; then
+              cp "$override" "docs/_nightly_releases/${tag}.md"
+            else
+              body="${body//\\n/$'\n'}"
+              {
+                printf '%s\n' '---' "title: Nightly build · ${date}" "release_date: ${date}" '---' '' "## Nightly build · ${date}" '' "[View release and downloads](${url})" ''
+                printf '%s\n' "$body"
+              } > "docs/_nightly_releases/${tag}.md"
+            fi
+          done < /tmp/nightly-releases.tsv
+
       - name: Build with Jekyll
         uses: actions/jekyll-build-pages@v1
         with:
