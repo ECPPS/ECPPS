@@ -281,6 +281,27 @@ TEST_CASE("AST - Operator function ids map to their operators", "[unit][parsing]
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("AST - Operator function ids are primary expressions", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     const bool allocation = GENERATE(false, true);
+     auto nodes = fixture.Parse(
+          ZeroArgumentFunction("invoke", {Keyword("operator"), allocation ? Keyword("new") : Operator("+"),
+                                          Punctuation(ecpps::TokenType::LeftParenthesis), Integer(1),
+                                          Punctuation(ecpps::TokenType::RightParenthesis)}));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* function = GetFunction(nodes);
+     REQUIRE(function != nullptr);
+     const auto* result = GetReturn(*function);
+     REQUIRE(result != nullptr);
+     const auto* call = dynamic_cast<const ecpps::ast::CallOperatorNode*>(result->Value().get());
+     REQUIRE(call != nullptr);
+     const auto* id = dynamic_cast<const ecpps::ast::OperatorFunctionId*>(call->Function().get());
+     REQUIRE(id != nullptr);
+     CHECK(id->GetOperator() == (allocation ? ecpps::ast::Operator::New : ecpps::ast::Operator::Plus));
+     CHECK(!call->Arguments().Empty());
+}
+
 TEST_CASE("AST - Explicit operator calls preserve operator function ids", "[unit][parsing][ast]")
 {
      Fixture fixture{};

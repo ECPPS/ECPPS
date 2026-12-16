@@ -1875,42 +1875,7 @@ NodePointer ecpps::ast::AST::ParseDeclaratorId(ASTContext& context)
 {
      const auto& token = Peek();
 
-     if (token.type == TokenType::Keyword && token.AsKeyword() == "operator")
-     {
-          auto source = token.location;
-          Advance();
-          if ((Peek().type == TokenType::LeftParenthesis && Peek(1).type == TokenType::RightParenthesis) ||
-              (Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::RightBracket))
-          {
-               const auto operatorId =
-                    Peek().type == TokenType::LeftParenthesis ? Operator::Function : Operator::Subscript;
-               source.endPosition = Peek(1).location.endPosition;
-               Advance();
-               Advance();
-               return std::unique_ptr<OperatorFunctionId, ASTDeleter>{new (context)
-                                                                           OperatorFunctionId(operatorId, source)};
-          }
-
-          if (const auto operatorId = MatchOverloadedOperator(Peek()); operatorId.has_value())
-          {
-               source.endPosition = Peek().location.endPosition;
-               Advance();
-               return std::unique_ptr<OperatorFunctionId, ASTDeleter>{new (context)
-                                                                           OperatorFunctionId(*operatorId, source)};
-          }
-          auto conversionType = ParseTypeId(context);
-          if (!conversionType.WasSuccessful() || conversionType.value == nullptr)
-          {
-               for (auto& diagnostic : conversionType.diagnostics)
-                    this->_diagnostics.get().diagnosticsList.push_back(std::move(diagnostic));
-               return nullptr;
-          }
-          source.endPosition = Peek(-1).location.endPosition;
-          return std::unique_ptr<ConversionFunctionId, ASTDeleter>{
-               new (context) ConversionFunctionId(std::move(conversionType.value), source)};
-     }
-
-     if (token.type == TokenType::Identifier) return ParseIdExpression(context);
+     if (token.type == TokenType::Identifier || IsWord(token, "operator")) return ParseIdExpression(context);
 
      if (token.type == TokenType::Operator)
      {
@@ -2505,6 +2470,7 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      case TokenType::Keyword:
      {
           const auto& keyword = std::get<InternedString>(currentToken.value);
+          if (keyword == "operator") return ParseIdExpression(context);
           if (keyword == "this")
           {
                this->Advance();
@@ -2631,6 +2597,38 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                sawTemplateKeyword = true;
                Advance();
           }
+          if (!sawTemplateKeyword && !AtEnd() && IsWord(Peek(), "operator"))
+          {
+               auto location = Peek().location;
+               Advance();
+               auto op = MatchOverloadedOperator(Peek());
+               if ((Peek().type == TokenType::LeftParenthesis && Peek(1).type == TokenType::RightParenthesis) ||
+                   (Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::RightBracket))
+               {
+                    op = Peek().type == TokenType::LeftParenthesis ? Operator::Function : Operator::Subscript;
+                    Advance();
+               }
+               if (op.has_value())
+               {
+                    location.endPosition = Peek().location.endPosition;
+                    Advance();
+                    parts.push_back(NodePointer{new (context) OperatorFunctionId(*op, location)});
+               }
+               else
+               {
+                    auto conversionType = ParseTypeId(context);
+                    if (!conversionType.WasSuccessful() || conversionType.value == nullptr)
+                    {
+                         for (auto& diagnostic : conversionType.diagnostics)
+                              this->_diagnostics.get().diagnosticsList.push_back(std::move(diagnostic));
+                         return nullptr;
+                    }
+                    location.endPosition = Peek(-1).location.endPosition;
+                    parts.push_back(
+                         NodePointer{new (context) ConversionFunctionId(std::move(conversionType.value), location)});
+               }
+               break;
+          }
           if (AtEnd() || Peek().type != TokenType::Identifier)
           {
                this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
@@ -2716,15 +2714,15 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
           {
                Advance();
 
-               if (!AtEnd() && (IsOperatorToken(Peek(), "~") || IsWord(Peek(), "operator")))
+               if (!AtEnd() && IsOperatorToken(Peek(), "~"))
                {
                     auto member = ParseDeclaratorId(context);
                     if (!member) return nullptr;
                     parts.push_back(std::move(member));
                     break;
                }
-               if (AtEnd() || (Peek().type != TokenType::Identifier &&
-                               (Peek().type != TokenType::Keyword || Peek().AsKeyword() != "template")))
+               if (AtEnd() ||
+                   (Peek().type != TokenType::Identifier && !IsWord(Peek(), "template") && !IsWord(Peek(), "operator")))
                {
                     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                          "Expected an identifier after '::' in qualified-id", Peek().location));
@@ -2863,9 +2861,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                     source.endPosition = currentToken.location.endPosition;
                     Operator operatorId =
                          std::get<InternedString>(currentToken.value) == "." ? Operator::FullStop : Operator::Arrow;
-                    auto memberId = Peek().type == TokenType::Keyword && Peek().AsKeyword() == "operator"
-                                         ? ParseDeclaratorId(context)
-                                         : ParseIdExpression(context);
+                    auto memberId = ParseIdExpression(context);
                     expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (
                          context) BinaryOperatorNode(std::move(expression), operatorId, std::move(memberId), source));
                     continue;
