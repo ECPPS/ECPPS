@@ -5,6 +5,45 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% if page.title %}{{ page.title | escape }} | {% endif %}{{ site.title | escape }}</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            font-family: system-ui, sans-serif;
+        }
+
+        body {
+            max-width: 48rem;
+            margin: 0 auto;
+            padding: 10px;
+            background: Canvas;
+            color: CanvasText;
+        }
+
+        nav {
+            display: flex;
+            gap: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid GrayText;
+        }
+
+        a {
+            color: LinkText;
+            text-decoration: none;
+        }
+
+        a:hover {
+            text-decoration: underline;
+        }
+
+        h1,
+        h2 {
+            line-height: 1.2;
+        }
+
+        li {
+            margin-block: .4rem;
+        }
+    </style>
 </head>
 
 <body>

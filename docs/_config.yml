@@ -5,3 +5,7 @@ defaults:
       path: ""
     values:
       layout: default
+
+collections:
+  nightly_releases:
+    output: false
