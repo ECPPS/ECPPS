@@ -69,7 +69,7 @@ namespace ecpps::ir
           [[nodiscard]] static bool IsParameter(const SpecialisationPattern& pattern);
           [[nodiscard]] static bool IsValue(const SpecialisationPattern& pattern);
           [[nodiscard]] static bool CanDeduce(const SpecialisationPattern& pattern, const SpecialisationPattern& actual,
-                                              SpecialisationBindings& bindings);
+                                              SpecialisationBindings& bindings, bool isArrayBound = false);
           [[nodiscard]] static bool IsMatch(const SpecialisationPatterns& pattern, const SpecialisationPatterns& actual,
                                             SpecialisationBindings& bindings);
           static void MarkParameters(const SpecialisationPattern& pattern, std::vector<bool>& used);

@@ -178,6 +178,19 @@ ecpps::ir::TypeRequest ecpps::ir::IR::TemplateTypeToRequest(const ast::SimpleTem
      if (const auto* templateId = dynamic_cast<const ast::SimpleTemplateIdNode*>(base))
           return TemplateTypeToRequest(*templateId, nullptr, requireComplete);
 
+     if (const auto* array = dynamic_cast<const ast::ArrayType*>(base))
+     {
+          const auto* element = typeContext.Get(TypeASTToRequest(array->elementType, false));
+          if (element == nullptr || element->CastTo<typeSystem::ReferenceType>() != nullptr) return ErrorRequest();
+          const auto length =
+               array->size ? EvaluateArrayBound(array->size, array->ToString(0)) : std::optional<std::uint64_t>{0};
+          if (!length.has_value()) return ErrorRequest();
+          return TypeRequest{
+               .kind = TypeKind::Compound,
+               .data = BoundedArrayRequest{.elementType = element, .size = *length},
+          };
+     }
+
      if (const auto* basicType = dynamic_cast<const ast::BasicType*>(base); basicType != nullptr)
      {
           const std::string value{basicType->Value().View()};
