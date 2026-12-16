@@ -656,4 +656,14 @@ namespace ecpps::ast
           return std::string(indent * PrettyIndent, ' ') +
                  std::format("static_assert({}, {})", condition, this->_message->ToString(0));
      }
+
+     std::string NewExpressionNode::ToString(std::size_t indent) const
+     {
+          if (this->_initialiser == nullptr)
+               return std::string(indent * PrettyIndent, ' ') +
+                      std::format("new {}", this->_typeId == nullptr ? "__unknown_type" : this->_typeId->ToString(0));
+          return std::string(indent * PrettyIndent, ' ') +
+                 std::format("new {}{}", this->_typeId == nullptr ? "__unknown_type" : this->_typeId->ToString(0),
+                             this->_initialiser->ToString(0));
+     }
 } // namespace ecpps::ast

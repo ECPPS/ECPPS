@@ -8,6 +8,7 @@
 #include <optional>
 #include <ranges>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -3065,6 +3066,23 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
           return std::unique_ptr<SizeOfNode, ecpps::ast::ASTDeleter>(
                new (context) SizeOfNode(std::move(typeOrExpressionInside), canHoldTypeId, source));
      }
+     if (currentToken.type == TokenType::Keyword &&
+         std::get<InternedString>(currentToken.value) == "new") // TODO: ::new syntax
+     {
+          Advance();
+          // TODO: new-placement
+          auto type = ParseTypeId(context);
+          if (!type.HasValue()) return nullptr;
+          NodePointer initialiser = nullptr;
+          if (Peek().type == TokenType::LeftParenthesis || Peek().type == TokenType::LeftBrace)
+          {
+               std::tie(initialiser, std::ignore) = ParseInitialiser(context); // perhaps type is useful...?
+          }
+          auto source = currentToken.location;
+          source.endPosition = Peek().location.endPosition;
+          return std::unique_ptr<NewExpressionNode, ecpps::ast::ASTDeleter>(
+               new (context) NewExpressionNode(std::move(type.value), std::move(initialiser), source));
+     }
 
      // TODO:
      // unary-operator cast-expression
@@ -3073,7 +3091,6 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
      // sizeof... (identifier)
      // alignof (type-id)
      // noexcept-expression
-     // new-expression
      // delete-expression
 
      return ParsePostfixExpresssion(context);
