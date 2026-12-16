@@ -8,6 +8,7 @@
 #include <optional>
 #include <ranges>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -3075,7 +3076,7 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
           NodePointer initialiser = nullptr;
           if (Peek().type == TokenType::LeftParenthesis || Peek().type == TokenType::LeftBrace)
           {
-               // TODO: parse initialiser
+               std::tie(initialiser, std::ignore) = ParseInitialiser(context); // perhaps type is useful...?
           }
           auto source = currentToken.location;
           source.endPosition = Peek().location.endPosition;

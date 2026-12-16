@@ -193,6 +193,53 @@ TEST_CASE("AST - static_assert-declaration parses condition and optional message
      }
 }
 
+TEST_CASE("AST - New expressions preserve the allocated type and initialiser", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     using enum ecpps::ast::InitialisationType;
+     const auto form = GENERATE(Default, ParenthesisedExpressionList, BracedInitialiser);
+     std::vector<ecpps::Token> expression{Keyword("new"), Keyword("int")};
+     if (form != Default)
+     {
+          expression.push_back(Punctuation(form == ParenthesisedExpressionList ? ecpps::TokenType::LeftParenthesis
+                                                                               : ecpps::TokenType::LeftBrace));
+          expression.push_back(Integer(42));
+          expression.push_back(Punctuation(form == ParenthesisedExpressionList ? ecpps::TokenType::RightParenthesis
+                                                                               : ecpps::TokenType::RightBrace));
+     }
+
+     const auto nodes = fixture.Parse(ZeroArgumentFunction("allocate", std::move(expression)));
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* function = GetFunction(nodes);
+     REQUIRE(function != nullptr);
+     const auto* result = GetReturn(*function);
+     REQUIRE(result != nullptr);
+     const auto* allocation = dynamic_cast<const ecpps::ast::NewExpressionNode*>(result->Value().get());
+     REQUIRE(allocation != nullptr);
+     REQUIRE(allocation->TypeId() != nullptr);
+     CHECK(allocation->TypeId()->ToString(0) == "int");
+
+     if (form == ParenthesisedExpressionList)
+     {
+          REQUIRE(allocation->Initialiser() != nullptr);
+          CHECK(allocation->Initialiser()->ToString(0) == "42");
+     }
+     else if (form == BracedInitialiser)
+     {
+          const auto* list = dynamic_cast<const ecpps::ast::InitialiserListNode*>(allocation->Initialiser().get());
+          REQUIRE(list != nullptr);
+          REQUIRE(list->Initialisers().size() == 1);
+          REQUIRE(list->Initialisers().front() != nullptr);
+          CHECK(list->Initialisers().front()->ToString(0) == "42");
+          CHECK(allocation->ToString(1) == std::string(ecpps::ast::PrettyIndent, ' ') + "new int" + list->ToString(0));
+     }
+     else
+     {
+          CHECK(allocation->Initialiser() == nullptr);
+          CHECK(allocation->ToString(0) == "new int");
+     }
+}
+
 TEST_CASE("AST - Operator function ids map to their operators", "[unit][parsing][ast]")
 {
      const std::vector<std::pair<std::string, ecpps::ast::Operator>> operators{
