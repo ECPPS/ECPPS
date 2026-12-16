@@ -766,7 +766,7 @@ TEST_CASE("IR - A selected deleted function template is diagnosed", "[unit][ir][
                Kitten(const Kitten&);
                Kitten(Kitten&&);
           };
-          void main()
+          int main()
           {
                Kitten x{};
                Kitten moved = std::as_const(std::move(x));
@@ -2639,6 +2639,80 @@ TEST_CASE("IR - Partial class specialisation supplies members at use", "[unit][i
                                     const auto* immediate = dynamic_cast<const ecpps::ir::SSAImmNode*>(node.get());
                                     return immediate != nullptr && immediate->Value() == 42;
                                }));
+}
+
+TEST_CASE("IR - Function return types are checked after alias resolution", "[unit][ir][functions]")
+{
+     Fixture fixture{};
+     SECTION("An array result never reaches implicit return lowering")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "using T = int[32]; T main() {}");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "A function cannot return an array by value"));
+          CHECK(FindProcedure(nodes, "main") == nullptr);
+     }
+     SECTION("An array result is rejected on a declaration")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "using T = int[32]; T make(); int main() {}");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "A function cannot return an array by value"));
+          CHECK(FindProcedure(nodes, "main") != nullptr);
+     }
+     SECTION("References and pointers to arrays are valid results")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               using T = int[32];
+               T& test(T& a) { return a; }
+               T* ptr(T* a) { return a; }
+          )");
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "test") != nullptr);
+          CHECK(FindProcedure(nodes, "ptr") != nullptr);
+     }
+     SECTION("Global main requires int even for a valid aggregate type")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "struct Block { int values[32]; }; Block main() {}");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "'main' must return 'int'"));
+          CHECK(FindProcedure(nodes, "main") == nullptr);
+     }
+     SECTION("A namespace function named main may return an aggregate")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               namespace api {
+                    struct Block { int values[32]; };
+                    Block main() { Block result{}; return result; }
+               }
+               using Result = int;
+               Result main() {}
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(nodes.size() == 2);
+     }
+}
+
+TEST_CASE("IR - Array partial specialisations deduce elements and bounds", "[unit][ir][templates][specialisations]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> struct remove_extent {};
+          template<class T> struct remove_extent<T[]> { using unknown = T; };
+          template<class T, int N> struct remove_extent<T[N]> { using known = T; };
+          template<class T> struct bound_type {};
+          template<class T, T N> struct bound_type<int[N]> { using type = T; };
+
+          int main()
+          {
+               using A = remove_extent<int[]>::unknown;
+               using B = remove_extent<int[3]>::known;
+               using C = bound_type<int[4]>::type;
+               A a = 1;
+               B b = 2;
+               C c = 3;
+               return a + b + c;
+          }
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(FindProcedure(nodes, "main") != nullptr);
 }
 
 TEST_CASE("IR - Partial class specialisation exposes its nested type alias", "[unit][ir][templates][specialisations]")
