@@ -17,10 +17,7 @@ namespace ecpps::detail
                                          std::ranges::range_reference_t<decltype(range)>> auto&& callable)
      {
           std::ranges::for_each(
-               std::views::zip(std::views::iota(std::ranges::range_difference_t<decltype(range)>{},
-                                                static_cast<std::ranges::range_difference_t<decltype(range)>>(
-                                                     std::ranges::size(range))),
-                               std::forward<decltype(range)>(range)),
+               std::forward<decltype(range)>(range) | std::views::enumerate,
                [&](auto&& indexedValue)
                {
                     std::invoke(callable, std::get<0>(indexedValue), std::get<1>(indexedValue));
