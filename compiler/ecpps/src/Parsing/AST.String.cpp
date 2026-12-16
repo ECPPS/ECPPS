@@ -54,6 +54,8 @@ namespace ecpps::ast
           case Operator::Increment: return "++";
           case Operator::Decrement: return "--";
           case Operator::Comma: return ",";
+          case Operator::New: return "new";
+          case Operator::Delete: return "delete";
           default: return "";
           }
      }

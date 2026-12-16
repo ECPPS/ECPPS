@@ -464,9 +464,16 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
                continue;
           }
 
+          const auto diagnosticsBefore = DiagnosticSink::List(this->GetContext()).size();
           auto initExpr = PickInitialiser(decl.initialiser, variableType, decl.initialiserType);
           if (initExpr == nullptr)
           {
+               if (std::ranges::any_of(DiagnosticSink::List(this->GetContext()) | std::views::drop(diagnosticsBefore),
+                                       [](const auto& diagnostic)
+                                       {
+                                            return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                                       }))
+                    continue;
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

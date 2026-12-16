@@ -2960,6 +2960,18 @@ Expression ecpps::ir::IR::ParseCallExpression(const ast::CallOperatorNode& node)
          addressOf != nullptr && addressOf->Value() == ast::Operator::Ampersand)
           qualifiedFunction = dynamic_cast<const ast::QualifiedIdNode*>(addressOf->Operand().get());
 
+     const auto* nameNode = qualifiedFunction != nullptr && !qualifiedFunction->Path().empty()
+                                 ? qualifiedFunction->Path().back().get()
+                                 : node.Function().get();
+     if (const auto* op = dynamic_cast<const ast::OperatorFunctionId*>(nameNode);
+         op != nullptr && (op->GetOperator() == ast::Operator::New || op->GetOperator() == ast::Operator::Delete))
+     {
+          DiagnosticSink::Report<diagnostics::TypeError>(
+               this->GetContext(),
+               std::format("Calls to operator {} are not implemented", ast::ToString(op->GetOperator())), op->Source());
+          return nullptr;
+     }
+
      const auto* identifier = dynamic_cast<const ast::IdentifierNode*>(node.Function().get());
      if (identifier != nullptr && IsLocalFunctionName(std::string{identifier->Value().View()}))
      {
