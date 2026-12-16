@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <functional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -16,12 +15,11 @@ namespace ecpps::detail
                          LValueInvocable<std::ranges::range_size_t<decltype(range)>,
                                          std::ranges::range_reference_t<decltype(range)>> auto&& callable)
      {
-          std::ranges::for_each(
-               std::forward<decltype(range)>(range) | std::views::enumerate,
-               [&](auto&& indexedValue)
-               {
-                    std::invoke(callable, std::get<0>(indexedValue), std::get<1>(indexedValue));
-               });
+          std::ranges::for_each(std::forward<decltype(range)>(range) | std::views::enumerate,
+                                [&](auto&& indexedValue)
+                                {
+                                     std::apply(callable, std::forward<decltype(indexedValue)>(indexedValue));
+                                });
      }
 
      template <std::ranges::input_range Range> void AppendRange(auto& container, Range&& range)
