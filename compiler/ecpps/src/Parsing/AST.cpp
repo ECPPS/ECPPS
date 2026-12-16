@@ -3087,12 +3087,18 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
          std::get<InternedString>(currentToken.value) == "delete") // TODO: ::delete syntax
      {
           Advance();
-          // TODO: delete[]
+          DeleteExpressionNode::DeleteType type = DeleteExpressionNode::DeleteType::Single;
+          if (Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::RightBracket)
+          {
+               type = DeleteExpressionNode::DeleteType::Array;
+               Advance();
+               Advance();
+          }
           auto operand = ParseCastExpression(context);
           auto source = currentToken.location;
           source.endPosition = Peek().location.endPosition;
-          return std::unique_ptr<DeleteExpressionNode, ecpps::ast::ASTDeleter>(new (context) DeleteExpressionNode(
-               std::move(operand), DeleteExpressionNode::DeleteType::Single, source));
+          return std::unique_ptr<DeleteExpressionNode, ecpps::ast::ASTDeleter>(
+               new (context) DeleteExpressionNode(std::move(operand), type, source));
      }
 
      // TODO:
