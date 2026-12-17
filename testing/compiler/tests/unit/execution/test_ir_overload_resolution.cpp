@@ -312,6 +312,14 @@ TEST_CASE("IR - Unknown types in function signatures are diagnosed", "[unit][ir]
      CHECK(FindProcedure(nodes, "main") != nullptr);
 }
 
+TEST_CASE("IR - Delete rejects a non-pointer operand", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     const auto nodes = ParseTemplateSource(fixture, "void destroy() { delete 42; }");
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "A delete-expression requires a pointer type"));
+}
+
 TEST_CASE("IR - Scalar new resolves global allocation functions", "[unit][ir][operators]")
 {
      Fixture fixture{};
@@ -361,6 +369,63 @@ TEST_CASE("IR - Scalar new resolves global allocation functions", "[unit][ir][op
      const auto* pointer = procedure->Scope()->returnType->CastTo<ecpps::typeSystem::PointerType>();
      REQUIRE(pointer != nullptr);
      CHECK(immediate->Value() == pointer->BaseType()->Size());
+}
+
+TEST_CASE("IR - Delete evaluates its operand once and selects global deallocation", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     std::string source;
+     std::vector<std::string> expected;
+     SECTION("scalar class")
+     {
+          source = "struct Item { ~Item() {} }; Item* get(); void destroy() { delete get(); }";
+          expected = {"get", "~Item", "operator delete"};
+     }
+     SECTION("array")
+     {
+          source = "int* get(); void destroy() { delete[] get(); }";
+          expected = {"get", "operator delete[]"};
+     }
+     SECTION("scalar")
+     {
+          source = "const int* get(); void destroy() { delete get(); }";
+          expected = {"get", "operator delete"};
+     }
+
+     const auto nodes = ParseTemplateSource(fixture, source);
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     const auto* procedure = FindProcedure(nodes, "destroy");
+     REQUIRE(procedure != nullptr);
+     std::vector<std::string> calls;
+     for (const auto& node : procedure->Body())
+          if (const auto* call = dynamic_cast<const ecpps::ir::SSACallNode*>(node.get()))
+               calls.emplace_back(call->Function().Name().value());
+     CHECK(calls == expected);
+     if (expected.size() == 3) CHECK(FindNode<ecpps::ir::SSABranchNode>(procedure->Body()) != nullptr);
+}
+
+TEST_CASE("IR - Delete diagnoses invalid and unsupported operands", "[unit][ir][operators]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     SECTION("integer")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "void destroy() { delete 42; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "A delete-expression requires a pointer type"));
+     }
+     SECTION("void pointer")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "void destroy(void* ptr) { delete ptr; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "a pointer to an object"));
+     }
+     SECTION("array of classes")
+     {
+          const auto nodes =
+               ParseTemplateSource(fixture, "struct Item { ~Item() {} }; void destroy(Item* ptr) { delete[] ptr; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "Array element destruction is not implemented"));
+     }
 }
 
 TEST_CASE("IR - Invalid allocation and unsupported operators are diagnosed", "[unit][ir][operators]")
