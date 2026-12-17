@@ -613,6 +613,8 @@ ecpps::Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& express
           return this->ParseNullptrLiteral(*nullptrNode);
      if (auto* const newNode = dynamic_cast<ast::NewExpressionNode*>(expression.get()); newNode != nullptr)
           return this->ParseNewExpression(*newNode);
+     if (auto* const deleteNode = dynamic_cast<ast::DeleteExpressionNode*>(expression.get()); deleteNode != nullptr)
+          return this->ParseDeleteExpression(*deleteNode);
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

@@ -324,6 +324,7 @@ namespace ecpps::ir
           Expression ParseCastExpression(const ast::CastNode& expression);
           Expression ParseNullptrLiteral(const ast::NullptrNode& expression);
           Expression ParseNewExpression(const ast::NewExpressionNode& expression);
+          Expression ParseDeleteExpression(const ast::DeleteExpressionNode& expression);
 
           enum struct CastFailure : std::uint8_t
           {
