@@ -319,6 +319,52 @@ TEST_CASE("AST - Failed grammar productions report syntax errors", "[unit][parsi
      }
 }
 
+TEST_CASE("AST - Expected keyword typos include a suggestion", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = ecpps::Tokeniser::Tokenise(preprocessor.Parse("int main() { do {} whlie(true); }", macros, ""),
+                                                    fixture.allocator);
+     static_cast<void>(fixture.Parse(tokens));
+     REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+           "Expected 'while' after the do-statement body, but found 'whlie'. Did you mean 'while'?");
+}
+
+TEST_CASE("AST - Function declarator keyword typos include a suggestion", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens =
+          ecpps::Tokeniser::Tokenise(preprocessor.Parse("int main() noexcetp", macros, ""), fixture.allocator);
+     static_cast<void>(fixture.Parse(tokens));
+     REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+           "Expected a valid function declaration, but found 'noexcetp'. Did you mean 'noexcept'?");
+}
+
+TEST_CASE("AST - Function declarator qualifier typos include suggestions", "[unit][parsing][ast]")
+{
+     const std::vector<std::pair<std::string, std::string>> misspellings{
+          {"int main() cosnt", "const"},
+          {"int main() volatlie", "volatile"},
+     };
+
+     for (const auto& [source, keyword] : misspellings)
+     {
+          Fixture fixture{};
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.allocator};
+          const auto tokens = ecpps::Tokeniser::Tokenise(preprocessor.Parse(source, macros, ""), fixture.allocator);
+          static_cast<void>(fixture.Parse(tokens));
+          REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(fixture.diagnostics.diagnosticsList.front()->Message().find(std::string{"Did you mean '"} + keyword +
+                                                                            "'") != std::string::npos);
+     }
+}
+
 TEST_CASE("AST - Operator function ids map to their operators", "[unit][parsing][ast]")
 {
      const std::vector<std::pair<std::string, ecpps::ast::Operator>> operators{

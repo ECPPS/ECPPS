@@ -17,6 +17,7 @@
 #include "Machine/ABI.h"
 #include "Parsing/ASTContext.h"
 #include "Parsing/Tokeniser.h"
+#include "Shared/DamerauLevenshtein.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
 
@@ -110,7 +111,55 @@ static void ReportSyntaxError(auto& diagnostics, std::string message, const ecpp
 
 static std::string ExpectedTokenMessage(const std::string_view expected, const ecpps::Token& token)
 {
-     return std::format("Expected {}, but found '{}'.", expected, token.ToString());
+     auto message = std::format("Expected {}, but found '{}'.", expected, token.ToString());
+     if (token.type != ecpps::TokenType::Identifier) return message;
+
+     const auto identifier = token.AsIdentifier().View();
+     std::size_t bestDistance = 3;
+     std::string_view bestMatch{};
+     for (std::size_t quote = expected.find('\''); quote != std::string_view::npos;
+          quote = expected.find('\'', quote + 1))
+     {
+          const auto endQuote = expected.find('\'', quote + 1);
+          if (endQuote == std::string_view::npos) break;
+          const auto candidate = expected.substr(quote + 1, endQuote - quote - 1);
+          if (candidate.empty() || !std::ranges::all_of(candidate,
+                                                        [](const char character)
+                                                        {
+                                                             return character >= 'a' && character <= 'z';
+                                                        }))
+          {
+               quote = endQuote;
+               continue;
+          }
+
+          const auto maximumDistance = candidate.size() < 5 ? 1uz : 2uz;
+          const auto distance = ecpps::detail::DamerauLevenshteinDistance(identifier, candidate, maximumDistance);
+          if (distance < bestDistance)
+          {
+               bestDistance = distance;
+               bestMatch = candidate;
+          }
+          quote = endQuote;
+     }
+
+     if (expected.contains("function declaration"))
+     {
+          constexpr std::array<std::string_view, 5> keywords{"const", "volatile", "noexcept", "override", "final"};
+          for (const auto candidate : keywords)
+          {
+               const auto maximumDistance = candidate.size() < 5 ? 1uz : 2uz;
+               const auto distance = ecpps::detail::DamerauLevenshteinDistance(identifier, candidate, maximumDistance);
+               if (distance < bestDistance)
+               {
+                    bestDistance = distance;
+                    bestMatch = candidate;
+               }
+          }
+     }
+
+     if (bestMatch.empty()) return message;
+     return std::format("{} Did you mean '{}'?", message, bestMatch);
 }
 
 static bool HasBinaryOperands(const NodePointer& left, const NodePointer& right, const ecpps::Token& operation,
@@ -1159,8 +1208,8 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      }
      if (!Match(TokenType::LeftBrace))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-               "Expected a function body or ';' after the function declarator", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("a valid function declaration", Peek()), Peek().location);
           return nullptr;
      }
 
