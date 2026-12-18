@@ -68,6 +68,7 @@ set(BACKEND_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/IR.Internal.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/IR.Templates.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/TemplateChecker.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/TemplateChecker.Expressions.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/IR.Specialisations.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/ClassInitialisation.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Execution/NodeBase.cpp"

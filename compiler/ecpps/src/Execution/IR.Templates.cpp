@@ -136,7 +136,8 @@ namespace ecpps::ir
 
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
 {
-     TemplateChecker::Check(GetContext(), node);
+     if (dynamic_cast<const ClassContext*>(GetContext().contextSequence.back().get()) == nullptr)
+          TemplateChecker::Check(GetContext(), node);
 
      if (node.IsExplicitSpecialisation() || dynamic_cast<const ast::PartialSpecialisationNode*>(&node) ||
          dynamic_cast<const ast::TemplateNode*>(node.Declaration().get()))

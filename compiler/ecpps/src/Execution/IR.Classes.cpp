@@ -35,6 +35,7 @@
 #include "Shared/BumpAllocator.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
+#include "TemplateChecker.h"
 #include "TypeSystem/ClassInfo.h"
 #include "TypeSystem/ClassType.h"
 
@@ -341,6 +342,10 @@ ecpps::typeSystem::ClassId ecpps::ir::IR::DefineClass(const ast::ClassDefNode& n
                            });
 
      types.Complete(id, std::move(fields), std::move(bases));
+
+     for (const auto& member : node.MemberSpecifiers())
+          if (const auto* templated = dynamic_cast<const ast::TemplateNode*>(member.get()); templated != nullptr)
+               TemplateChecker::Check(GetContext(), *templated);
 
      DeclareImplicitConstructors(id);
      MarkDefaultedConstructorsDeleted(id);
