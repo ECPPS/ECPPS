@@ -120,6 +120,7 @@ namespace ecpps::ir
      private:
           friend struct Context;
           friend class SpecialisationRegistration;
+          friend class TemplateChecker;
           friend class SpecialisationPatternBuilder;
           void RegisterSpecialisation(const ast::TemplateNode& node);
 
