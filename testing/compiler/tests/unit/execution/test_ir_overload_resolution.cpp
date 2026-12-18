@@ -312,6 +312,62 @@ TEST_CASE("IR - Unknown types in function signatures are diagnosed", "[unit][ir]
      CHECK(FindProcedure(nodes, "main") != nullptr);
 }
 
+TEST_CASE("IR - Template declarations check non-dependent types before instantiation", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto* source = GENERATE(
+          "template<class T> neufbeyfef test(T);", "template<class T> neufbeyfef* test(T) {}",
+          "template<class T> T test(neufbeyfef&);", "template<class T> using Result = neufbeyfef;",
+          "template<class T> neufbeyfef value;", "template<class T> neufbeyfef<T> test();",
+          "template<class T> void test() { neufbeyfef local; }",
+          "namespace ns {} template<class T> ns::neufbeyfef test(T);",
+          "template<class T> struct A; template<class T> A<neufbeyfef> test(T);",
+          "template<class T> struct A { neufbeyfef field; };", "template<class T> struct A { T test(neufbeyfef); };",
+          "template<class T> struct A { template<class U> neufbeyfef test(U); };",
+          "template<class T> struct A; template<class T> struct A<T*> { neufbeyfef test(); };",
+          "template<class T> struct A; template<> struct A<char> { neufbeyfef meow() {} };");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, std::string{source} + " int main() {}");
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'neufbeyfef'"));
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
+TEST_CASE("IR - Explicit specialisations diagnose every unknown member result type", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class Char> struct traits;
+          template<> struct traits<char> {
+               using char_type = char;
+               static constexpr size_ta length(const char_type* s);
+               neufbeyfef meow() {}
+          };
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 2);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'size_ta'"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'neufbeyfef'"));
+}
+
+TEST_CASE("IR - Initial template checks preserve dependent names and class aliases", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> struct A {
+               using result = T;
+               result get(T* value);
+               A* self();
+               template<class U> U convert(T value);
+          };
+          template<int N> struct Count {};
+          template<int N> Count<N> count();
+          template<class T> using Result = typename T::type;
+          template<class T> T& get(T& value);
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(fixture.context.templateTable->specialisations.empty());
+}
+
 TEST_CASE("IR - Delete rejects a non-pointer operand", "[unit][ir][operators]")
 {
      Fixture fixture{};
