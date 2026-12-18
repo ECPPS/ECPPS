@@ -103,6 +103,29 @@ static bool IsWord(const ecpps::Token& token, std::string_view word)
      return false;
 }
 
+static void ReportSyntaxError(auto& diagnostics, std::string message, const ecpps::Location& location)
+{
+     diagnostics.push_back(std::make_unique<ecpps::diagnostics::SyntaxError>(std::move(message), location));
+}
+
+static std::string ExpectedTokenMessage(const std::string_view expected, const ecpps::Token& token)
+{
+     return std::format("Expected {}, but found '{}'.", expected, token.ToString());
+}
+
+static bool HasBinaryOperands(const NodePointer& left, const NodePointer& right, const ecpps::Token& operation,
+                              auto& diagnostics, const std::size_t diagnosticsBefore)
+{
+     if (left != nullptr && right != nullptr) return true;
+     if (diagnostics.size() == diagnosticsBefore)
+     {
+          const auto* missing = left == nullptr ? "before" : "after";
+          ReportSyntaxError(diagnostics, std::format("Expected an expression {} '{}'.", missing, operation.ToString()),
+                            operation.location);
+     }
+     return false;
+}
+
 std::vector<NodePointer> ecpps::ast::AST::Parse(ASTContext& context)
 {
      std::vector<NodePointer> nodes{};
@@ -143,10 +166,10 @@ NodePointer ecpps::ast::AST::ParseSimpleTypeSpecifier(ASTContext& context, bool 
                new (context) BasicType(std::get<InternedString>(Peek(-1).value), source, isConst, isVolatile));
      }
      const auto& peek = Peek();
-     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-          std::format("Expected a simple-type-specifier, found "), peek.location));
+     ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("a simple type specifier", peek),
+                       peek.location);
      Advance();
-     return nullptr; // TODO: Error
+     return nullptr;
 }
 
 NodePointer ecpps::ast::AST::ParseNamedType(ASTContext& context, bool isConst, bool isVolatile, bool hasTypename)
@@ -355,8 +378,14 @@ NodePointer ecpps::ast::AST::ParseDeclaration(ASTContext& context)
 {
      // TODO: special-declaration
 
+     const auto start = Peek();
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto node = ParseNameDeclaration(context);
+
+     if (node == nullptr && start.type != TokenType::SemiColon &&
+         this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("a declaration", start),
+                            start.location);
 
      if (node == nullptr && this->_diagnostics.get().diagnosticsList.size() > diagnosticsBefore) SynchroniseMember();
 
@@ -386,7 +415,13 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                     while (!AtEnd())
                     {
                          auto nested = ParseIdentifier(context);
-                         if (nested == nullptr) return nullptr; // TODO: Error
+                         if (nested == nullptr)
+                         {
+                              ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                                ExpectedTokenMessage("an identifier in the namespace alias", Peek()),
+                                                Peek().location);
+                              return nullptr;
+                         }
                          aliased.Push(std::move(nested));
                          if (Peek().type != TokenType::Operator || std::get<InternedString>(Peek().value) != "::")
                               break;
@@ -394,7 +429,9 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                     }
                     if (!Match(TokenType::SemiColon))
                     {
-                         // TODO: Error
+                         ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                           ExpectedTokenMessage("';' after the namespace alias", Peek()),
+                                           Peek().location);
                          return nullptr;
                     }
                     source.endPosition = Peek(-1).location.endPosition;
@@ -733,7 +770,8 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                          {
                               this->_diagnostics.get().diagnosticsList.push_back(
                                    std::make_unique<diagnostics::SyntaxError>(
-                                        "cannot set more than 1 access specifier per base", Peek().location));
+                                        "A base-specifier cannot have more than one access specifier.",
+                                        Peek().location));
                          }
                          accessSpecifier = AccessSpecifier::Public;
                          baseAccessHasBeenSet = true;
@@ -746,7 +784,8 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                          {
                               this->_diagnostics.get().diagnosticsList.push_back(
                                    std::make_unique<diagnostics::SyntaxError>(
-                                        "cannot set more than 1 access specifier per base", Peek().location));
+                                        "A base-specifier cannot have more than one access specifier.",
+                                        Peek().location));
                          }
                          accessSpecifier = AccessSpecifier::Private;
                          baseAccessHasBeenSet = true;
@@ -759,7 +798,8 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                          {
                               this->_diagnostics.get().diagnosticsList.push_back(
                                    std::make_unique<diagnostics::SyntaxError>(
-                                        "cannot set more than 1 access specifier per base", Peek().location));
+                                        "A base-specifier cannot have more than one access specifier.",
+                                        Peek().location));
                          }
                          accessSpecifier = AccessSpecifier::Protected;
                          baseAccessHasBeenSet = true;
@@ -772,7 +812,8 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                          {
                               this->_diagnostics.get().diagnosticsList.push_back(
                                    std::make_unique<diagnostics::SyntaxError>(
-                                        "virtual can appear only once in a base-specifier", Peek().location));
+                                        "The 'virtual' specifier can appear only once in a base-specifier.",
+                                        Peek().location));
                          }
                          isVirtual = true;
                          Advance();
@@ -785,7 +826,7 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "typename")
                {
                     this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-                         "expected a valid class-or-decltype in base-specifier", Peek().location));
+                         "Expected a class-or-decltype in the base-specifier.", Peek().location));
                }
                else
                {
@@ -832,28 +873,41 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
           source.endPosition = Peek().location.endPosition;
           if (!bases.empty())
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("base classes can only appear on definitions", source));
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Base classes are only allowed on class definitions.", source));
           }
 
           return std::unique_ptr<ClassType, ecpps::ast::ASTDeleter>(
                new (context) ClassType(className, key, isConst, isVolatile, source, std::move(name)));
      }
      std::vector<NodePointer> body{};
-     while (!Match(TokenType::RightBrace))
+     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     {
+          const auto before = CurrentPosition();
+          const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+          const auto start = Peek();
+          auto member = ParseMemberSpecification(context);
+          if (member != nullptr) body.push_back(std::move(member));
+          else if (start.type != TokenType::SemiColon &&
+                   this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 ExpectedTokenMessage("a member declaration", start), start.location);
+
+          if (CurrentPosition() == before && !AtEnd()) Advance();
+     }
+     if (!Match(TokenType::RightBrace))
      {
           if (AtEnd())
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("Expected '}' after class definition", source));
-               return nullptr;
+               this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+                    "Expected '}' after the class definition.", Peek().location));
           }
-          body.emplace_back(ParseMemberSpecification(context));
+          return nullptr;
      }
      source.endPosition = Peek(-1).location.endPosition;
      if (Peek().type != TokenType::SemiColon)
           this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Not implemented", Peek().location));
+               std::make_unique<diagnostics::SyntaxError>("Expected ';' after the class definition.", Peek().location));
 
      return std::unique_ptr<ClassDefNode, ecpps::ast::ASTDeleter>(new (context) ClassDefNode(
           className, key, std::move(body), isConst, isVolatile, source, std::move(bases), std::move(name)));
@@ -1310,8 +1364,8 @@ std::tuple<NodePointer, ecpps::ast::InitialisationType> ecpps::ast::AST::ParseIn
           if (!initialiser) return {nullptr, InitialisationType::Error};
           if (!Match(TokenType::RightParenthesis))
           {
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("Expected )", Peek().location));
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 ExpectedTokenMessage("')' after the initializer", Peek()), Peek().location);
           }
      }
      else if (Peek().type == TokenType::LeftBrace) // braced-init-list
@@ -1327,8 +1381,8 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
 {
      if (!Match(TokenType::LeftBrace))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Expected {", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'{' to start the initializer list", Peek()), Peek().location);
           return nullptr;
      }
 
@@ -1380,8 +1434,8 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
      }
      if (!Match(TokenType::RightBrace))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Expected }", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'}' to close the initializer list", Peek()), Peek().location);
           return nullptr;
      }
      return std::unique_ptr<InitialiserListNode, ecpps::ast::ASTDeleter>(
@@ -1601,19 +1655,16 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
 
                     InternedString combinedType = CombineTypeWords(typeWords, context);
 
-                    // Parse any pointer declarators immediately following the base type
                     std::size_t pointerLevel = 0;
                     while (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*")
                     {
-                         ++pointerLevel;
+                         pointerLevel++;
                          Advance();
                     }
 
-                    // Build the base type
                     NodePointer base = std::unique_ptr<BasicType, ecpps::ast::ASTDeleter>(new (context) BasicType(
                          combinedType, source, std::exchange(nextConst, false), std::exchange(nextVolatile, false)));
 
-                    // Wrap it in PointerType layers
                     for (std::size_t i = 0; i < pointerLevel; i++)
                     {
                          base = std::unique_ptr<PointerType, ecpps::ast::ASTDeleter>(
@@ -2397,8 +2448,8 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
               (Advance(), true));
 
      if (!Match(TokenType::SemiColon))
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Expected ';'", Peek(-1).location));
+          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
+               ExpectedTokenMessage("';' after the expression statement", Peek()), Peek().location));
 
      return std::unique_ptr<VariableDeclarationNode, ecpps::ast::ASTDeleter>(
           new (context) VariableDeclarationNode(std::move(definingTypeSpecifier), std::move(declarators),
@@ -2445,7 +2496,12 @@ NodePointer ecpps::ast::AST::TryParseNoPtrDeclarator([[maybe_unused]] ASTContext
 
 NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext& context)
 {
-     if (this->AtEnd()) return nullptr;
+     if (this->AtEnd())
+     {
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            "Expected a primary expression, but reached the end of input.", Peek().location);
+          return nullptr;
+     }
 
      const auto& currentToken = this->Peek();
 
@@ -2454,7 +2510,7 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      case TokenType::Literal:
      {
           this->Advance();
-          return std::visit(
+          auto expression = std::visit(
                OverloadedVisitor{
                     [&currentToken, &context](const bool boolean) -> NodePointer
                     {
@@ -2487,6 +2543,10 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
                     },
                },
                currentToken.value);
+          if (expression == nullptr)
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 "This literal form is not supported in a primary expression.", currentToken.location);
+          return expression;
      }
      case TokenType::Keyword:
      {
@@ -2505,7 +2565,9 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
           auto expression = this->ParseExpression(context);
           if (!Match(TokenType::RightParenthesis))
           {
-               // TODO: Error
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 ExpectedTokenMessage("')' after the parenthesized expression", Peek()),
+                                 Peek().location);
                return nullptr;
           }
           return expression;
@@ -2529,15 +2591,14 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
           return ParseIdExpression(context);
      }
      default:
-          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-               std::format("Expected a primary expression (literal, identifier, "
-                           "'this', or parenthesized expression), "
-                           "but found an unexpected token"),
-               currentToken.location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("a primary expression", currentToken), currentToken.location);
           Advance();
           return nullptr;
      }
 
+     ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                       ExpectedTokenMessage("a primary expression", currentToken), currentToken.location);
      return nullptr;
 }
 
@@ -2792,9 +2853,9 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                Advance(); // static_cast
                if (Peek().type != TokenType::Operator || Peek().AsOperator() != "<")
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                              std::format("Expected {}<type-id> [missing opening <]", typeStr), Peek().location));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage(std::format("'<' after '{}'", typeStr), Peek()),
+                                      Peek().location);
                     return nullptr;
                }
                Advance(); // <
@@ -2809,27 +2870,22 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
 
                if (Peek().type != TokenType::Operator || Peek().AsOperator() != ">")
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                              std::format("Expected {}<type-id> [missing closing >]", typeStr), Peek().location));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("'>' after the cast type", Peek()), Peek().location);
                     return nullptr;
                }
                Advance(); // >
                if (!Match(TokenType::LeftParenthesis))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                              std::format("Expected {}<type-id>(expression) [missing opening (]", typeStr),
-                              Peek().location));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("'(' after the cast type", Peek()), Peek().location);
                     return nullptr;
                }
                auto operand = ParseExpression(context);
                if (!Match(TokenType::RightParenthesis))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                              std::format("Expected {}<type-id>(expression) [missing closing )]", typeStr),
-                              Peek().location));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("')' after the cast operand", Peek()), Peek().location);
                     return nullptr;
                }
                expression = std::unique_ptr<CastNode, ASTDeleter>(
@@ -2882,7 +2938,11 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                     source.endPosition = currentToken.location.endPosition;
                     Operator operatorId =
                          std::get<InternedString>(currentToken.value) == "." ? Operator::FullStop : Operator::Arrow;
+                    const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
                     auto memberId = ParseIdExpression(context);
+                    if (!HasBinaryOperands(expression, memberId, currentToken, this->_diagnostics.get().diagnosticsList,
+                                           diagnosticsBefore))
+                         return nullptr;
                     expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (
                          context) BinaryOperatorNode(std::move(expression), operatorId, std::move(memberId), source));
                     continue;
@@ -2896,8 +2956,15 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                {
                     while (!AtEnd())
                     {
+                         const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
                          auto argument = ParseAssignmentExpression(context);
-                         if (argument == nullptr) return nullptr;
+                         if (argument == nullptr)
+                         {
+                              if (this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+                                   ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                                     "Expected an expression in the subscript.", Peek().location);
+                              return nullptr;
+                         }
                          arguments.Push(std::move(argument));
 
                          if (Match(TokenType::RightBracket)) break;
@@ -2928,18 +2995,47 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
           if (currentToken.type == TokenType::LeftParenthesis)
           {
                SBOVector<NodePointer> argumentList{}; // TODO: Initialiser lists; for now expressions only
-               while (!AtEnd())
+               bool closed = false;
+               Advance();
+               if (Match(TokenType::RightParenthesis)) closed = true;
+               while (!AtEnd() && !closed)
                {
-                    Advance();
-                    if (Match(TokenType::RightParenthesis)) break;
-                    argumentList.Push(ParseInitialiserClause(context));
-                    if (AtEnd() || Match(TokenType::RightParenthesis)) break;
+                    const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+                    auto argument = ParseInitialiserClause(context);
+                    if (argument == nullptr)
+                    {
+                         if (this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+                              ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                                "Expected an expression in the function call.", Peek().location);
+                         return nullptr;
+                    }
+                    argumentList.Push(std::move(argument));
+                    if (Match(TokenType::RightParenthesis))
+                    {
+                         closed = true;
+                         break;
+                    }
+                    if (IsOperatorToken(Peek(), ","))
+                    {
+                         Advance();
+                         if (AtEnd() || Peek().type == TokenType::RightParenthesis)
+                         {
+                              ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                                "Expected an argument after ','.", Peek().location);
+                              return nullptr;
+                         }
+                         continue;
+                    }
                     const auto& token = Peek();
-                    if (token.type == TokenType::Operator && std::get<InternedString>(token.value) == ",") continue;
-
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                              "Expected a comma in function argument list", token.location));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("',' or ')' in the function argument list", token),
+                                      token.location);
+                    return nullptr;
+               }
+               if (!closed)
+               {
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      "Expected ')' to close the function argument list.", Peek().location);
                     return nullptr;
                }
 
@@ -3126,6 +3222,7 @@ NodePointer ecpps::ast::AST::ParseCastExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3143,9 +3240,12 @@ NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
                const auto operatorId = std::get<InternedString>(currentToken.value) == ".*"
                                             ? Operator::PointerToMemberObject
                                             : Operator::PointerToMember;
+               auto right = ParseCastExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
                expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
-                    new (context)
-                         BinaryOperatorNode(std::move(expression), operatorId, ParseCastExpression(context), source));
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3156,6 +3256,7 @@ NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3173,9 +3274,13 @@ NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
                const auto operatorId = std::get<InternedString>(currentToken.value) == "*"   ? Operator::Asterisk
                                        : std::get<InternedString>(currentToken.value) == "/" ? Operator::Solidus
                                                                                              : Operator::Percent;
+               auto right = ParsePmExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
 
-               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (
-                    context) BinaryOperatorNode(std::move(expression), operatorId, ParsePmExpression(context), source));
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3186,6 +3291,7 @@ NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3201,9 +3307,12 @@ NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId =
                     std::get<InternedString>(currentToken.value) == "+" ? Operator::Plus : Operator::Minus;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), operatorId, ParseMultiplicativeExpression(context), source));
+               auto right = ParseMultiplicativeExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3214,6 +3323,7 @@ NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3229,9 +3339,12 @@ NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId =
                     std::get<InternedString>(currentToken.value) == ">>" ? Operator::RightShift : Operator::LeftShift;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), operatorId, ParseAdditiveExpression(context), source));
+               auto right = ParseAdditiveExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3242,6 +3355,7 @@ NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseCompareExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3254,9 +3368,12 @@ NodePointer ecpps::ast::AST::ParseCompareExpression(ASTContext& context)
           {
                Advance();
                source.endPosition = currentToken.location.endPosition;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), Operator::Spaceship, ParseShiftExpression(context), source));
+               auto right = ParseShiftExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (
+                    context) BinaryOperatorNode(std::move(expression), Operator::Spaceship, std::move(right), source));
                continue;
           }
 
@@ -3272,6 +3389,7 @@ NodePointer ecpps::ast::AST::ParseCompareExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3290,9 +3408,12 @@ NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
                                             : operatorr == ">"  ? Operator::Greater
                                             : operatorr == "<=" ? Operator::LessEqual
                                                                 : Operator::GreaterEqual;
-                    expression =
-                         std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                              std::move(expression), operatorId, ParseCompareExpression(context), source));
+                    auto right = ParseCompareExpression(context);
+                    if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                           diagnosticsBefore))
+                         return nullptr;
+                    expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                         new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                     continue;
                }
           }
@@ -3304,6 +3425,7 @@ NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3319,9 +3441,12 @@ NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
                     Advance();
                     source.endPosition = currentToken.location.endPosition;
                     const auto operatorId = operatorr == "==" ? Operator::EqualsSign : Operator::NotEqual;
-                    expression =
-                         std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                              std::move(expression), operatorId, ParseRelationalExpression(context), source));
+                    auto right = ParseRelationalExpression(context);
+                    if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                           diagnosticsBefore))
+                         return nullptr;
+                    expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                         new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                     continue;
                }
           }
@@ -3333,6 +3458,7 @@ NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3346,9 +3472,12 @@ NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::Ampersand;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), operatorId, ParseEqualityExpression(context), source));
+               auto right = ParseEqualityExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3359,6 +3488,7 @@ NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3372,9 +3502,12 @@ NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& contex
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::CircumflexAccent;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), operatorId, ParseBinaryAndExpression(context), source));
+               auto right = ParseBinaryAndExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3385,6 +3518,7 @@ NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& contex
 
 NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
@@ -3398,9 +3532,12 @@ NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& contex
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::VerticalLine;
-               expression =
-                    std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(new (context) BinaryOperatorNode(
-                         std::move(expression), operatorId, ParseBinaryExclusiveOrExpression(context), source));
+               auto right = ParseBinaryExclusiveOrExpression(context);
+               if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
+                                      diagnosticsBefore))
+                    return nullptr;
+               expression = std::unique_ptr<BinaryOperatorNode, ecpps::ast::ASTDeleter>(
+                    new (context) BinaryOperatorNode(std::move(expression), operatorId, std::move(right), source));
                continue;
           }
 
@@ -3411,12 +3548,17 @@ NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& contex
 
 NodePointer ecpps::ast::AST::ParseLogicalAndExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseBinaryInclusiveOrExpression(context);
      while (!AtEnd() && IsOperatorToken(Peek(), "&&"))
      {
+          const auto operation = Peek();
           Advance();
           auto right = ParseBinaryInclusiveOrExpression(context);
+          if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
+                                 diagnosticsBefore))
+               return nullptr;
           source.endPosition = Peek(-1).location.endPosition;
           expression = std::unique_ptr<BinaryOperatorNode, ASTDeleter>(
                new (context) BinaryOperatorNode(std::move(expression), Operator::LogicalAnd, std::move(right), source));
@@ -3426,12 +3568,17 @@ NodePointer ecpps::ast::AST::ParseLogicalAndExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseLogicalOrExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseLogicalAndExpression(context);
      while (!AtEnd() && IsOperatorToken(Peek(), "||"))
      {
+          const auto operation = Peek();
           Advance();
           auto right = ParseLogicalAndExpression(context);
+          if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
+                                 diagnosticsBefore))
+               return nullptr;
           source.endPosition = Peek(-1).location.endPosition;
           expression = std::unique_ptr<BinaryOperatorNode, ASTDeleter>(
                new (context) BinaryOperatorNode(std::move(expression), Operator::LogicalOr, std::move(right), source));
@@ -3450,6 +3597,7 @@ NodePointer ecpps::ast::AST::ParseConditionalExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseConditionalExpression(context);
      if (AtEnd() || Peek().type != TokenType::Operator) return expression;
@@ -3463,8 +3611,13 @@ NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
 
      const auto found = assignmentOperators.find(Peek().AsOperator().View());
      if (found == assignmentOperators.end()) return expression;
+     const auto operation = Peek();
      Advance();
      auto right = ParseAssignmentExpression(context);
+     if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList, diagnosticsBefore))
+     {
+          return nullptr;
+     }
      source.endPosition = Peek(-1).location.endPosition;
      return std::unique_ptr<BinaryOperatorNode, ASTDeleter>(
           new (context) BinaryOperatorNode(std::move(expression), found->second, std::move(right), source));
@@ -3472,12 +3625,17 @@ NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseExpression(ASTContext& context)
 {
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseAssignmentExpression(context);
      while (!AtEnd() && IsOperatorToken(Peek(), ","))
      {
+          const auto operation = Peek();
           Advance();
           auto right = ParseAssignmentExpression(context);
+          if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
+                                 diagnosticsBefore))
+               return nullptr;
           source.endPosition = Peek(-1).location.endPosition;
           expression = std::unique_ptr<BinaryOperatorNode, ASTDeleter>(
                new (context) BinaryOperatorNode(std::move(expression), Operator::Comma, std::move(right), source));
@@ -3487,7 +3645,12 @@ NodePointer ecpps::ast::AST::ParseExpression(ASTContext& context)
 NodePointer ecpps::ast::AST::ParseCondition(ASTContext& context)
 {
      // TODO: decl-specifier-seq declarator brace-or-equal-initialiser
-     return ParseExpression(context);
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+     auto condition = ParseExpression(context);
+     if (condition == nullptr && this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, "Expected an expression in the condition.",
+                            Peek().location);
+     return condition;
 }
 
 #ifdef __clang__
@@ -3514,7 +3677,8 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
                Advance();
                if (!Match(TokenType::SemiColon))
                {
-                    // TODO: Error
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("';' after the goto statement", Peek()), Peek().location);
                     return nullptr;
                }
 
@@ -3527,13 +3691,16 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
                if (Match(TokenType::SemiColon))
                     return std::unique_ptr<ReturnNode, ecpps::ast::ASTDeleter>(new (context)
                                                                                     ReturnNode(nullptr, source));
+               const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
                auto value = ParseExpression(context);
+               if (value == nullptr && this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      "Expected an expression after 'return'.", Peek().location);
                source.endPosition = Peek().location.endPosition;
                if (!Match(TokenType::SemiColon))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing semi-colon",
-                                                                                           source));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("';' after the return statement", Peek()), Peek().location);
                }
                return std::unique_ptr<ReturnNode, ecpps::ast::ASTDeleter>(new (context)
                                                                                ReturnNode(std::move(value), source));
@@ -3545,9 +3712,8 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
 
                if (!Match(TokenType::SemiColon))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing semi-colon",
-                                                                                           source));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("';' after the break statement", Peek()), Peek().location);
                }
                return std::unique_ptr<BreakNode, ecpps::ast::ASTDeleter>(new (context) BreakNode(source));
           }
@@ -3558,15 +3724,14 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
 
                if (!Match(TokenType::SemiColon))
                {
-                    this->_diagnostics.get().diagnosticsList.push_back(
-                         diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing semi-colon",
-                                                                                           source));
+                    ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                      ExpectedTokenMessage("';' after the continue statement", Peek()),
+                                      Peek().location);
                }
                return std::unique_ptr<ContinueNode, ecpps::ast::ASTDeleter>(new (context) ContinueNode(source));
           }
           if (std::get<InternedString>(Peek().value) == "if")
           {
-
                Advance();
                return ParseIfStatement(context);
           }
@@ -3600,14 +3765,14 @@ NodePointer ecpps::ast::AST::ParseIfStatement(ASTContext& context)
      if (!Match(TokenType::LeftParenthesis))
      {
           hadLeftParen = false;
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing left parenthesis", source));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("'(' after 'if'", Peek()),
+                            Peek().location);
      }
      auto condition = ParseCondition(context);
      if (!Match(TokenType::RightParenthesis))
      {
-          auto diagnostic =
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing right parenthesis", source);
+          auto diagnostic = std::make_unique<diagnostics::SyntaxError>(
+               ExpectedTokenMessage("')' after the if condition", Peek()), Peek().location);
           if (!hadLeftParen)
                diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
                     "hint", "The condition needs to be parenthesised", source));
@@ -3616,18 +3781,16 @@ NodePointer ecpps::ast::AST::ParseIfStatement(ASTContext& context)
      std::vector<NodePointer> body{};
      std::vector<NodePointer> elseBody{};
 
-     if (Match(TokenType::LeftBrace))
-          while (!Match(TokenType::RightBrace)) body.emplace_back(ParseStatement(context));
+     if (Match(TokenType::LeftBrace)) ParseBlockBody(context, body);
      else
-          body.emplace_back(ParseStatement(context));
+          ParseBodyOrStatement(context, body);
 
      if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "else")
      {
           Advance();
-          if (Match(TokenType::LeftBrace))
-               while (!Match(TokenType::RightBrace)) elseBody.emplace_back(ParseStatement(context));
+          if (Match(TokenType::LeftBrace)) ParseBlockBody(context, elseBody);
           else
-               elseBody.emplace_back(ParseStatement(context));
+               ParseBodyOrStatement(context, elseBody);
      }
 
      source.endPosition = Peek(-1).location.endPosition;
@@ -3642,14 +3805,14 @@ NodePointer ecpps::ast::AST::ParseWhileStatement(ASTContext& context)
      if (!Match(TokenType::LeftParenthesis))
      {
           hadLeftParen = false;
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing left parenthesis", source));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("'(' after 'while'", Peek()),
+                            Peek().location);
      }
      auto condition = ParseCondition(context);
      if (!Match(TokenType::RightParenthesis))
      {
-          auto diagnostic =
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing right parenthesis", source);
+          auto diagnostic = std::make_unique<diagnostics::SyntaxError>(
+               ExpectedTokenMessage("')' after the while condition", Peek()), Peek().location);
           if (!hadLeftParen)
                diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
                     "hint", "The condition needs to be parenthesised", source));
@@ -3657,10 +3820,9 @@ NodePointer ecpps::ast::AST::ParseWhileStatement(ASTContext& context)
      }
      std::vector<NodePointer> body{};
 
-     if (Match(TokenType::LeftBrace))
-          while (!Match(TokenType::RightBrace)) body.emplace_back(ParseStatement(context));
+     if (Match(TokenType::LeftBrace)) ParseBlockBody(context, body);
      else
-          body.emplace_back(ParseStatement(context));
+          ParseBodyOrStatement(context, body);
 
      source.endPosition = Peek(-1).location.endPosition;
      return std::unique_ptr<WhileStatementNode, ecpps::ast::ASTDeleter>(
@@ -3674,8 +3836,8 @@ NodePointer ecpps::ast::AST::ParseForStatement(ASTContext& context)
      if (!Match(TokenType::LeftParenthesis))
      {
           hadLeftParen = false;
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing left parenthesis", source));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("'(' after 'for'", Peek()),
+                            Peek().location);
      }
 
      auto init = ParseStatement(context);
@@ -3684,14 +3846,15 @@ NodePointer ecpps::ast::AST::ParseForStatement(ASTContext& context)
      {
           this->_diagnostics.get().diagnosticsList.push_back(
                diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                    "Missing semi-colon between the condition and the expression", source));
+                    ExpectedTokenMessage("';' between the for-loop condition and iteration expression", Peek()),
+                    Peek().location));
      }
      auto expression = Peek().type == TokenType::RightParenthesis ? nullptr : ParseExpression(context);
 
      if (!Match(TokenType::RightParenthesis))
      {
-          auto diagnostic =
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing right parenthesis", source);
+          auto diagnostic = std::make_unique<diagnostics::SyntaxError>(
+               ExpectedTokenMessage("')' after the for-loop clauses", Peek()), Peek().location);
           if (!hadLeftParen)
                diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
                     "hint", "The condition needs to be parenthesised", source));
@@ -3699,10 +3862,9 @@ NodePointer ecpps::ast::AST::ParseForStatement(ASTContext& context)
      }
      std::vector<NodePointer> body{};
 
-     if (Match(TokenType::LeftBrace))
-          while (!Match(TokenType::RightBrace)) body.emplace_back(ParseStatement(context));
+     if (Match(TokenType::LeftBrace)) ParseBlockBody(context, body);
      else
-          body.emplace_back(ParseStatement(context));
+          ParseBodyOrStatement(context, body);
 
      source.endPosition = Peek(-1).location.endPosition;
      return std::unique_ptr<ForStatementNode, ecpps::ast::ASTDeleter>(new (context) ForStatementNode(
@@ -3714,17 +3876,15 @@ NodePointer ecpps::ast::AST::ParseDoWhileStatement(ASTContext& context)
 
      std::vector<NodePointer> body{};
 
-     if (Match(TokenType::LeftBrace))
-          while (!Match(TokenType::RightBrace)) body.emplace_back(ParseStatement(context));
+     if (Match(TokenType::LeftBrace)) ParseBlockBody(context, body);
      else
-          body.emplace_back(ParseStatement(context));
+          ParseBodyOrStatement(context, body);
 
      if (Peek().type != TokenType::Keyword || Peek().AsKeyword() != "while")
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                    "ill-formed do/while, expected while(condition)", source));
-          return nullptr; // TODO: Maybe some error recovery?
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'while' after the do-statement body", Peek()), Peek().location);
+          return nullptr;
      }
      Advance();
 
@@ -3732,14 +3892,14 @@ NodePointer ecpps::ast::AST::ParseDoWhileStatement(ASTContext& context)
      if (!Match(TokenType::LeftParenthesis))
      {
           hadLeftParen = false;
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing left parenthesis", source));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("'(' after 'while'", Peek()),
+                            Peek().location);
      }
      auto condition = ParseCondition(context);
      if (!Match(TokenType::RightParenthesis))
      {
-          auto diagnostic =
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing right parenthesis", source);
+          auto diagnostic = std::make_unique<diagnostics::SyntaxError>(
+               ExpectedTokenMessage("')' after the do/while condition", Peek()), Peek().location);
           if (!hadLeftParen)
                diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
                     "hint", "The condition needs to be parenthesised", source));
@@ -3748,8 +3908,8 @@ NodePointer ecpps::ast::AST::ParseDoWhileStatement(ASTContext& context)
 
      if (!Match(TokenType::SemiColon))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build("Missing semi-colon", source));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("';' after the do/while statement", Peek()), Peek().location);
      }
 
      source.endPosition = Peek(-1).location.endPosition;
@@ -3766,14 +3926,14 @@ NodePointer ecpps::ast::AST::ParseExpressionStatement(ASTContext& context)
      if (expression == nullptr)
      {
           if (this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("Expected an expression", Peek().location));
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 ExpectedTokenMessage("an expression", Peek()), Peek().location);
           return nullptr;
      }
 
      if (!Match(TokenType::SemiColon))
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Expected ';'", Peek(-1).location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("';' after the expression statement", Peek()), Peek().location);
 
      return expression;
 }
@@ -3880,6 +4040,7 @@ void ecpps::ast::AST::ParseBlockBody(ASTContext& context, std::vector<NodePointe
      {
           const auto before = CurrentPosition();
           const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+          const auto start = Peek();
 
           auto statement = ParseStatement(context);
           if (statement != nullptr)
@@ -3888,13 +4049,18 @@ void ecpps::ast::AST::ParseBlockBody(ASTContext& context, std::vector<NodePointe
                continue;
           }
 
+          if (start.type != TokenType::SemiColon &&
+              this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("a statement", start),
+                                 start.location);
+
           if (CurrentPosition() == before || this->_diagnostics.get().diagnosticsList.size() > diagnosticsBefore)
                SynchroniseStatement();
      }
 
      if (!Match(TokenType::RightBrace))
           this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("Expected '}'", Peek().location));
+               std::make_unique<diagnostics::SyntaxError>("Expected '}' at the end of the block.", Peek().location));
 }
 
 void ecpps::ast::AST::ParseBodyOrStatement(ASTContext& context, std::vector<NodePointer>& body)
@@ -3904,7 +4070,21 @@ void ecpps::ast::AST::ParseBodyOrStatement(ASTContext& context, std::vector<Node
           ParseBlockBody(context, body);
           return;
      }
-     if (auto statement = ParseStatement(context); statement != nullptr) body.push_back(std::move(statement));
+     const auto start = Peek();
+     const auto before = CurrentPosition();
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+     auto statement = ParseStatement(context);
+     if (statement != nullptr)
+     {
+          body.push_back(std::move(statement));
+          return;
+     }
+
+     if (start.type != TokenType::SemiColon && this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList, ExpectedTokenMessage("a statement", start),
+                            start.location);
+     if (CurrentPosition() == before || this->_diagnostics.get().diagnosticsList.size() > diagnosticsBefore)
+          SynchroniseStatement();
 }
 
 NodePointer ecpps::ast::AST::ParseStaticAssertDeclaration(ASTContext& context)
@@ -3915,11 +4095,15 @@ NodePointer ecpps::ast::AST::ParseStaticAssertDeclaration(ASTContext& context)
 
      if (!Match(TokenType::LeftParenthesis))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("expected (", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'(' after 'static_assert'", Peek()), Peek().location);
           return nullptr;
      }
+     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto condition = ParseConditionalExpression(context);
+     if (condition == nullptr && this->_diagnostics.get().diagnosticsList.size() == diagnosticsBefore)
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            "Expected a constant expression in the static assertion.", Peek().location);
      NodePointer message = nullptr;
      if (Peek().type == TokenType::Operator && Peek().AsOperator() == ",")
      {
@@ -3932,20 +4116,20 @@ NodePointer ecpps::ast::AST::ParseStaticAssertDeclaration(ASTContext& context)
                Advance();
           }
           else
-               this->_diagnostics.get().diagnosticsList.push_back(
-                    std::make_unique<diagnostics::SyntaxError>("expected a string-lteral", Peek().location));
+               ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                                 ExpectedTokenMessage("a string literal after ','", Peek()), Peek().location);
      }
      if (!Match(TokenType::RightParenthesis))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(
-               std::make_unique<diagnostics::SyntaxError>("expected )", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("')' after the static assertion", Peek()), Peek().location);
           return nullptr;
      }
      source.endPosition = Peek().location.endPosition;
      if (!Match(TokenType::SemiColon))
      {
-          this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
-               "expected ';' after a static_assert-declaration", Peek().location));
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("';' after the static assertion", Peek()), Peek().location);
           return nullptr;
      }
      return std::unique_ptr<StaticAssertNode, ecpps::ast::ASTDeleter>(

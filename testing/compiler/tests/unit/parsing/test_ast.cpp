@@ -276,6 +276,49 @@ TEST_CASE("AST - New expressions preserve the allocated type and initialiser", "
      }
 }
 
+TEST_CASE("AST - Malformed chained assignment reports syntax errors", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = ecpps::Tokeniser::Tokenise(
+          preprocessor.Parse("int main() { int i = 0; int h = 0; h = = += +i; }", macros, ""), fixture.allocator);
+     const auto nodes = fixture.Parse(tokens);
+     CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("AST - Missing equality operand reports syntax errors", "[unit][parsing][ast]")
+{
+     Fixture fixture{};
+     std::vector<ecpps::MacroReplacement> macros;
+     ecpps::Preprocessor preprocessor{fixture.allocator};
+     const auto tokens = ecpps::Tokeniser::Tokenise(
+          preprocessor.Parse("int main() { char c1 = 1; char c2 = 1; c1 == = c2; }", macros, ""), fixture.allocator);
+     const auto nodes = fixture.Parse(tokens);
+     REQUIRE_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "Expected a primary expression, but found '='.");
+}
+
+TEST_CASE("AST - Failed grammar productions report syntax errors", "[unit][parsing][ast]")
+{
+     const std::vector<std::string> sources{
+          "namespace Name = ;",         "int main() { int value = 1 + ; }",
+          "int main() { function(1; }", "int main() { int value = (1; }",
+          "int main() { goto ; }",
+     };
+
+     for (const auto& source : sources)
+     {
+          Fixture fixture{};
+          std::vector<ecpps::MacroReplacement> macros;
+          ecpps::Preprocessor preprocessor{fixture.allocator};
+          const auto tokens = ecpps::Tokeniser::Tokenise(preprocessor.Parse(source, macros, ""), fixture.allocator);
+          static_cast<void>(fixture.Parse(tokens));
+          INFO(source);
+          CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
+     }
+}
+
 TEST_CASE("AST - Operator function ids map to their operators", "[unit][parsing][ast]")
 {
      const std::vector<std::pair<std::string, ecpps::ast::Operator>> operators{
@@ -929,7 +972,8 @@ TEST_CASE("AST - Class base clauses are rejected on declarations", "[unit][parsi
 
      CHECK(nodes.size() == 2);
      REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
-     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() == "base classes can only appear on definitions");
+     CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
+           "Base classes are only allowed on class definitions.");
 }
 
 TEST_CASE("AST - Malformed declarations identify the expected syntax", "[unit][parsing][ast]")
@@ -991,7 +1035,7 @@ TEST_CASE("AST - typename base specifiers diagnose and reach following declarati
 
      REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
      CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
-           "expected a valid class-or-decltype in base-specifier");
+           "Expected a class-or-decltype in the base-specifier.");
      REQUIRE(nodes.size() == 4);
      const auto* derived = dynamic_cast<const ecpps::ast::ClassDefNode*>(nodes[2].get());
      REQUIRE(derived != nullptr);
@@ -1011,7 +1055,7 @@ TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast]
 
           REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
           CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
-                "cannot set more than 1 access specifier per base");
+                "A base-specifier cannot have more than one access specifier.");
      }
 
      SECTION("Two virtual specifiers")
@@ -1024,7 +1068,7 @@ TEST_CASE("AST - Class base specifiers reject duplicates", "[unit][parsing][ast]
 
           REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
           CHECK(fixture.diagnostics.diagnosticsList.front()->Message() ==
-                "virtual can appear only once in a base-specifier");
+                "The 'virtual' specifier can appear only once in a base-specifier.");
      }
 }
 
