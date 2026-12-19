@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -40,6 +41,70 @@
 using IRNodePointer = ecpps::ir::NodePointer;
 using ASTNodePointer = ecpps::ast::NodePointer;
 using ecpps::Expression;
+
+namespace
+{
+     [[nodiscard]] bool HasInternalLinkageNamespace(const ecpps::ir::Context& context)
+     {
+          return std::ranges::any_of(
+               context.contextSequence,
+               [](const auto& scopeContext)
+               {
+                    const auto* scope = dynamic_cast<const ecpps::ir::NamespaceScope*>(&scopeContext->GetScope());
+                    return scope != nullptr && !scope->Name().has_value() && scope->parentScope != nullptr;
+               });
+     }
+
+     void RemoveUnreachableInternalFunctions(std::vector<ecpps::ir::NodePointer>& nodes)
+     {
+          using namespace ecpps::ir;
+
+          std::unordered_map<const FunctionScope*, std::vector<const FunctionScope*>> calls{};
+          std::vector<const FunctionScope*> pending{};
+          pending.reserve(nodes.size());
+          calls.reserve(nodes.size());
+          for (const auto& node : nodes)
+          {
+               const auto* procedure = dynamic_cast<const ProcedureNode*>(node.get());
+               if (procedure == nullptr) continue;
+
+               const auto* scope = procedure->Scope();
+               if (scope->linkage != ecpps::abi::Linkage::Internal || scope->isDllImportExport ||
+                   scope->Name() == "main")
+                    pending.push_back(scope);
+
+               for (const auto& bodyNode : procedure->Body())
+               {
+                    if (const auto* call = dynamic_cast<const SSACallNode*>(bodyNode.get());
+                        call != nullptr && !call->IsIndirect())
+                         calls[scope].push_back(&call->Function());
+                    else if (const auto* address = dynamic_cast<const SSAFunctionAddressNode*>(bodyNode.get()))
+                         calls[scope].push_back(address->Function().get());
+               }
+          }
+
+          std::unordered_set<const FunctionScope*> reachable{};
+          reachable.reserve(nodes.size());
+          while (!pending.empty())
+          {
+               const auto* function = pending.back();
+               pending.pop_back();
+               if (!reachable.insert(function).second) continue;
+
+               const auto references = calls.find(function);
+               if (references != calls.end())
+                    pending.insert(pending.end(), references->second.begin(), references->second.end());
+          }
+
+          std::erase_if(nodes,
+                        [&reachable](const NodePointer& node)
+                        {
+                             const auto* procedure = dynamic_cast<const ProcedureNode*>(node.get());
+                             return procedure != nullptr && procedure->Linkage() == ecpps::abi::Linkage::Internal &&
+                                    !reachable.contains(procedure->Scope());
+                        });
+     }
+} // namespace
 
 [[nodiscard]] static bool CanReachFunctionEnd(const std::vector<IRNodePointer>& body)
 {
@@ -301,6 +366,7 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
      ir._built.insert(ir._built.end(), std::make_move_iterator(instantiated.begin()),
                       std::make_move_iterator(instantiated.end()));
      instantiated.clear();
+     RemoveUnreachableInternalFunctions(ir._built);
      ir.GetContext().contextSequence.pop_back();
      return std::move(ir._built);
 }
@@ -583,13 +649,16 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      }
 
      abi::Linkage linkage = abi::Linkage::External;
+     const bool hasInternalLinkage = (signature.storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
+                                     HasInternalLinkageNamespace(this->GetContext());
+     if (hasInternalLinkage) linkage = abi::Linkage::Internal;
      if (signature.externOptional.has_value())
      {
           const std::string_view languageLinkage =
                signature.externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
           if (languageLinkage == "C")
           {
-               linkage = abi::Linkage::CLinkage;
+               if (!hasInternalLinkage) linkage = abi::Linkage::CLinkage;
           }
           else if (languageLinkage != "C++")
           {
@@ -597,10 +666,6 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
                                            "Invalid language linkage specification", source));
           }
-     }
-     else if (signature.isInline || signature.constexprSpecifier != ast::ConstantExpressionSpecifier::None)
-     {
-          linkage = ecpps::abi::Linkage::Internal;
      }
      // TODO: Error on conflicting linkage specification
 
@@ -1100,6 +1165,9 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           return;
      }
      abi::Linkage linkage = abi::Linkage::External;
+     const bool hasInternalLinkage = (node.Signature().storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
+                                     HasInternalLinkageNamespace(this->GetContext());
+     if (hasInternalLinkage) linkage = abi::Linkage::Internal;
 
      if ((returnType != nullptr && !typeSystem::g_void->CommonWith(returnType)) &&
          (!RequireComplete(returnType, node.Source(), "a function return type")))
@@ -1112,7 +1180,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                node.Signature().externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
           if (languageLinkage == "C")
           {
-               linkage = abi::Linkage::CLinkage;
+               if (!hasInternalLinkage) linkage = abi::Linkage::CLinkage;
           }
           else if (languageLinkage != "C++")
           {
@@ -1120,11 +1188,6 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
                                            "Invalid language linkage specification", node.Source()));
           }
-     }
-     else if (node.Signature().isInline ||
-              node.Signature().constexprSpecifier != ast::ConstantExpressionSpecifier::None)
-     {
-          linkage = abi::Linkage::Internal;
      }
      // TODO: Error on conflicting linkage specification
 
