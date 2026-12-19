@@ -684,6 +684,7 @@ namespace ecpps::abi::encoders::x8664
           std::size_t _outgoingReserve{};
           std::size_t _stackFrameSize{};
           std::unordered_set<std::size_t> _evicted{};
+          std::unordered_set<std::size_t> _addressTaken{};
           std::unordered_map<std::size_t, std::vector<std::size_t>> _useSites{};
           std::vector<ir::abstract::Instruction> _pendingSpills{};
           std::unordered_set<std::size_t> _evictable{};

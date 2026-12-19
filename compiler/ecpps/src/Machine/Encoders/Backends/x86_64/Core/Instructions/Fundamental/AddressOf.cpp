@@ -49,7 +49,7 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      const auto virtualSource = std::get<0>(addressValue.parameters);
 
      const auto slot = this->EnsureStackSlot(virtualSource);
-     if (!this->_evicted.contains(virtualSource.index))
+     if (!this->_addressTaken.contains(virtualSource.index))
      {
           if (this->GetVRM().IsMaterialised(virtualSource))
           {
@@ -69,8 +69,7 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
                this->_registerAllocator.Free(virtualSource);
                this->GetVRM().ClearMaterialisation(virtualSource);
           }
-          this->GetVRM().Describe(virtualSource, this->GetVRM().GetWidth(virtualSource),
-                                  ir::abstract::AllocationClass::ColdAllocation);
+          this->_addressTaken.insert(virtualSource.index);
           this->_evicted.insert(virtualSource.index);
      }
      std::ignore = this->ConsumeUse(virtualSource);
