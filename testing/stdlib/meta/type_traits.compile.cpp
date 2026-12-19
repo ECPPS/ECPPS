@@ -1,4 +1,4 @@
-#include "stdlib/include/type_traits"
+#include <type_traits>
 
 static_assert(__is_same(std::remove_reference_t<int>, int));
 static_assert(__is_same(std::remove_reference_t<int&>, int));
