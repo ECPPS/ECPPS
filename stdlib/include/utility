@@ -4,6 +4,11 @@
 
 namespace std
 {
+     namespace __detail
+     {
+          template <typename> inline constexpr bool __always_false_v = false;
+     } // namespace __detail
+
      template <typename _T> constexpr const _T& as_const(_T& __t) noexcept
      {
           return __t;
@@ -19,6 +24,7 @@ namespace std
      }
      template <typename _T> constexpr _T&& forward(remove_reference_t<_T>&& __t) // NOLINT
      {
+          static_assert(!is_lvalue_reference_v<_T>, "cannot forward an rvalue as an lvalue");
           return static_cast<_T&&>(__t);
      }
      template <typename _T, typename _U> constexpr _T exchange(_T& __object, _U&& __newValue) noexcept
@@ -30,7 +36,7 @@ namespace std
      template <typename _T>
      add_rvalue_reference_t<_T> declval() noexcept
      {
-          static_assert(sizeof(_T*) == 0, "declval not allowed in an evaluated context");
+          static_assert(__detail::__always_false_v<_T>, "declval not allowed in an evaluated context");
      }
 
 } // namespace std
