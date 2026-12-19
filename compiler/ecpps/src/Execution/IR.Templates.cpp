@@ -18,6 +18,7 @@
 #include "Parsing/ASTs/Type.h"
 #include "Parsing/Tokeniser.h"
 #include "Shared/RangeCompat.h"
+#include "TemplateChecker.h"
 #include "TypeSystem/ClassType.h"
 #include "TypeSystem/CompoundTypes.h"
 #include "TypeSystem/TemplateInfo.h"
@@ -130,10 +131,14 @@ namespace ecpps::ir
           }
           return selected;
      }
+
 } // namespace ecpps::ir
 
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
 {
+     if (dynamic_cast<const ClassContext*>(GetContext().contextSequence.back().get()) == nullptr)
+          TemplateChecker::Check(GetContext(), node);
+
      if (node.IsExplicitSpecialisation() || dynamic_cast<const ast::PartialSpecialisationNode*>(&node) ||
          dynamic_cast<const ast::TemplateNode*>(node.Declaration().get()))
      {
@@ -214,18 +219,16 @@ std::string_view ecpps::ir::Context::TemplateName(const ecpps::ast::Node* declar
           name = prototype->Signature().name.get();
      else if (const auto* definition = dynamic_cast<const FunctionDefinitionNode*>(declaration))
           name = definition->Signature().name.get();
-     else if (const auto* classType = dynamic_cast<const ClassType*>(declaration))
-          return classType->Value().View();
      else if (const auto* member = dynamic_cast<const MemberDeclarationNode*>(declaration))
      {
           if (member->Declarators().empty()) return TemplateName(member->Specifiers().definingTypeSpecifier.get());
           if (member->Declarators().size() == 1) name = member->Declarators().front().declaredIdExpression.get();
      }
-     else if (const auto* alias = dynamic_cast<const TypeAliasNode*>(declaration))
-          name = alias->AliasName().get();
      else if (const auto* variable = dynamic_cast<const VariableDeclarationNode*>(declaration);
               variable != nullptr && variable->Declarators().size() == 1)
           name = variable->Declarators().front().name.get();
+     else
+          return TypeTemplateName(declaration);
 
      const auto* identifier = dynamic_cast<const IdentifierNode*>(name);
      return identifier != nullptr ? identifier->Value().View() : std::string_view{};
@@ -583,17 +586,7 @@ ecpps::ir::Context::Instantiation ecpps::ir::Context::FindAndInstantiate(const a
      for (const auto& info : GetTypeContext().Templates())
      {
           if (info.syntax == nullptr || TemplateName(info.syntax->Declaration().get()) != node.Value().View()) continue;
-          const auto definition = templateTable->definitionScopes.find(info.id);
-          if (definition == templateTable->definitionScopes.end() || definition->second.empty()) continue;
-          const auto* scope = &definition->second.back()->GetScope();
-          if (lookupScope != nullptr
-                   ? scope != lookupScope
-                   : scope != globalScope.get() && !std::ranges::any_of(contextSequence,
-                                                                        [scope](const auto& context)
-                                                                        {
-                                                                             return &context->GetScope() == scope;
-                                                                        }))
-               continue;
+          if (!IsVisibleTemplate(*this, info.id, lookupScope)) continue;
           foundName = true;
 
           // TODO: default values

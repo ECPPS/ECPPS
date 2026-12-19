@@ -615,9 +615,9 @@ namespace ecpps::ir
                          }
                          node = type->get();
                     }
-                    if (const auto* cls = dynamic_cast<const ast::ClassType*>(node))
+                    if (const auto* classType = dynamic_cast<const ast::ClassType*>(node))
                     {
-                         name = cls->DeclaredId().get();
+                         name = classType->DeclaredId().get();
                          definition = dynamic_cast<const ast::ClassDefNode*>(node) != nullptr;
                     }
                     else if (const auto* var = dynamic_cast<const ast::VariableDeclarationNode*>(node);

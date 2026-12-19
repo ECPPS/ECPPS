@@ -4,6 +4,7 @@
 #include <Machine/Encoders/API/Target.h>
 #include <Machine/Encoders/Backends/x86_64/Core/encoder.h>
 #include <Parsing/Preprocessor.h>
+#include <TypeSystem/UnresolvedType.h>
 #include <catch_amalgamated.hpp>
 #include <algorithm>
 #include <array>
@@ -310,6 +311,132 @@ TEST_CASE("IR - Unknown types in function signatures are diagnosed", "[unit][ir]
      CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'aaasize_t'"));
      CHECK(FindProcedure(nodes, "test") == nullptr);
      CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
+TEST_CASE("IR - Unresolved types preserve parameter identity without a layout", "[unit][ir][templates]")
+{
+     const ecpps::typeSystem::UnresolvedType type{"T"};
+     CHECK_FALSE(type.IsComplete());
+     const ecpps::typeSystem::UnresolvedType other{"T"};
+     CHECK_FALSE(type.CompareTo(&other).IsValid());
+     CHECK(type.CompareTo(&type).SameAs());
+     CHECK_FALSE(type.CompareTo(ecpps::typeSystem::g_int.get()).IsValid());
+     CHECK(type.CommonWith(ecpps::typeSystem::g_int.get()) == nullptr);
+}
+
+TEST_CASE("IR - Unused templates check concrete operands inside dependent expressions", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     const auto* source = GENERATE(
+          "template<class T> T test(T x) { return x + *42; }", "template<class T> void test(T x) { consume(x, *42); }",
+          "template<class T> void test(T x) { x.meow(*42); }", "template<class T> void test(T x) { x[*42]; }",
+          "template<class T> void test(T x) { if (*42) x(); }",
+          "template<class T> T test() { return static_cast<T>(*42); }", "template<class T> void test() { T x = *42; }",
+          "template<class T> struct A { int test(int n) { return *n; } };",
+          "struct A { template<class T> int test() { return *n; } int n; };", "template<class T> int value = *42;",
+          "template<class T> void test(int n = *42);", "template<class T> void test() { while (true) { *42; } }");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, std::string{source} + " int main() {}");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 1);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Cannot perform this unary operation"));
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+     CHECK(FindProcedure(nodes, "test") == nullptr);
+     CHECK(fixture.context.templateTable->specialisations.empty());
+}
+
+TEST_CASE("IR - Template expression checks distinguish concrete and dependent types", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const ScopedNullPointerAbi abi{};
+     SECTION("known return conversion")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "template<class T> int* test(int x) { return x; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "Cannot convert from"));
+     }
+     SECTION("known pointer shape")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "template<class T> int test(T* x) { return x.meow; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "Member access on a pointer"));
+     }
+     SECTION("concrete delete")
+     {
+          const auto nodes = ParseTemplateSource(fixture, "template<class T> void test() { delete 42; }");
+          CHECK(HasTypeErrorContaining(fixture.diagnostics, "A delete-expression requires a pointer"));
+     }
+     SECTION("ordinary and dependent operations can coexist")
+     {
+          const auto nodes = ParseTemplateSource(fixture, R"(
+               int read(int);
+               template<class T> int test(T* x, T& y, int n) {
+                    int local = read(n);
+                    consume(y, local);
+                    x->meow(local);
+                    return (*x).meow + y[local];
+               }
+          )");
+          for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+          REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+          CHECK(FindProcedure(nodes, "test") == nullptr);
+          CHECK(fixture.context.templateTable->specialisations.empty());
+     }
+}
+
+TEST_CASE("IR - Template declarations check non-dependent types before instantiation", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto* source = GENERATE(
+          "template<class T> neufbeyfef test(T);", "template<class T> neufbeyfef* test(T) {}",
+          "template<class T> T test(neufbeyfef&);", "template<class T> using Result = neufbeyfef;",
+          "template<class T> neufbeyfef value;", "template<class T> neufbeyfef<T> test();",
+          "template<class T> void test() { neufbeyfef local; }",
+          "namespace ns {} template<class T> ns::neufbeyfef test(T);",
+          "template<class T> struct A; template<class T> A<neufbeyfef> test(T);",
+          "template<class T> struct A { neufbeyfef field; };", "template<class T> struct A { T test(neufbeyfef); };",
+          "template<class T> struct A { template<class U> neufbeyfef test(U); };",
+          "template<class T> struct A; template<class T> struct A<T*> { neufbeyfef test(); };",
+          "template<class T> struct A; template<> struct A<char> { neufbeyfef meow() {} };");
+     CAPTURE(source);
+     const auto nodes = ParseTemplateSource(fixture, std::string{source} + " int main() {}");
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'neufbeyfef'"));
+     CHECK(FindProcedure(nodes, "main") != nullptr);
+}
+
+TEST_CASE("IR - Explicit specialisations diagnose every unknown member result type", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class Char> struct traits;
+          template<> struct traits<char> {
+               using char_type = char;
+               static constexpr size_ta length(const char_type* s);
+               neufbeyfef meow() {}
+          };
+     )");
+     REQUIRE(fixture.diagnostics.diagnosticsList.size() == 2);
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'size_ta'"));
+     CHECK(HasTypeErrorContaining(fixture.diagnostics, "Unknown type name 'neufbeyfef'"));
+}
+
+TEST_CASE("IR - Initial template checks preserve dependent names and class aliases", "[unit][ir][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> struct A {
+               using result = T;
+               result get(T* value);
+               A* self();
+               template<class U> U convert(T value);
+          };
+          template<int N> struct Count {};
+          template<int N> Count<N> count();
+          template<class T> using Result = typename T::type;
+          template<class T> T& get(T& value);
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     CHECK(fixture.context.templateTable->specialisations.empty());
 }
 
 TEST_CASE("IR - Delete rejects a non-pointer operand", "[unit][ir][operators]")
@@ -1925,6 +2052,8 @@ TEST_CASE("IR - Function pointer data members support qualified template address
           int main() { cat c{}; lifeform_ref c_ref{c}; return c_ref.chromosomes(); }
      )");
 
+     for (const auto& error : fixture.diagnostics.diagnosticsList)
+          UNSCOPED_INFO(error->Source().line << " " << error->Message());
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
 }
 
