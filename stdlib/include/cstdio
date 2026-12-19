@@ -1,12 +1,62 @@
 #pragma once
 
-extern "C" int putchar(int __character);
-extern "C" int getchar();
-extern "C" int puts(const char* __buffer);
+#include <stdio.h>
 
 namespace std
 {
+     using ::FILE;
+     using ::fpos_t;
+     using ::size_t;
+
+     using ::fclose;
+     using ::fflush;
+     using ::fopen;
+     using ::freopen;
+     using ::setbuf;
+     using ::setvbuf;
+
+     using ::fread;
+     using ::fwrite;
+
+     using ::fgetc;
+     using ::fgets;
+     using ::fputc;
+     using ::fputs;
+     using ::getc;
      using ::getchar;
+     using ::putc;
      using ::putchar;
      using ::puts;
+     using ::ungetc;
+
+     using ::fprintf;
+     using ::fscanf;
+     using ::printf;
+     using ::scanf;
+     using ::snprintf;
+     using ::sprintf;
+     using ::sscanf;
+     using ::vfprintf;
+     using ::vfscanf;
+     using ::vprintf;
+     using ::vscanf;
+     using ::vsnprintf;
+     using ::vsprintf;
+     using ::vsscanf;
+
+     using ::fgetpos;
+     using ::fseek;
+     using ::fsetpos;
+     using ::ftell;
+     using ::rewind;
+
+     using ::clearerr;
+     using ::feof;
+     using ::ferror;
+     using ::perror;
+
+     using ::remove;
+     using ::rename;
+     using ::tmpfile;
+     using ::tmpnam;
 } // namespace std
