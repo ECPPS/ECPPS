@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 
 using namespace irTestHelpers;
@@ -95,6 +96,216 @@ TEST_CASE("IR - Unreachable node emits x86-64 UD2", "[unit][ir][codegen]")
      REQUIRE((bytes.size() == 2));
      CHECK((bytes[0] == std::byte{0x0f}));
      CHECK((bytes[1] == std::byte{0x0b}));
+}
+
+TEST_CASE("Codegen - Taking a scalar allocation address spills its current value", "[unit][ir][codegen][regression]")
+{
+     using namespace ecpps::ir::abstract;
+     using ecpps::abi::encoders::x8664::X8664InstructionName;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Allocation);
+     target.registerMap->Describe(VirtualRegister{1}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{2}, 32, AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{0}, VirtualRegister{12}}},
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{1}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{2}, VirtualRegister{13}}},
+          {.type = VirtualInstructionType::IndirectStore, .operands = {VirtualRegister{1}, VirtualRegister{2}}},
+     });
+
+     const auto address = std::ranges::find_if(encoded,
+                                               [](const auto& instruction)
+                                               {
+                                                    return instruction.opcode == X8664InstructionName::Lea;
+                                               });
+     REQUIRE(address != encoded.end());
+     REQUIRE(address != encoded.begin());
+     CHECK(std::prev(address)->opcode == X8664InstructionName::Mov);
+}
+
+TEST_CASE("Codegen - Addressing an uninitialised allocation does not materialise an unknown value",
+          "[unit][ir][codegen][regression]")
+{
+     using namespace ecpps::ir::abstract;
+     using ecpps::abi::encoders::x8664::X8664InstructionName;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Allocation);
+     target.registerMap->Describe(VirtualRegister{1}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{2}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{3}, 32, AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{1}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{2}, VirtualRegister{13}}},
+          {.type = VirtualInstructionType::IndirectStore, .operands = {VirtualRegister{1}, VirtualRegister{2}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{0}, VirtualRegister{17}}},
+          {.type = VirtualInstructionType::Indirection, .operands = {VirtualRegister{3}, VirtualRegister{1}}},
+          {.type = VirtualInstructionType::Return, .operands = {VirtualRegister{3}}},
+     });
+
+     const auto address = std::ranges::find_if(encoded,
+                                               [](const auto& instruction)
+                                               {
+                                                    return instruction.opcode == X8664InstructionName::Lea;
+                                               });
+     REQUIRE(address != encoded.end());
+     CHECK(std::ranges::none_of(encoded.begin(), address,
+                                [&encoder](const auto& instruction)
+                                {
+                                     return encoder.Stringify(instruction).find("[locals +") != std::string::npos;
+                                }));
+     CHECK(std::ranges::any_of(encoded,
+                               [&encoder](const auto& instruction)
+                               {
+                                    return encoder.Stringify(instruction).find("MOV.32 [locals +") != std::string::npos;
+                               }));
+}
+
+TEST_CASE("Codegen - Readdressing a mutated allocation does not restore its old value",
+          "[unit][ir][codegen][regression]")
+{
+     using namespace ecpps::ir::abstract;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Allocation);
+     target.registerMap->Describe(VirtualRegister{1}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{2}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{3}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{4}, 32, AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{0}, VirtualRegister{12}}},
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{1}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{3}, VirtualRegister{13}}},
+          {.type = VirtualInstructionType::IndirectStore, .operands = {VirtualRegister{1}, VirtualRegister{3}}},
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{2}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::Indirection, .operands = {VirtualRegister{4}, VirtualRegister{2}}},
+     });
+     const auto stackWrites = std::ranges::count_if(
+          encoded,
+          [&encoder](const auto& instruction)
+          {
+               return encoder.Stringify(instruction).find("MOV.32 [locals +") != std::string::npos;
+          });
+     CHECK(stackWrites == 1);
+}
+
+TEST_CASE("Codegen - Address-taking spills copied scalar values", "[unit][ir][codegen][regression]")
+{
+     using namespace ecpps::ir::abstract;
+     using ecpps::abi::encoders::x8664::X8664InstructionName;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Allocation);
+     target.registerMap->Describe(VirtualRegister{1}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{2}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{3}, 32, AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{1}, VirtualRegister{12}}},
+          {.type = VirtualInstructionType::Copy, .operands = {VirtualRegister{0}, VirtualRegister{1}}},
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{2}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{3}, VirtualRegister{13}}},
+          {.type = VirtualInstructionType::IndirectStore, .operands = {VirtualRegister{2}, VirtualRegister{3}}},
+     });
+
+     const auto address = std::ranges::find_if(encoded,
+                                               [](const auto& instruction)
+                                               {
+                                                    return instruction.opcode == X8664InstructionName::Lea;
+                                               });
+     REQUIRE(address != encoded.end());
+     REQUIRE(address != encoded.begin());
+     CHECK(std::prev(address)->opcode == X8664InstructionName::Mov);
+}
+
+TEST_CASE("Codegen - Direct reads after indirect stores reload address-taken allocations",
+          "[unit][ir][codegen][regression]")
+{
+     using namespace ecpps::ir::abstract;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Allocation);
+     target.registerMap->Describe(VirtualRegister{1}, 64, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{2}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{3}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{4}, 32, AllocationClass::Temporary);
+     target.registerMap->Describe(VirtualRegister{5}, 32, AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{0}, VirtualRegister{12}}},
+          {.type = VirtualInstructionType::AddressOf, .operands = {VirtualRegister{1}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::Copy, .operands = {VirtualRegister{2}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{3}, VirtualRegister{1}}},
+          {
+               .type = VirtualInstructionType::Add,
+               .operands =
+                    {
+                         VirtualRegister{4},
+                         VirtualRegister{2},
+                         VirtualRegister{3},
+                    },
+          },
+          {.type = VirtualInstructionType::IndirectStore, .operands = {VirtualRegister{1}, VirtualRegister{4}}},
+          {.type = VirtualInstructionType::Copy, .operands = {VirtualRegister{5}, VirtualRegister{0}}},
+          {.type = VirtualInstructionType::Return, .operands = {VirtualRegister{5}}},
+     });
+
+     const auto stackLoads = std::ranges::count_if(
+          encoded,
+          [&encoder](const auto& instruction)
+          {
+               const auto text = encoder.Stringify(instruction);
+               return instruction.opcode == ecpps::abi::encoders::x8664::X8664InstructionName::Mov &&
+                      text.find(", [locals +") != std::string::npos;
+          });
+     CHECK(stackLoads == 1);
+}
+
+TEST_CASE("Codegen - Aggressive encoding can keep cold allocations in registers", "[unit][ir][codegen]")
+{
+     using namespace ecpps::ir::abstract;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<ecpps::abi::encoders::x8664::LinuxPlatform>(nullptr);
+     target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::ColdAllocation);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{
+          target, ecpps::abi::encoders::x8664::EncodingSpillage::Aggressive};
+
+     const auto encoded = encoder.Encode({
+          {.type = VirtualInstructionType::CopyInteger, .operands = {VirtualRegister{0}, VirtualRegister{42}}},
+          {.type = VirtualInstructionType::Return, .operands = {VirtualRegister{0}}},
+     });
+
+     CHECK(std::ranges::none_of(encoded,
+                                [&encoder](const auto& instruction)
+                                {
+                                     return encoder.Stringify(instruction).find("[locals +") != std::string::npos;
+                                }));
 }
 
 TEST_CASE("IR - Boolean immediates and stores stringify as boolean values", "[unit][ir][bool]")
