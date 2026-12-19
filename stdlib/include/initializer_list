@@ -1,0 +1,57 @@
+#pragma once
+
+#include <cstddef>
+
+namespace std
+{
+     template <typename _E> class initializer_list
+     {
+     public:
+          using value_type = _E;
+          using reference = const _E&;
+          using const_reference = const _E&;
+          using size_type = size_t;
+          using iterator = const _E*;
+          using const_iterator = const _E*;
+
+     private:
+          iterator _M_array; //NOLINT
+          size_type _M_len; //NOLINT
+
+          constexpr initializer_list(const_iterator __a, size_type __l) noexcept
+               : _M_array(__a), _M_len(__l)
+          {
+          }
+
+     public:
+          constexpr initializer_list() noexcept
+               : _M_array(nullptr), _M_len(0)
+          {
+          }
+
+          constexpr size_type size() const noexcept //NOLINT
+          {
+               return _M_len;
+          }
+
+          constexpr const_iterator begin() const noexcept
+          {
+               return _M_array;
+          }
+
+          constexpr const_iterator end() const noexcept
+          {
+               return begin() + size();
+          }
+     };
+
+     template <typename _Tp> constexpr const _Tp* begin(initializer_list<_Tp> __ils) noexcept
+     {
+          return __ils.begin();
+     }
+
+     template <typename _Tp> constexpr const _Tp* end(initializer_list<_Tp> __ils) noexcept
+     {
+          return __ils.end();
+     }
+} // namespace std
