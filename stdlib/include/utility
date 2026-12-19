@@ -2,41 +2,44 @@
 
 #include <type_traits>
 
-namespace std
-{
-     namespace __detail
-     {
-          template <typename> inline constexpr bool __always_false_v = false;
-     } // namespace __detail
+namespace std {
+    namespace __detail {
+#ifdef __clang__
+        template <typename>
+        inline constexpr bool __always_false_v = false;
+#endif
+    } // namespace __detail
 
-     template <typename _T> constexpr const _T& as_const(_T& __t) noexcept
-     {
-          return __t;
-     }
-     template <typename _T> constexpr const _T& as_const(const _T&&) = delete;
-     template <typename _T> constexpr remove_reference_t<_T>&& move(_T&& __t) // NOLINT
-     {
-          return static_cast<remove_reference_t<_T>&&>(__t);
-     }
-     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>& __t)
-     {
-          return static_cast<_T&&>(__t);
-     }
-     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>&& __t) // NOLINT
-     {
-          static_assert(!is_lvalue_reference_v<_T>, "cannot forward an rvalue as an lvalue");
-          return static_cast<_T&&>(__t);
-     }
-     template <typename _T, typename _U> constexpr _T exchange(_T& __object, _U&& __newValue) noexcept
-     {
-          _T __oldValue = std::move(__object);
-          __object = std::forward<_U>(__newValue);
-          return __oldValue;
-     }
-     template <typename _T>
-     add_rvalue_reference_t<_T> declval() noexcept
-     {
-          static_assert(__detail::__always_false_v<_T>, "declval not allowed in an evaluated context");
-     }
+    template <typename _T>
+    constexpr const _T &as_const(_T &__t) noexcept {
+        return __t;
+    }
+    template <typename _T>
+    constexpr const _T &as_const(const _T &&) = delete;
+    template <typename _T>
+    constexpr remove_reference_t<_T> &&move(_T &&__t) // NOLINT
+    {
+        return static_cast<remove_reference_t<_T> &&>(__t);
+    }
+    template <typename _T>
+    constexpr _T &&forward(remove_reference_t<_T> &__t) {
+        return static_cast<_T &&>(__t);
+    }
+    template <typename _T>
+    constexpr _T &&forward(remove_reference_t<_T> &&__t) // NOLINT
+    {
+#ifdef
+        static_assert(!is_lvalue_reference_v<_T>, "cannot forward an rvalue as an lvalue");
+#endif
+        return static_cast<_T &&>(__t);
+    }
+    template <typename _T, typename _U>
+    constexpr _T exchange(_T &__object, _U &&__newValue) noexcept {
+        _T __oldValue = std::move(__object);
+        __object = std::forward<_U>(__newValue);
+        return __oldValue;
+    }
+    template <typename _T>
+    add_rvalue_reference_t<_T> declval() noexcept;
 
 } // namespace std

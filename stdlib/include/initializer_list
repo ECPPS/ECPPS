@@ -4,39 +4,39 @@
 
 namespace std
 {
-     template <typename _E> class initializer_list
+     template <typename _T> class initializer_list
      {
      public:
-          using value_type = _E;
-          using reference = const _E&;
-          using const_reference = const _E&;
+          using value_type = _T;
+          using reference = const _T&;
+          using const_reference = const _T&;
           using size_type = size_t;
-          using iterator = const _E*;
-          using const_iterator = const _E*;
+          using iterator = const _T*;
+          using const_iterator = const _T*;
 
      private:
-          iterator _M_array; //NOLINT
-          size_type _M_len; //NOLINT
+          iterator __M_array;
+          size_type __M_len;
 
           constexpr initializer_list(const_iterator __a, size_type __l) noexcept
-               : _M_array(__a), _M_len(__l)
+               : __M_array(__a), __M_len(__l)
           {
           }
 
      public:
           constexpr initializer_list() noexcept
-               : _M_array(nullptr), _M_len(0)
+               : __M_array(nullptr), __M_len(0)
           {
           }
 
           constexpr size_type size() const noexcept //NOLINT
           {
-               return _M_len;
+               return __M_len;
           }
 
           constexpr const_iterator begin() const noexcept
           {
-               return _M_array;
+               return __M_array;
           }
 
           constexpr const_iterator end() const noexcept

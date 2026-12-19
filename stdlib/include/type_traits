@@ -227,6 +227,7 @@ namespace std
      template <bool _B, typename _T, typename _F>
      using conditional_t = conditional<_B, _T, _F>::type;
 
+#ifdef __cpp_variadic_templates
      template <typename...> struct conjunction : true_type
      {
      };
@@ -265,7 +266,7 @@ namespace std
 
      template <typename _T>
      inline constexpr bool negation_v = negation<_T>::value;
-
+#endif
 
      template <typename _T> struct is_void : is_same<remove_cv_t<_T>, void>
      {
@@ -273,14 +274,14 @@ namespace std
 
      template <typename _T>
      inline constexpr bool is_void_v = is_void<_T>::value;
-
+#ifdef __clang__
      template <typename _T> struct is_null_pointer : is_same<remove_cv_t<_T>, decltype(nullptr)>
      {
      };
 
      template <typename _T>
      inline constexpr bool is_null_pointer_v = is_null_pointer<_T>::value;
-
+#endif
      namespace __detail
      {
           template <typename _T> struct __is_integral_helper : false_type
@@ -350,7 +351,7 @@ namespace std
           template <> struct __is_integral_helper<unsigned long long> : true_type
           {
           };
-
+#ifdef __clang__
           template <> struct __is_integral_helper<__int128> : true_type
           {
           };
@@ -358,11 +359,11 @@ namespace std
           template <> struct __is_integral_helper<unsigned __int128> : true_type
           {
           };
-
+#endif
           template <typename _T> struct __is_floating_point_helper : false_type
           {
           };
-
+#ifdef __clang__
           template <> struct __is_floating_point_helper<float> : true_type
           {
           };
@@ -374,7 +375,7 @@ namespace std
           template <> struct __is_floating_point_helper<long double> : true_type
           {
           };
-
+#endif
           template <typename _T> struct __is_pointer_helper : false_type
           {
           };
@@ -496,8 +497,8 @@ namespace std
 
      namespace __detail
      {
-          template <typename _T> auto __try_add_pointer(int) -> type_identity<remove_reference_t<_T>*>;
-          template <typename _T> auto __try_add_pointer(...) -> type_identity<_T>;
+          template <typename _T> auto __try_add_pointer(int);
+          template <typename _T> auto __try_add_pointer(...);
      } // namespace __detail
 
      template <typename _T> struct add_pointer : decltype(__detail::__try_add_pointer<_T>(0))
