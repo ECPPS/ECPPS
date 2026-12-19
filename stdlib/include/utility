@@ -27,4 +27,10 @@ namespace std
           __object = std::forward<_U>(__newValue);
           return __oldValue;
      }
+     template <typename _T>
+     add_rvalue_reference_t<_T> declval() noexcept
+     {
+          static_assert(sizeof(_T*) == 0, "declval not allowed in an evaluated context");
+     }
+
 } // namespace std
