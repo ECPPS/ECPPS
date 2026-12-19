@@ -43,17 +43,43 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      MaterialisationImplementation<ecpps::ir::abstract::VirtualInstructionType::AddressOf>(
           const ecpps::ir::abstract::VirtualRegister owner, const std::span<const std::byte> data)
 {
+     std::vector<ir::abstract::Instruction> built{};
      const values::AddressOfAllocation& addressValue =
           *std::launder(reinterpret_cast<const values::AddressOfAllocation*>(data.data()));
      const auto virtualSource = std::get<0>(addressValue.parameters);
 
      const auto slot = this->EnsureStackSlot(virtualSource);
+     if (!this->_evicted.contains(virtualSource.index))
+     {
+          if (this->GetVRM().IsMaterialised(virtualSource))
+          {
+               const auto sourceRegister = this->PhysicalRegisterOf(virtualSource);
+               built.push_back(
+                    BuildMov(MapWidth(this->GetVRM().GetWidth(virtualSource)), slot, RegisterOperand{sourceRegister}));
+               this->_registerAllocator.Free(virtualSource);
+               this->GetVRM().ClearMaterialisation(virtualSource);
+          }
+          else if (!this->IsSpilled(virtualSource) &&
+                   this->GetVRM().GetValue(virtualSource).type != ir::abstract::StateType::Unknown)
+          {
+               ecpps::detail::AppendRange(built, this->EnsureMaterialisation(virtualSource));
+               const auto sourceRegister = this->PhysicalRegisterOf(virtualSource);
+               built.push_back(
+                    BuildMov(MapWidth(this->GetVRM().GetWidth(virtualSource)), slot, RegisterOperand{sourceRegister}));
+               this->_registerAllocator.Free(virtualSource);
+               this->GetVRM().ClearMaterialisation(virtualSource);
+          }
+          this->GetVRM().Describe(virtualSource, this->GetVRM().GetWidth(virtualSource),
+                                  ir::abstract::AllocationClass::ColdAllocation);
+          this->_evicted.insert(virtualSource.index);
+     }
      std::ignore = this->ConsumeUse(virtualSource);
 
      const RegisterIndex destinationRegister = this->_registerAllocator.Allocate(owner);
+     built.push_back(BuildLea(Width::W64, RegisterOperand{destinationRegister}, slot));
 
      return {
-          .instructions = {BuildLea(Width::W64, RegisterOperand{destinationRegister}, slot)},
+          .instructions = std::move(built),
           .assignedRegister = destinationRegister,
      };
 }
