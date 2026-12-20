@@ -2,6 +2,58 @@
 
 #include <stdio.h>
 
+extern "C" int fclose(FILE* __stream);
+extern "C" int fflush(FILE* __stream);
+extern "C" FILE* fopen(const char* __filename, const char* __mode);
+extern "C" FILE* freopen(const char* __filename, const char* __mode, FILE* __stream);
+extern "C" void setbuf(FILE* __stream, char* __buffer);
+extern "C" int setvbuf(FILE* __stream, char* __buffer, int __mode, size_t __size);
+
+extern "C" size_t fread(void* __ptr, size_t __size, size_t __nmemb, FILE* __stream);
+extern "C" size_t fwrite(const void* __ptr, size_t __size, size_t __nmemb, FILE* __stream);
+
+extern "C" int fgetc(FILE* __stream);
+extern "C" char* fgets(char* __s, int __n, FILE* __stream);
+extern "C" int fputc(int __character, FILE* __stream);
+extern "C" int fputs(const char* __buffer, FILE* __stream);
+extern "C" int getc(FILE* __stream);
+extern "C" int getchar();
+extern "C" int putc(int __character, FILE* __stream);
+extern "C" int putchar(int __character);
+extern "C" int puts(const char* __buffer);
+extern "C" int ungetc(int __character, FILE* __stream);
+
+extern "C" int fprintf(FILE* __stream, const char* __format, ...);
+extern "C" int fscanf(FILE* __stream, const char* __format, ...);
+extern "C" int printf(const char* __format, ...);
+extern "C" int scanf(const char* __format, ...);
+extern "C" int snprintf(char* __buffer, size_t __n, const char* __format, ...);
+extern "C" int sprintf(char* __buffer, const char* __format, ...);
+extern "C" int sscanf(const char* __buffer, const char* __format, ...);
+extern "C" int vfprintf(FILE* __stream, const char* __format, va_list __arg);
+extern "C" int vfscanf(FILE* __stream, const char* __format, va_list __arg);
+extern "C" int vprintf(const char* __format, va_list __arg);
+extern "C" int vscanf(const char* __format, va_list __arg);
+extern "C" int vsnprintf(char* __buffer, size_t __n, const char* __format, va_list __arg);
+extern "C" int vsprintf(char* __buffer, const char* __format, va_list __arg);
+extern "C" int vsscanf(const char* __buffer, const char* __format, va_list __arg);
+
+extern "C" int fgetpos(FILE* __stream, fpos_t* __pos);
+extern "C" int fseek(FILE* __stream, long __offset, int __whence);
+extern "C" int fsetpos(FILE* __stream, const fpos_t* __pos);
+extern "C" long ftell(FILE* __stream);
+extern "C" void rewind(FILE* __stream);
+
+extern "C" void clearerr(FILE* __stream);
+extern "C" int feof(FILE* __stream);
+extern "C" int ferror(FILE* __stream);
+extern "C" void perror(const char* __s);
+
+extern "C" int remove(const char* __filename);
+extern "C" int rename(const char* __old_filename, const char* __new_filename);
+extern "C" FILE* tmpfile();
+extern "C" char* tmpnam(char* __s);
+
 namespace std
 {
      using ::FILE;
