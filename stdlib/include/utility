@@ -28,7 +28,7 @@ namespace std {
     template <typename _T>
     constexpr _T &&forward(remove_reference_t<_T> &&__t) // NOLINT
     {
-#ifdef
+#ifdef __clang__
         static_assert(!is_lvalue_reference_v<_T>, "cannot forward an rvalue as an lvalue");
 #endif
         return static_cast<_T &&>(__t);
