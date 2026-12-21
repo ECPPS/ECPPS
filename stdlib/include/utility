@@ -7,7 +7,7 @@ namespace std
      namespace __detail
      {
 #ifdef __clang__
-          template <typename> inline bool __always_false_v = false;
+          template <typename> constexpr inline bool __always_false_v = false;
 #endif
      } // namespace __detail
 
