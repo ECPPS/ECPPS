@@ -1,2 +1,4 @@
 static_assert(true);
-int main() {}
+int main()
+{
+}

@@ -18,18 +18,16 @@ namespace std
           iterator __M_array;
           size_type __M_len;
 
-          constexpr initializer_list(const_iterator __a, size_type __l) noexcept
-               : __M_array(__a), __M_len(__l)
+          constexpr initializer_list(const_iterator __a, size_type __l) noexcept : __M_array(__a), __M_len(__l)
           {
           }
 
      public:
-          constexpr initializer_list() noexcept
-               : __M_array(nullptr), __M_len(0)
+          constexpr initializer_list() noexcept : __M_array(nullptr), __M_len(0)
           {
           }
 
-          constexpr size_type size() const noexcept //NOLINT
+          constexpr size_type size() const noexcept // NOLINT
           {
                return __M_len;
           }
@@ -44,14 +42,4 @@ namespace std
                return begin() + size();
           }
      };
-
-     template <typename _Tp> constexpr const _Tp* begin(initializer_list<_Tp> __ils) noexcept
-     {
-          return __ils.begin();
-     }
-
-     template <typename _Tp> constexpr const _Tp* end(initializer_list<_Tp> __ils) noexcept
-     {
-          return __ils.end();
-     }
 } // namespace std

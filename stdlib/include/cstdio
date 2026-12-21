@@ -1,7 +1,5 @@
 #pragma once
 
-#include <stdio.h>
-
 extern "C" int fclose(FILE* __stream);
 extern "C" int fflush(FILE* __stream);
 extern "C" FILE* fopen(const char* __filename, const char* __mode);
