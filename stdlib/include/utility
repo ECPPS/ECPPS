@@ -7,31 +7,31 @@ namespace std
      namespace __detail
      {
 #ifdef __clang__
-          template <typename> inline constexpr bool __always_false_v = false;
+          template <typename> inline bool __always_false_v = false;
 #endif
      } // namespace __detail
 
-     template <typename _T> constexpr const _T& as_const(_T& __t) noexcept
+     template <typename _T> const _T& as_const(_T& __t) noexcept
      {
           return __t;
      }
-     template <typename _T> constexpr const _T& as_const(const _T&&) = delete;
-     template <typename _T> constexpr remove_reference_t<_T>&& move(_T&& __t) // NOLINT
+     template <typename _T> const _T& as_const(const _T&&) = delete;
+     template <typename _T> remove_reference_t<_T>&& move(_T&& __t) // NOLINT
      {
           return static_cast<remove_reference_t<_T>&&>(__t);
      }
-     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>& __t)
+     template <typename _T> _T&& forward(remove_reference_t<_T>& __t)
      {
           return static_cast<_T&&>(__t);
      }
-     template <typename _T> constexpr _T&& forward(remove_reference_t<_T>&& __t) // NOLINT
+     template <typename _T> _T&& forward(remove_reference_t<_T>&& __t) // NOLINT
      {
 #ifdef __clang__
           static_assert(!is_lvalue_reference_v<_T>, "cannot forward an rvalue as an lvalue");
 #endif
           return static_cast<_T&&>(__t);
      }
-     template <typename _T, typename _U> constexpr _T exchange(_T& __object, _U&& __newValue) noexcept
+     template <typename _T, typename _U> _T exchange(_T& __object, _U&& __newValue) noexcept
      {
           _T __oldValue = std::move(__object);
           __object = std::forward<_U>(__newValue);

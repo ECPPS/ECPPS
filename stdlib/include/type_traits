@@ -183,17 +183,17 @@ namespace std
 
      template <typename _T, _T _V> struct integral_constant
      {
-          static constexpr _T value = _V;
+          constexpr static _T value = _V;
 
           using value_type = _T;
           using type = integral_constant;
 
-          constexpr operator value_type() const noexcept
+          operator value_type() const noexcept
           {
                return value;
           }
 
-          constexpr value_type operator()() const noexcept
+          value_type operator()() const noexcept
           {
                return value;
           }
@@ -237,7 +237,7 @@ namespace std
      {
      };
 
-     template <typename... _Args> inline constexpr bool conjunction_v = conjunction<_Args...>::value; // NOLINT
+     template <typename... _Args> inline bool conjunction_v = conjunction<_Args...>::value; // NOLINT
 
      template <typename...> struct disjunction : false_type
      {
@@ -252,26 +252,26 @@ namespace std
      {
      };
 
-     template <typename... _Args> inline constexpr bool disjunction_v = disjunction<_Args...>::value; // NOLINT
+     template <typename... _Args> inline bool disjunction_v = disjunction<_Args...>::value; // NOLINT
 
      template <typename _T> struct negation : integral_constant<bool, !bool(_T::value)>
      {
      };
 
-     template <typename _T> inline constexpr bool negation_v = negation<_T>::value; // NOLINT
+     template <typename _T> inline bool negation_v = negation<_T>::value; // NOLINT
 #endif
 
      template <typename _T> struct is_void : is_same<remove_cv_t<_T>, void>
      {
      };
 
-     template <typename _T> inline constexpr bool is_void_v = is_void<_T>::value; // NOLINT
+     template <typename _T> inline bool is_void_v = is_void<_T>::value; // NOLINT
 #ifdef __clang__
      template <typename _T> struct is_null_pointer : is_same<remove_cv_t<_T>, decltype(nullptr)>
      {
      };
 
-     template <typename _T> inline constexpr bool is_null_pointer_v = is_null_pointer<_T>::value; // NOLINT
+     template <typename _T> inline bool is_null_pointer_v = is_null_pointer<_T>::value; // NOLINT
 #endif
      namespace __detail // NOLINT
      {
@@ -380,13 +380,13 @@ namespace std
      {
      };
 
-     template <typename _T> inline constexpr bool is_integral_v = is_integral<_T>::value; // NOLINT
+     template <typename _T> inline bool is_integral_v = is_integral<_T>::value; // NOLINT
 
      template <typename _T> struct is_floating_point : __detail::__is_floating_point_helper<remove_cv_t<_T>>::type
      {
      };
 
-     template <typename _T> inline constexpr bool is_floating_point_v = is_floating_point<_T>::value; // NOLINT
+     template <typename _T> inline bool is_floating_point_v = is_floating_point<_T>::value; // NOLINT
 
      template <typename _T> struct is_array : false_type
      {
@@ -400,13 +400,13 @@ namespace std
      {
      };
 
-     template <typename _T> inline constexpr bool is_array_v = is_array<_T>::value; // NOLINT
+     template <typename _T> inline bool is_array_v = is_array<_T>::value; // NOLINT
 
      template <typename _T> struct is_pointer : __detail::__is_pointer_helper<remove_cv_t<_T>>::type
      {
      };
 
-     template <typename _T> inline constexpr bool is_pointer_v = is_pointer<_T>::value; // NOLINT
+     template <typename _T> inline bool is_pointer_v = is_pointer<_T>::value; // NOLINT
 
      template <typename _T> struct is_lvalue_reference : false_type
      {
@@ -416,7 +416,7 @@ namespace std
      {
      };
 
-     template <typename _T> inline constexpr bool is_lvalue_reference_v = is_lvalue_reference<_T>::value; // NOLINT
+     template <typename _T> inline bool is_lvalue_reference_v = is_lvalue_reference<_T>::value; // NOLINT
 
      template <typename _T> struct is_rvalue_reference : false_type
      {
@@ -426,7 +426,7 @@ namespace std
      {
      };
 
-     template <typename _T> inline constexpr bool is_rvalue_reference_v = is_rvalue_reference<_T>::value; // NOLINT
+     template <typename _T> inline bool is_rvalue_reference_v = is_rvalue_reference<_T>::value; // NOLINT
 
      template <typename _T> struct is_reference : false_type
      {
@@ -448,7 +448,7 @@ namespace std
      {
      };
 
-     template <typename _T> inline constexpr bool is_const_v = is_const<_T>::value; // NOLINT
+     template <typename _T> inline bool is_const_v = is_const<_T>::value; // NOLINT
 
      template <typename _T> struct remove_pointer
      {
@@ -489,18 +489,18 @@ namespace std
 
      template <typename _T> using add_pointer_t = add_pointer<_T>::type; // NOLINT
 
-     template <typename _T, typename _U> inline constexpr bool is_same_v = is_same<_T, _U>::value; // NOLINT
+     template <typename _T, typename _U> inline bool is_same_v = is_same<_T, _U>::value; // NOLINT
 
      template <typename _From, typename _To> struct is_convertible : false_type
      {
      };
 
-     template <typename _T> inline constexpr bool is_reference_v = is_reference<_T>::value; // NOLINT
+     template <typename _T> inline bool is_reference_v = is_reference<_T>::value; // NOLINT
 
      template <typename _T> struct is_function : bool_constant<!is_const_v<const _T> && !is_reference_v<_T>>
      {
      };
 
-     template <typename _T> inline constexpr bool is_function_v = is_function<_T>::value; // NOLINT
+     template <typename _T> inline bool is_function_v = is_function<_T>::value; // NOLINT
 
 } // namespace std

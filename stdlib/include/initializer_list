@@ -4,42 +4,41 @@
 
 namespace std
 {
-     template <typename _T> class initializer_list
+     template <typename _TElement> class initializer_list
      {
      public:
-          using value_type = _T;
-          using reference = const _T&;
-          using const_reference = const _T&;
+          using value_type = _TElement;
+          using reference = const _TElement&;
+          using const_reference = const _TElement&;
           using size_type = size_t;
-          using iterator = const _T*;
-          using const_iterator = const _T*;
+          using iterator = const _TElement*;
+          using const_iterator = const _TElement*;
+
+          initializer_list(void) noexcept : __array(nullptr), __length(0)
+          {
+          }
+
+          [[nodiscard]] size_type size(void) const noexcept
+          {
+               return this->__length;
+          }
+
+          [[nodiscard]] const_iterator begin(void) const noexcept
+          {
+               return this->__array;
+          }
+
+          [[nodiscard]] const_iterator end(void) const noexcept
+          {
+               return this->begin() + this->size();
+          }
 
      private:
-          iterator __M_array;
-          size_type __M_len;
+          iterator __array;
+          size_type __length;
 
-          constexpr initializer_list(const_iterator __a, size_type __l) noexcept : __M_array(__a), __M_len(__l)
+          initializer_list(const_iterator __array, size_type __length) noexcept : __array(__array), __length(__length)
           {
-          }
-
-     public:
-          constexpr initializer_list() noexcept : __M_array(nullptr), __M_len(0)
-          {
-          }
-
-          constexpr size_type size() const noexcept // NOLINT
-          {
-               return __M_len;
-          }
-
-          constexpr const_iterator begin() const noexcept
-          {
-               return __M_array;
-          }
-
-          constexpr const_iterator end() const noexcept
-          {
-               return begin() + size();
           }
      };
 } // namespace std
