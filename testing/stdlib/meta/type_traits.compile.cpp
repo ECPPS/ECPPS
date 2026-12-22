@@ -156,7 +156,7 @@ static_assert(std::is_same_v<int, int>);
 static_assert(!std::is_same_v<int, const int>);
 static_assert(!std::is_same_v<int, int&>);
 static_assert(!std::is_same_v<int, long>);
-static_assert(std::is_same<void, void>::value);
+static_assert(std::is_same<void, void>::value); // NOLINT
 
 static_assert(__is_same(std::conditional_t<true, int, double>, int));
 static_assert(__is_same(std::conditional_t<false, int, double>, double));
