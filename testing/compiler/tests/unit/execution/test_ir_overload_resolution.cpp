@@ -3085,3 +3085,30 @@ TEST_CASE("IR - Invalid specialisations are diagnosed", "[unit][ir][templates][s
      check("template<class T> struct A { T x; }; void use() { A<int> a; } template<> struct A<int>;",
            "after instantiation");
 }
+
+TEST_CASE("IR - Default member initialisers find later member functions", "[unit][ir][classes][templates]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          template<class T> struct Complete
+          {
+               T first = Later();
+               T read() { return Later(); }
+               T readLater() { return _later; }
+               static T Later() { return 'c'; }
+               T _later = 'd';
+          };
+
+          int main()
+          {
+               Complete<char> value;
+               if (value.first != 'c') return 1;
+               if (value.read() != 'c') return 2;
+               if (value.readLater() != 'd') return 3;
+               return 0;
+          }
+     )");
+     for (const auto& error : fixture.diagnostics.diagnosticsList) UNSCOPED_INFO(error->Message());
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(FindProcedure(nodes, "main") != nullptr);
+}
