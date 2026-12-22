@@ -44,7 +44,7 @@ using ecpps::Expression;
 
 namespace
 {
-     [[nodiscard]] bool HasInternalLinkageNamespace(const ecpps::ir::Context& context)
+     [[nodiscard]] bool HasAnonymousNamespace(const ecpps::ir::Context& context)
      {
           return std::ranges::any_of(
                context.contextSequence,
@@ -57,15 +57,13 @@ namespace
 
      void RemoveUnreachableInternalFunctions(std::vector<ecpps::ir::NodePointer>& nodes)
      {
-          using namespace ecpps::ir;
-
-          std::unordered_map<const FunctionScope*, std::vector<const FunctionScope*>> calls{};
-          std::vector<const FunctionScope*> pending{};
+          std::unordered_map<const FunctionScope*, std::vector<const ecpps::ir::FunctionScope*>> calls{};
+          std::vector<const ecpps::ir::FunctionScope*> pending{};
           pending.reserve(nodes.size());
           calls.reserve(nodes.size());
           for (const auto& node : nodes)
           {
-               const auto* procedure = dynamic_cast<const ProcedureNode*>(node.get());
+               const auto* procedure = dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get());
                if (procedure == nullptr) continue;
 
                const auto* scope = procedure->Scope();
@@ -75,15 +73,15 @@ namespace
 
                for (const auto& bodyNode : procedure->Body())
                {
-                    if (const auto* call = dynamic_cast<const SSACallNode*>(bodyNode.get());
+                    if (const auto* call = dynamic_cast<const ecpps::ir::SSACallNode*>(bodyNode.get());
                         call != nullptr && !call->IsIndirect())
                          calls[scope].push_back(&call->Function());
-                    else if (const auto* address = dynamic_cast<const SSAFunctionAddressNode*>(bodyNode.get()))
+                    else if (const auto* address = dynamic_cast<const ecpps::ir::SSAFunctionAddressNode*>(bodyNode.get()))
                          calls[scope].push_back(address->Function().get());
                }
           }
 
-          std::unordered_set<const FunctionScope*> reachable{};
+          std::unordered_set<const ecpps::ir::FunctionScope*> reachable{};
           reachable.reserve(nodes.size());
           while (!pending.empty())
           {
@@ -97,9 +95,9 @@ namespace
           }
 
           std::erase_if(nodes,
-                        [&reachable](const NodePointer& node)
+                        [&reachable](const ecpps::ir::NodePointer& node)
                         {
-                             const auto* procedure = dynamic_cast<const ProcedureNode*>(node.get());
+                             const auto* procedure = dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get());
                              return procedure != nullptr && procedure->Linkage() == ecpps::abi::Linkage::Internal &&
                                     !reachable.contains(procedure->Scope());
                         });
@@ -650,7 +648,7 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
 
      abi::Linkage linkage = abi::Linkage::External;
      const bool hasInternalLinkage = (signature.storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
-                                     HasInternalLinkageNamespace(this->GetContext());
+                                     HasAnonymousNamespace(this->GetContext());
      if (hasInternalLinkage) linkage = abi::Linkage::Internal;
      if (signature.externOptional.has_value())
      {
@@ -1166,7 +1164,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      }
      abi::Linkage linkage = abi::Linkage::External;
      const bool hasInternalLinkage = (node.Signature().storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
-                                     HasInternalLinkageNamespace(this->GetContext());
+                                     HasAnonymousNamespace(this->GetContext());
      if (hasInternalLinkage) linkage = abi::Linkage::Internal;
 
      if ((returnType != nullptr && !typeSystem::g_void->CommonWith(returnType)) &&
