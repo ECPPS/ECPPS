@@ -285,6 +285,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      this->_outgoingReserve = this->_target->platform->InitialStackReserve();
      this->_stackFrameSize = 0;
      this->_evicted.clear();
+     this->_addressTaken.clear();
      this->_useSites.clear();
      this->_lockedRegisters.clear();
 
@@ -848,7 +849,8 @@ bool ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::IsMutable(
 bool ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::IsSpilled(
      const ecpps::ir::abstract::VirtualRegister reg)
 {
-     if (this->IsLargeObject(reg)) return true;
+     if (this->IsLargeObject(reg) || this->_evicted.contains(reg.index) || this->_addressTaken.contains(reg.index))
+          return true;
 
      const auto threshold = this->_hasControlFlow ? std::min(SpillThreshold(this->_optimisation),
                                                              ir::abstract::AllocationClass::Allocation)
