@@ -8,6 +8,7 @@
 #include "../../encoder.h"
 #include "CodeGeneration/AbstractNodes.h"
 #include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
+#include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
 #include "RuntimeAssert.h"
 #include "Shared/RangeCompat.h"
 
@@ -80,11 +81,16 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
           ecpps::detail::AppendRange(built, this->EnsureMaterialisation(right));
 
      RegisterIndex sourceRegister{};
+     std::optional<ScratchRegister> divisorScratch{};
 
      if (rightImmediate.has_value())
      {
-          sourceRegister = this->_registerAllocator.Allocate(owner);
-
+          {
+               ScopedRegisterLocks lock{this->_lockedRegisters};
+               lock.Acquire(rax, rdx);
+               divisorScratch.emplace(this->_registerAllocator);
+          }
+          sourceRegister = divisorScratch->Register();
           built.push_back(BuildMov(width, RegisterOperand{sourceRegister}, IntegerOperand{*rightImmediate}));
      }
      else
@@ -95,11 +101,12 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      if (sourceRegister == rax || sourceRegister == rdx)
      {
           const RegisterIndex originalRegister = sourceRegister;
-
-          this->_registerAllocator.Prefer(RegisterIndex::Rcx);
-          sourceRegister = this->_registerAllocator.Allocate(owner);
-          this->_registerAllocator.ClearPreference();
-
+          {
+               ScopedRegisterLocks lock{this->_lockedRegisters};
+               lock.Acquire(rax, rdx);
+               divisorScratch.emplace(this->_registerAllocator);
+          }
+          sourceRegister = divisorScratch->Register();
           built.push_back(BuildMov(width, RegisterOperand{sourceRegister}, RegisterOperand{originalRegister}));
      }
 
@@ -114,12 +121,15 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
           leftRegister = this->PhysicalRegisterOf(left);
      }
 
+     std::optional<ScratchRegister> leftScratch{};
      if (leftRegister == rdx)
      {
-          this->_registerAllocator.Prefer(RegisterIndex::Rcx);
-          const RegisterIndex temporary = this->_registerAllocator.Allocate(owner);
-          this->_registerAllocator.ClearPreference();
-
+          {
+               ScopedRegisterLocks lock{this->_lockedRegisters};
+               lock.Acquire(rax, rdx);
+               leftScratch.emplace(this->_registerAllocator);
+          }
+          const RegisterIndex temporary = leftScratch->Register();
           built.push_back(BuildMov(width, RegisterOperand{temporary}, RegisterOperand{leftRegister}));
 
           leftRegister = temporary;
@@ -127,6 +137,11 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
 
      if (!this->IsClobberable(rax)) ecpps::detail::AppendRange(built, this->ClearRegister(rax, owner));
      if (!this->IsClobberable(rdx)) ecpps::detail::AppendRange(built, this->ClearRegister(rdx, owner));
+
+     this->_registerAllocator.Prefer(rax);
+     const RegisterIndex destinationRegister = this->_registerAllocator.Allocate(owner);
+     this->_registerAllocator.ClearPreference();
+     runtime_assert(destinationRegister == rax, "Division result must be allocated to RAX");
 
      if (leftImmediate.has_value())
      {
@@ -149,5 +164,5 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
 
      this->DereferenceAndMaybeFree(right);
 
-     return {.instructions = std::move(built), .assignedRegister = rax};
+     return {.instructions = std::move(built), .assignedRegister = destinationRegister};
 }

@@ -452,3 +452,73 @@ TEST_CASE("Codegen - cat comparison materialises and selects numeric values", "[
      CHECK(sawSet);
      CHECK(sawMove);
 }
+
+TEST_CASE("Codegen - multiplication with an immediate factor keeps allocator ownership", "[unit][ir][codegen][x86_64]")
+{
+     using namespace ecpps::ir::abstract;
+     using namespace ecpps::abi::encoders::x8664;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+     for (std::size_t index = 0; index < 5; index++)
+          target.registerMap->Describe(index, 32, AllocationClass::Temporary);
+
+     X8664VirtualInstructionEncoder encoder{target};
+     const VirtualRegister left{0};
+     const VirtualRegister factor{1};
+     const VirtualRegister product{2};
+     const VirtualRegister addend{3};
+     const VirtualRegister result{4};
+     using enum VirtualInstructionType;
+
+     const auto encoded = encoder.Encode({
+          {.type = CopyInteger, .operands = {left, VirtualRegister{3}}},
+          {.type = CopyInteger, .operands = {factor, VirtualRegister{4}}},
+          {.type = Multiplication, .operands = {product, left, factor}},
+          {.type = CopyInteger, .operands = {addend, VirtualRegister{1}}},
+          {.type = Add, .operands = {result, product, addend}},
+          {.type = Return, .operands = {result}},
+     });
+
+     bool emittedMultiply = false;
+     for (const auto& instruction : encoded)
+          if (instruction.opcode == X8664InstructionName::Mul) emittedMultiply = true;
+
+     CHECK(emittedMultiply);
+}
+
+TEST_CASE("Codegen - division with immediate operands keeps allocator ownership", "[unit][ir][codegen][x86_64]")
+{
+     using namespace ecpps::ir::abstract;
+     using namespace ecpps::abi::encoders::x8664;
+
+     ecpps::abi::api::Target target{};
+     target.EnsureVRM();
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+     for (std::size_t index = 0; index < 5; index++)
+          target.registerMap->Describe(index, 32, AllocationClass::Temporary);
+
+     X8664VirtualInstructionEncoder encoder{target};
+     const VirtualRegister dividend{0};
+     const VirtualRegister divisor{1};
+     const VirtualRegister quotient{2};
+     const VirtualRegister addend{3};
+     const VirtualRegister result{4};
+     using enum VirtualInstructionType;
+
+     const auto encoded = encoder.Encode({
+          {.type = CopyInteger, .operands = {dividend, VirtualRegister{40}}},
+          {.type = CopyInteger, .operands = {divisor, VirtualRegister{2}}},
+          {.type = Division, .operands = {quotient, dividend, divisor}},
+          {.type = CopyInteger, .operands = {addend, VirtualRegister{1}}},
+          {.type = Add, .operands = {result, quotient, addend}},
+          {.type = Return, .operands = {result}},
+     });
+
+     bool emittedDivide = false;
+     for (const auto& instruction : encoded)
+          if (instruction.opcode == X8664InstructionName::Div) emittedDivide = true;
+
+     CHECK(emittedDivide);
+}
