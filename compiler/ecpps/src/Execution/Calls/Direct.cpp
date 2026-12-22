@@ -750,9 +750,19 @@ ecpps::Expression ecpps::ir::IR::ParseNamedCall(const ast::CallOperatorNode& nod
           .qualifiers = qualifiers,
           .instantiatedFunction = std::move(instantiatedFunction),
      };
-     for (const auto& context : (isFromGlobalNamespace ? std::deque{this->GetContext().contextSequence.front()}
-                                                       : this->GetContext().contextSequence) |
-                                     std::views::reverse)
+     auto lookupContexts = this->GetContext().contextSequence;
+     if (!isFromGlobalNamespace && !this->_objectInitialisationStack.empty())
+          if (const auto* classType = this->_objectInitialisationStack.back().type->CastTo<typeSystem::ClassType>();
+              classType != nullptr)
+          {
+               const auto classRecord = this->GetContext().classTable->classes.find(classType->Info().id);
+               if (classRecord != this->GetContext().classTable->classes.end() && classRecord->second.scope != nullptr)
+                    lookupContexts.push_back(
+                         std::make_shared<ClassContext>(classRecord->second.scope, classType->Info().id));
+          }
+     if (isFromGlobalNamespace) lookupContexts = {this->GetContext().contextSequence.front()};
+
+     for (const auto& context : lookupContexts | std::views::reverse)
      {
           if (lookup.didMatchName) break;
 

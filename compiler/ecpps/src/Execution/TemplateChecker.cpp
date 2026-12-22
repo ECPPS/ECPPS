@@ -44,6 +44,37 @@ namespace ecpps::ir
      {
           IR ir{&context};
           TemplateChecker checker{&ir};
+          std::vector<const ast::Node*> pending{syntax.Declaration().get()};
+          while (!pending.empty())
+          {
+               const auto* declaration = pending.back();
+               pending.pop_back();
+               if (const auto* templated = dynamic_cast<const ast::TemplateNode*>(declaration))
+               {
+                    pending.push_back(templated->Declaration().get());
+                    continue;
+               }
+               if (const auto* classDefinition = dynamic_cast<const ast::ClassDefNode*>(declaration))
+               {
+                    for (const auto& member : classDefinition->MemberSpecifiers()) pending.push_back(member.get());
+                    continue;
+               }
+               if (const auto* member = dynamic_cast<const ast::MemberDeclarationNode*>(declaration))
+               {
+                    for (const auto& declarator : member->Declarators())
+                         if (declarator.declaredIdExpression != nullptr)
+                              checker._bindings.push_back(
+                                   {.name = declarator.declaredIdExpression->ToString(0), .type = &checker._unknown});
+                    continue;
+               }
+               if (const auto* alias = dynamic_cast<const ast::TypeAliasNode*>(declaration))
+                    checker._bindings.push_back(
+                         {.name = alias->AliasName()->ToString(0), .type = &checker._unknown, .typeName = true});
+               else if (const auto* nested = dynamic_cast<const ast::ClassType*>(declaration);
+                        nested != nullptr && !nested->Value().empty())
+                    checker._bindings.push_back(
+                         {.name = std::string{nested->Value().View()}, .type = &checker._unknown, .typeName = true});
+          }
           if (const auto* classType = dynamic_cast<const ClassContext*>(context.contextSequence.back().get());
               classType != nullptr)
                std::ranges::transform(GetTypeContext().Class(classType->classId).fields,
