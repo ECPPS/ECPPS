@@ -1,12 +1,81 @@
 #pragma once
 
-extern "C" int putchar(int __character);
+#include <cstddef>
+struct _IO_FILE;
+using FILE = _IO_FILE;
+
+extern "C" int fclose(FILE* __stream);
+extern "C" int fflush(FILE* __stream);
+extern "C" FILE* fopen(const char* __filename, const char* __ode);
+extern "C" FILE* freopen(const char* __filename, const char* __ode, FILE* __stream);
+extern "C" void setbuf(FILE* __stream, char* __buffer);
+extern "C" int setvbuf(FILE* __stream, char* __buffer, int __ode, size_t __size);
+
+extern "C" size_t fread(void* __ptr, size_t __size, size_t __nmemb, FILE* __stream);
+extern "C" size_t fwrite(const void* __ptr, size_t __size, size_t __nmemb, FILE* __stream);
+
+extern "C" int fgetc(FILE* __stream);
+extern "C" char* fgets(char* __s, int __n, FILE* __stream);
+extern "C" int fputc(int __character, FILE* __stream);
+extern "C" int fputs(const char* __buffer, FILE* __stream);
+extern "C" int getc(FILE* __stream);
 extern "C" int getchar();
+extern "C" int putc(int __character, FILE* __stream);
+extern "C" int putchar(int __character);
 extern "C" int puts(const char* __buffer);
+extern "C" int ungetc(int __character, FILE* __stream);
+
+extern "C" int fseek(FILE* __stream, long __offset, int __whence);
+extern "C" long ftell(FILE* __stream);
+extern "C" void rewind(FILE* __stream);
+
+extern "C" void clearerr(FILE* __stream);
+extern "C" int feof(FILE* __stream);
+extern "C" int ferror(FILE* __stream);
+extern "C" void perror(const char* __string);
+
+extern "C" int remove(const char* __filename);
+extern "C" int rename(const char* __oldFilename, const char* __newFilename);
+extern "C" FILE* tmpfile(void);
+extern "C" char* tmpnam(char* __string);
 
 namespace std
 {
+     using ::FILE;
+     using ::size_t;
+
+     using ::fclose;
+     using ::fflush;
+     using ::fopen;
+     using ::freopen;
+     using ::setbuf;
+     using ::setvbuf;
+
+     using ::fread;
+     using ::fwrite;
+
+     using ::fgetc;
+     using ::fgets;
+     using ::fputc;
+     using ::fputs;
+     using ::getc;
      using ::getchar;
+     using ::putc;
      using ::putchar;
      using ::puts;
+     using ::ungetc;
+
+     using ::fseek;
+     using ::ftell;
+     using ::rewind;
+
+     using ::clearerr;
+     using ::feof;
+     using ::ferror;
+     using ::perror;
+
+     using ::remove;
+     using ::rename;
+     using ::tmpfile;
+     using ::tmpnam;
 } // namespace std

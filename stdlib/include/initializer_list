@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstddef>
+
+namespace std
+{
+     template <typename _TElement> class initializer_list
+     {
+     public:
+          using value_type = _TElement;
+          using reference = const _TElement&;
+          using const_reference = const _TElement&;
+          using size_type = size_t;
+          using iterator = const _TElement*;
+          using const_iterator = const _TElement*;
+
+          initializer_list(void) noexcept : __array(nullptr), __length(0)
+          {
+          }
+
+          [[nodiscard]] size_type size(void) const noexcept
+          {
+               return this->__length;
+          }
+
+          [[nodiscard]] const_iterator begin(void) const noexcept
+          {
+               return this->__array;
+          }
+
+          [[nodiscard]] const_iterator end(void) const noexcept
+          {
+               return this->begin() + this->size();
+          }
+
+     private:
+          iterator __array;
+          size_type __length;
+
+          initializer_list(const_iterator __array, size_type __length) noexcept : __array(__array), __length(__length)
+          {
+          }
+     };
+} // namespace std
