@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "CodeGeneration/AbstractNodes.h"
@@ -75,6 +76,41 @@ namespace ecpps::abi::encoders::x8664
           PhysicalRegisterAllocator* _allocator;
           ir::abstract::VirtualRegister _owner;
           RegisterIndex _register;
+     };
+
+     class ScopedRegisterLocks
+     {
+     public:
+          explicit ScopedRegisterLocks(std::unordered_set<RegisterIndex>& lockedRegisters) noexcept
+              : _lockedRegisters(&lockedRegisters)
+          {
+          }
+
+          ScopedRegisterLocks(const ScopedRegisterLocks&) = delete;
+          ScopedRegisterLocks& operator=(const ScopedRegisterLocks&) = delete;
+          ScopedRegisterLocks(ScopedRegisterLocks&&) = delete;
+          ScopedRegisterLocks& operator=(ScopedRegisterLocks&&) = delete;
+
+          ~ScopedRegisterLocks(void)
+          {
+               if (this->_isSecondInserted) this->_lockedRegisters->erase(this->_second);
+               if (this->_isFirstInserted) this->_lockedRegisters->erase(this->_first);
+          }
+
+          void Acquire(const RegisterIndex first, const RegisterIndex second)
+          {
+               this->_first = first;
+               this->_isFirstInserted = this->_lockedRegisters->insert(first).second;
+               this->_second = second;
+               this->_isSecondInserted = this->_lockedRegisters->insert(second).second;
+          }
+
+     private:
+          std::unordered_set<RegisterIndex>* _lockedRegisters; // TODO: nonnull pointer
+          RegisterIndex _first{};
+          RegisterIndex _second{};
+          bool _isFirstInserted{};
+          bool _isSecondInserted{};
      };
 
      struct MemoryChunk
