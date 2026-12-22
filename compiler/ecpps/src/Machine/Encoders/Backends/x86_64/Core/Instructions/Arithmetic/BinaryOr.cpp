@@ -26,8 +26,8 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& left = registerArray[1];
      const auto& right = registerArray[2];
 
-     runtime_assert(!this->IsSpilled(left) && !this->IsSpilled(right) && !this->IsSpilled(destination),
-                    "Or operands must not be spilled");
+     runtime_assert(!this->IsLargeObject(left) && !this->IsLargeObject(right) && !this->IsLargeObject(destination),
+                    "Or operands must fit in registers");
 
      if (!this->ImmediateOf(left).has_value()) ecpps::detail::AppendRange(built, EnsureMaterialisation(left));
      if (!this->ImmediateOf(right).has_value()) ecpps::detail::AppendRange(built, EnsureMaterialisation(right));

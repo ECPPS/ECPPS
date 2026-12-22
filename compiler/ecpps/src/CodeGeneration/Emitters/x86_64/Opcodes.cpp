@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <ranges>
+#include <utility>
 #include <vector>
 #include "Shared/RangeCompat.h"
 
@@ -217,7 +218,7 @@ std::vector<std::byte> ecpps::codegen::x86_64::GenerateMovImmToMem64(std::size_t
                                                                      const std::uint64_t imm)
 {
      std::vector<std::byte> binary{};
-     if (imm > std::numeric_limits<std::uint32_t>::max())
+     if (!std::in_range<std::int32_t>(static_cast<std::int64_t>(imm)))
      {
           ecpps::detail::AppendRange(
                binary, GenerateMovImmToMem32(

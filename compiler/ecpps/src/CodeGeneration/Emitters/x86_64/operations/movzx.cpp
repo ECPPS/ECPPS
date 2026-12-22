@@ -24,11 +24,11 @@ static std::vector<std::byte> AsmMovzx(Width targetWidth, Width sourceWidth, Reg
                                        MemoryOperand source)
 {
      const auto targetIndex = std::to_underlying(target.index);
-     const auto sourceOffset = static_cast<std::size_t>(source.offset);
+     const auto sourceOffset = source.offset;
      const auto sourceIndex = std::to_underlying(source.relativeTo);
 
      return GenerateMovExtendMemToReg(ExtendKind::Zero, targetWidth, sourceWidth, targetIndex,
-                                      MemBase(sourceOffset, sourceIndex));
+                                      MemBase(sourceIndex, sourceOffset));
 }
 
 static std::vector<std::byte> AsmMovzx(Width targetWidth, RegisterOperand target, IntegerOperand source)

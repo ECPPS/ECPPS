@@ -14,6 +14,7 @@
 #include "Machine/Encoders/API/Aggregate.h"
 #include "Machine/Encoders/API/Platform.h"
 #include "Machine/Encoders/API/Target.h"
+#include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
 #include "RuntimeAssert.h"
 
 constexpr bool FitsImm32(const std::uint64_t value) noexcept
@@ -129,39 +130,38 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           const auto rspOffset = platform.InitialStackReserve() + (slotSize * stackSlot);
           this->_outgoingReserve = std::max(this->_outgoingReserve, rspOffset + slotSize);
 
-          if (immediate)
+          const auto policy = platform.SubWordExtensionPolicy();
+          const auto storeWidth = policy == api::ExtensionRuling::CalleeExtends ? originalWidth : width;
+          const auto outgoing = OutgoingSlot(rspOffset);
+          if (immediate && storeWidth == originalWidth && (storeWidth != Width::W64 || FitsImm32(*immediate)))
           {
-               if (width != Width::W64 || FitsImm32(*immediate))
+               built.push_back(BuildMov(storeWidth, outgoing, IntegerOperand{*immediate}));
+          }
+          else
+          {
+               Operand input{};
+               if (this->IsSpilled(source)) input = this->EnsureStackSlot(source);
+               else
                {
-                    built.push_back(BuildMov(width, OutgoingSlot(rspOffset), IntegerOperand{*immediate}));
-                    std::ignore = this->ConsumeUse(source);
-                    return built;
+                    ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
+                    input = RegisterOperand{this->PhysicalRegisterOf(source)};
                }
-               const RegisterIndex tempReg = this->_registerAllocator.Allocate(source);
-               built.push_back(BuildMov(width, RegisterOperand{tempReg}, IntegerOperand{*immediate}));
-               built.push_back(BuildMov(width, OutgoingSlot(rspOffset), RegisterOperand{tempReg}));
-               this->_registerAllocator.Free(source);
-               std::ignore = this->ConsumeUse(source);
-               return built;
+
+               if (storeWidth == originalWidth && std::holds_alternative<RegisterOperand>(input))
+                    built.push_back(BuildMov(storeWidth, outgoing, input));
+               else
+               {
+                    ScratchRegister scratch{this->_registerAllocator};
+                    if (storeWidth == originalWidth)
+                         built.push_back(BuildMov(originalWidth, scratch.AsOperand(), input));
+                    else if (policy == api::ExtensionRuling::CallerExtendsSigned)
+                         built.push_back(BuildMovsx(storeWidth, originalWidth, scratch.AsOperand(), input));
+                    else
+                         built.push_back(BuildMovzx(storeWidth, originalWidth, scratch.AsOperand(), input));
+                    built.push_back(BuildMov(storeWidth, outgoing, scratch.AsOperand()));
+               }
           }
-
-          if (this->IsSpilled(source))
-          {
-               const auto sourceSlot = this->EnsureStackSlot(source);
-               const RegisterIndex tempReg = this->_registerAllocator.Allocate(source);
-               built.push_back(BuildMov(width, RegisterOperand{tempReg}, sourceSlot));
-               built.push_back(BuildMov(width, OutgoingSlot(rspOffset), RegisterOperand{tempReg}));
-               this->_registerAllocator.Free(source);
-               std::ignore = this->ConsumeUse(source);
-               return built;
-          }
-
-          ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
-          const RegisterIndex sourceRegister = this->PhysicalRegisterOf(source);
-          built.push_back(BuildMov(width, OutgoingSlot(rspOffset), RegisterOperand{sourceRegister}));
-
-          const auto remainingUses = this->ConsumeUse(source);
-          if (remainingUses == 0) this->ReleaseRegister(source);
+          this->DereferenceAndMaybeFree(source);
           return built;
      }
 

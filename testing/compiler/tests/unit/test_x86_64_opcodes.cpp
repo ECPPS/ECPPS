@@ -904,3 +904,12 @@ TEST_CASE("x86-64 Opcodes - LEA instruction", "[codegen][x86_64][opcodes]")
           INFO("LEA RSI, [RDI] - copy address without dereferencing");
      }
 }
+
+TEST_CASE("x86-64 positive high-bit immediates retain a zero upper word", "[codegen][spill]")
+{
+     CHECK(AreEqual(
+          x8664::GenerateMovImmToMem64(0, 0, 0xffffffffULL),
+          {0xc7_b, 0x00_b, 0xff_b, 0xff_b, 0xff_b, 0xff_b, 0xc7_b, 0x40_b, 0x04_b, 0x00_b, 0x00_b, 0x00_b, 0x00_b}));
+     CHECK(AreEqual(x8664::GenerateMovImmToMem64(0, 0, 0xffffffffffffffffULL),
+                    {0x48_b, 0xc7_b, 0x00_b, 0xff_b, 0xff_b, 0xff_b, 0xff_b}));
+}

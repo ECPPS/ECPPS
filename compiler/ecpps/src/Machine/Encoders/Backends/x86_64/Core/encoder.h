@@ -566,6 +566,7 @@ namespace ecpps::abi::encoders::x8664
           void ReleaseRegister(ir::abstract::VirtualRegister reg);
           void TransferRegister(ir::abstract::VirtualRegister from, ir::abstract::VirtualRegister to);
 
+          void RecordStackDefinition(ir::abstract::VirtualRegister reg);
           void Redefine(ir::abstract::VirtualRegister reg, ir::abstract::State value);
 
           [[nodiscard]] StackOperand PassParameterViaStack(std::size_t stackIndex);
@@ -640,6 +641,8 @@ namespace ecpps::abi::encoders::x8664
                return this->_framePointer == FramePointer::Omit;
           }
           [[nodiscard]] std::vector<ir::abstract::Instruction> PrepareForCall(void);
+          void EmitIndirectCall(std::vector<ir::abstract::Instruction>& built, std::size_t functionIndex,
+                                ir::abstract::VirtualRegister target);
           void ReleaseArgumentRegisters(void);
 
           [[nodiscard]] bool IsClobberable(const RegisterIndex reg)

@@ -24,11 +24,18 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& destination = registerArray[0];
      const auto& source = registerArray[1];
 
-     if (this->IsMutable(destination) && this->IsMutable(source))
+     if (destination == source)
+     {
+          this->DereferenceAndMaybeFree(source);
+          return built;
+     }
+
+     if (this->IsLargeObject(destination) || (this->IsSpilled(destination) && this->IsSpilled(source)))
      {
           this->EmitMemoryCopy(built, MemoryLocation{.base = this->EnsureStackSlot(destination)},
                                MemoryLocation{.base = this->EnsureStackSlot(source)},
                                this->GetVRM().GetSize(destination));
+          this->RecordStackDefinition(destination);
           this->DereferenceAndMaybeFree(source);
           return built;
      }
@@ -41,20 +48,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           {
                built.push_back(BuildMov(width, this->EnsureStackSlot(destination), IntegerOperand{*immediate}));
 
-               this->DereferenceAndMaybeFree(source);
-               return built;
-          }
-
-          if (this->IsSpilled(source))
-          {
-               const StackOperand sourceSlot = this->EnsureStackSlot(source);
-               const StackOperand destinationSlot = this->EnsureStackSlot(destination);
-               const RegisterIndex scratchRegister = this->_registerAllocator.Allocate(destination);
-
-               built.push_back(BuildMov(width, RegisterOperand{scratchRegister}, sourceSlot));
-               built.push_back(BuildMov(width, destinationSlot, RegisterOperand{scratchRegister}));
-
-               this->_registerAllocator.Free(destination);
+               this->RecordStackDefinition(destination);
                this->DereferenceAndMaybeFree(source);
                return built;
           }
@@ -64,6 +58,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           const RegisterIndex sourceRegister = this->PhysicalRegisterOf(source);
           built.push_back(BuildMov(width, this->EnsureStackSlot(destination), RegisterOperand{sourceRegister}));
 
+          this->RecordStackDefinition(destination);
           this->DereferenceAndMaybeFree(source);
           return built;
      }

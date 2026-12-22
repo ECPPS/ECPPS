@@ -26,7 +26,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto destination = registerArray[0];
      const auto source = registerArray[1];
 
-     const bool large = this->IsLargeObject(destination) || this->IsMutable(destination);
+     const bool large = this->IsLargeObject(destination);
      const std::size_t size = std::max<std::size_t>(this->GetVRM().GetSize(destination), 1);
 
      const bool disposable =
@@ -104,8 +104,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      {
           built.push_back(BuildMov(width, this->EnsureStackSlot(destination), value.AsOperand()));
 
-          this->Redefine(destination, ir::abstract::State{});
-          this->_evicted.insert(destination.index);
+          this->RecordStackDefinition(destination);
           this->DereferenceAndMaybeFree(source);
           return built;
      }
@@ -146,7 +145,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           return scratch;
      };
 
-     if (this->IsLargeObject(source) || this->IsMutable(source))
+     if (this->IsLargeObject(source))
      {
           ecpps::detail::AppendRange(built, this->EnsureMaterialisation(destinationPointer));
           const bool pointerDisposable = destinationPointer != source &&

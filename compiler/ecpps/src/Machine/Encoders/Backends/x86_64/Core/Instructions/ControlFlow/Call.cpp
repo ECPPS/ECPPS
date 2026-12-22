@@ -37,6 +37,18 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::ReleaseArgumen
           this->Unlock(static_cast<RegisterIndex>(platform.IntegerParameterRegisterIndex(i)));
 }
 
+void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::EmitIndirectCall(
+     std::vector<ir::abstract::Instruction>& built, const std::size_t functionIndex,
+     const ir::abstract::VirtualRegister target)
+{
+     ecpps::detail::AppendRange(built, this->EnsureMaterialisation(target));
+     const auto reg = this->PhysicalRegisterOf(target);
+     if (this->ConsumeUse(target) == 0) this->ReleaseRegister(target);
+     else if (!this->_target->platform->IsCalleeSaved(std::to_underlying(reg)))
+          ecpps::detail::AppendRange(built, this->Evict(target));
+     built.push_back(BuildCallIndirect(functionIndex, reg));
+}
+
 template <>
 std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::
      EncoderImplementation<ecpps::ir::abstract::VirtualInstructionType::Call>(
@@ -49,14 +61,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      auto built = this->PrepareForCall();
      if (registerArray.size() == 1) built.push_back(BuildCall(registerArray[0].index));
      else
-     {
-          const auto& target = registerArray[1];
-          ecpps::detail::AppendRange(built, this->EnsureMaterialisation(target));
-          const auto targetRegister = this->PhysicalRegisterOf(target);
-          built.push_back(BuildCallIndirect(registerArray[0].index, targetRegister));
-          const auto remainingUses = this->ConsumeUse(target);
-          if (remainingUses == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
-     }
+          this->EmitIndirectCall(built, registerArray[0].index, registerArray[1]);
      this->ReleaseArgumentRegisters();
      return built;
 }

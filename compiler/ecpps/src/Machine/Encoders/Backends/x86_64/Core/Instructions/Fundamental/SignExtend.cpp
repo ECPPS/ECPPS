@@ -34,47 +34,6 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& destination = registerArray[0];
      const auto& source = registerArray[1];
 
-     if (this->IsSpilled(destination))
-     {
-          const Width destinationWidth = MapWidth(this->GetVRM().GetWidth(destination));
-          const Width sourceWidth = MapWidth(this->GetVRM().GetWidth(source));
-
-          if (const auto immediate = this->ImmediateOf(source); immediate.has_value())
-          {
-               using ImmediateType = std::remove_cvref_t<decltype(*immediate)>;
-               const auto extended = static_cast<ImmediateType>(
-                    SignExtendImmediate(static_cast<std::uint64_t>(*immediate),
-                                        static_cast<unsigned>(std::to_underlying(sourceWidth)) * 8U));
-
-               built.push_back(
-                    BuildMov(destinationWidth, this->EnsureStackSlot(destination), IntegerOperand{extended}));
-
-               this->DereferenceAndMaybeFree(source);
-               return built;
-          }
-
-          Operand sourceOperand{};
-          if (this->IsSpilled(source))
-          {
-               sourceOperand = this->EnsureStackSlot(source);
-          }
-          else
-          {
-               ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
-               sourceOperand = RegisterOperand{this->PhysicalRegisterOf(source)};
-          }
-
-          const StackOperand destinationSlot = this->EnsureStackSlot(destination);
-          const RegisterIndex scratchRegister = this->_registerAllocator.Allocate(destination);
-
-          built.push_back(BuildMovsx(destinationWidth, sourceWidth, RegisterOperand{scratchRegister}, sourceOperand));
-          built.push_back(BuildMov(destinationWidth, destinationSlot, RegisterOperand{scratchRegister}));
-
-          this->_registerAllocator.Free(destination);
-          this->DereferenceAndMaybeFree(source);
-          return built;
-     }
-
      if (!this->ImmediateOf(source).has_value() && !this->IsSpilled(source))
           ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
 
@@ -107,8 +66,8 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      if (const auto immediate = this->ImmediateOf(virtualSource); immediate.has_value())
      {
           using ImmediateType = std::remove_cvref_t<decltype(*immediate)>;
-          const auto extended = static_cast<ImmediateType>(SignExtendImmediate(
-               static_cast<std::uint64_t>(*immediate), static_cast<unsigned>(std::to_underlying(sourceWidth)) * 8U));
+          const auto extended = static_cast<ImmediateType>(
+               SignExtendImmediate(static_cast<std::uint64_t>(*immediate), std::to_underlying(sourceWidth)));
 
           const RegisterIndex destinationRegister = this->_registerAllocator.Allocate(owner);
           this->DereferenceAndMaybeFree(virtualSource);

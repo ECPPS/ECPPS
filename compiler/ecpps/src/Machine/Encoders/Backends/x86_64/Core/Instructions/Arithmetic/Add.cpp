@@ -26,8 +26,8 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& left = registerArray[1];
      const auto& right = registerArray[2];
 
-     runtime_assert(!this->IsSpilled(left) && !this->IsSpilled(right) && !this->IsSpilled(destination),
-                    "Add operands must not be spilled");
+     runtime_assert(!this->IsLargeObject(left) && !this->IsLargeObject(right) && !this->IsLargeObject(destination),
+                    "Add operands must fit in registers");
 
      if (!this->ImmediateOf(left).has_value()) ecpps::detail::AppendRange(built, EnsureMaterialisation(left));
      if (!this->ImmediateOf(right).has_value()) ecpps::detail::AppendRange(built, EnsureMaterialisation(right));
@@ -65,13 +65,23 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
 
      Operand source{};
      if (otherImmediate.has_value()) source = IntegerOperand{*otherImmediate};
+     else if (this->IsSpilled(other) && !this->GetVRM().IsMaterialised(other))
+          source = this->EnsureStackSlot(other);
      else
           source = RegisterOperand{this->PhysicalRegisterOf(other)};
 
      std::vector<ecpps::ir::abstract::Instruction> built{};
      RegisterIndex destinationRegister{};
 
-     if (accumulatorImmediate.has_value())
+     if (this->IsSpilled(accumulator) && !this->GetVRM().IsMaterialised(accumulator))
+     {
+          const auto accumulatorSlot = this->EnsureStackSlot(accumulator);
+          const auto accumulatorRemainingUses = this->ConsumeUse(accumulator);
+          destinationRegister = this->_registerAllocator.Allocate(owner);
+          built.push_back(BuildMov(width, RegisterOperand{destinationRegister}, accumulatorSlot));
+          if (accumulatorRemainingUses == 0 && !this->IsMutable(accumulator)) this->ReleaseRegister(accumulator);
+     }
+     else if (accumulatorImmediate.has_value())
      {
           std::ignore = this->ConsumeUse(accumulator);
           destinationRegister = this->_registerAllocator.Allocate(owner);

@@ -52,14 +52,10 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           built = this->PrepareForCall();
           if (target == nullptr) built.push_back(BuildCall(function.index));
           else
-          {
-               ecpps::detail::AppendRange(built, EnsureMaterialisation(*target));
-               const auto targetRegister = this->PhysicalRegisterOf(*target);
-               built.push_back(BuildCallIndirect(function.index, targetRegister));
-               if (this->ConsumeUse(*target) == 0 && !this->IsSpilled(*target)) this->ReleaseRegister(*target);
-          }
+               this->EmitIndirectCall(built, function.index, *target);
           this->ReleaseArgumentRegisters();
           built.push_back(BuildMov(width, this->EnsureStackSlot(destination), RegisterOperand{returnRegister}));
+          this->RecordStackDefinition(destination);
           return built;
      }
 
@@ -86,13 +82,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      auto built = this->PrepareForCall();
      if (registerArray.size() == 2) built.push_back(BuildCall(function.index));
      else
-     {
-          const auto& target = registerArray[2];
-          ecpps::detail::AppendRange(built, EnsureMaterialisation(target));
-          const auto targetRegister = this->PhysicalRegisterOf(target);
-          built.push_back(BuildCallIndirect(function.index, targetRegister));
-          if (this->ConsumeUse(target) == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
-     }
+          this->EmitIndirectCall(built, function.index, registerArray[2]);
      this->ReleaseArgumentRegisters();
 
      const RegisterIndex returnValueScratch =
@@ -142,10 +132,7 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      {
           const auto& callValue = *std::launder(reinterpret_cast<const values::IndirectCallResult*>(data.data()));
           const auto& target = std::get<1>(callValue.parameters);
-          ecpps::detail::AppendRange(built, EnsureMaterialisation(target));
-          const auto targetRegister = this->PhysicalRegisterOf(target);
-          built.push_back(BuildCallIndirect(std::get<0>(callValue.parameters).index, targetRegister));
-          if (this->ConsumeUse(target) == 0 && !this->IsSpilled(target)) this->ReleaseRegister(target);
+          this->EmitIndirectCall(built, std::get<0>(callValue.parameters).index, target);
      }
      else
      {

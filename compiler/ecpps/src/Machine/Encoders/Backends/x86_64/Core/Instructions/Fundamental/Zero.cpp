@@ -19,6 +19,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      if (size == 0) return out;
 
      this->EmitMemoryZero(out, MemoryLocation{.base = this->EnsureStackSlot(registerArray[0])}, size);
+     this->RecordStackDefinition(registerArray[0]);
      return out;
 }
 
@@ -47,5 +48,6 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           out, MemoryLocation{.base = this->EnsureStackSlot(registerArray[0])},
           MemoryLocation{.base = MemoryOperand{.relativeTo = pointer.Register(), .offset = 0}, .disposable = true},
           size);
+     this->RecordStackDefinition(registerArray[0]);
      return out;
 }

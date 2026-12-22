@@ -26,7 +26,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto tableIndex = static_cast<std::uint32_t>(registerArray[1].index);
      const auto tableOffset = static_cast<std::uint32_t>(registerArray[2].index);
 
-     runtime_assert(!this->IsSpilled(destination), "String address destination must not be spilled");
+     runtime_assert(!this->IsLargeObject(destination), "String address destination must fit in a register");
 
      ir::abstract::State newState{};
      newState.type = ir::abstract::StateType::Allocation;

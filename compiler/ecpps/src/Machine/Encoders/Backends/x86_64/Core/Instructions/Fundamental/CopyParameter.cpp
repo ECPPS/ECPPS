@@ -59,12 +59,14 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
                     width, RegisterOperand{scratch},
                     StackOperand{.offset = static_cast<std::uint32_t>(displacement), .isIncomingParameter = true}));
                built.push_back(BuildMov(width, destinationSlot, RegisterOperand{scratch}));
+               this->RecordStackDefinition(destination);
                this->Unlock(scratch);
                return built;
           }
 
           const auto abiRegister = static_cast<RegisterIndex>(platform.IntegerParameterRegisterIndex(parameterIndex));
           built.push_back(BuildMov(width, destinationSlot, RegisterOperand{abiRegister}));
+          this->RecordStackDefinition(destination);
           this->Unlock(abiRegister);
           return built;
      }
@@ -95,6 +97,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      if (this->IsSpilled(destination))
      {
           built.push_back(BuildMov(width, this->EnsureStackSlot(destination), RegisterOperand{abiRegister}));
+          this->RecordStackDefinition(destination);
           this->Unlock(abiRegister);
           return built;
      }
