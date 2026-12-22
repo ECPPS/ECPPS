@@ -24,42 +24,6 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& destination = registerArray[0];
      const auto& source = registerArray[1];
 
-     if (this->IsSpilled(destination))
-     {
-          const Width destinationWidth = MapWidth(this->GetVRM().GetWidth(destination));
-          const Width sourceWidth = MapWidth(this->GetVRM().GetWidth(source));
-
-          if (const auto immediate = this->ImmediateOf(source); immediate.has_value())
-          {
-               built.push_back(
-                    BuildMov(destinationWidth, this->EnsureStackSlot(destination), IntegerOperand{*immediate}));
-
-               this->DereferenceAndMaybeFree(source);
-               return built;
-          }
-
-          Operand sourceOperand{};
-          if (this->IsSpilled(source))
-          {
-               sourceOperand = this->EnsureStackSlot(source);
-          }
-          else
-          {
-               ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
-               sourceOperand = RegisterOperand{this->PhysicalRegisterOf(source)};
-          }
-
-          const StackOperand destinationSlot = this->EnsureStackSlot(destination);
-          const RegisterIndex scratchRegister = this->_registerAllocator.Allocate(destination);
-
-          built.push_back(BuildMovzx(destinationWidth, sourceWidth, RegisterOperand{scratchRegister}, sourceOperand));
-          built.push_back(BuildMov(destinationWidth, destinationSlot, RegisterOperand{scratchRegister}));
-
-          this->_registerAllocator.Free(destination);
-          this->DereferenceAndMaybeFree(source);
-          return built;
-     }
-
      if (!this->ImmediateOf(source).has_value() && !this->IsSpilled(source))
           ecpps::detail::AppendRange(built, EnsureMaterialisation(source));
 
@@ -88,6 +52,18 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
 
      const Width sourceWidth = MapWidth(this->GetVRM().GetWidth(virtualSource));
      const Width destinationWidth = MapWidth(this->GetVRM().GetWidth(owner));
+
+     if (const auto immediate = this->ImmediateOf(virtualSource))
+     {
+          const auto bits = std::to_underlying(sourceWidth);
+          const auto extended = bits == 64 ? *immediate : *immediate & ((std::uint64_t{1} << bits) - 1);
+          const auto reg = this->_registerAllocator.Allocate(owner);
+          this->DereferenceAndMaybeFree(virtualSource);
+          return {
+               .instructions = {BuildMov(destinationWidth, RegisterOperand{reg}, IntegerOperand{extended})},
+               .assignedRegister = reg,
+          };
+     }
 
      if (this->IsSpilled(virtualSource))
      {

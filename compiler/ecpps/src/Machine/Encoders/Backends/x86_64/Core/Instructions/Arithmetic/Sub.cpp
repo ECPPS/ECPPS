@@ -60,27 +60,29 @@ ecpps::abi::encoders::x8664::MaterialisationOutcome ecpps::abi::encoders::x8664:
      std::vector<ecpps::ir::abstract::Instruction> built{};
      RegisterIndex destinationRegister{};
 
-     Operand source{};
-     if (otherImmediate.has_value()) source = IntegerOperand{*otherImmediate};
-     else if (this->GetVRM().IsMaterialised(other))
-          source = RegisterOperand{this->PhysicalRegisterOf(other)};
-     else
-          source = MemoryOperand{.relativeTo = this->PhysicalRegisterOf(other)};
-
      if (accumulator == other)
      {
-          const auto remainingUses = this->ConsumeUse(accumulator);
-
+          this->DereferenceAndMaybeFree(accumulator);
+          this->DereferenceAndMaybeFree(other);
           destinationRegister = this->_registerAllocator.Allocate(owner);
-
           built.push_back(BuildMov(width, RegisterOperand{destinationRegister}, IntegerOperand{0}));
-
-          if (remainingUses == 0 && !this->IsMutable(accumulator)) this->ReleaseRegister(accumulator);
-
           return {.instructions = std::move(built), .assignedRegister = destinationRegister};
      }
 
-     if (accumulatorImmediate.has_value())
+     Operand source{};
+     if (otherImmediate) source = IntegerOperand{*otherImmediate};
+     else if (this->IsSpilled(other) && !this->GetVRM().IsMaterialised(other))
+          source = this->EnsureStackSlot(other);
+     else
+          source = RegisterOperand{this->PhysicalRegisterOf(other)};
+
+     if (this->IsSpilled(accumulator) && !this->GetVRM().IsMaterialised(accumulator))
+     {
+          destinationRegister = this->_registerAllocator.Allocate(owner);
+          built.push_back(BuildMov(width, RegisterOperand{destinationRegister}, this->EnsureStackSlot(accumulator)));
+          this->DereferenceAndMaybeFree(accumulator);
+     }
+     else if (accumulatorImmediate.has_value())
      {
           std::ignore = this->ConsumeUse(accumulator);
           destinationRegister = this->_registerAllocator.Allocate(owner);

@@ -25,8 +25,8 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& destination = registerArray[0];
      const auto& operand = registerArray[1];
 
-     runtime_assert(!this->IsSpilled(operand) && !this->IsSpilled(destination),
-                    "Binary complement operands must not be spilled");
+     runtime_assert(!this->IsLargeObject(operand) && !this->IsLargeObject(destination),
+                    "Binary complement operands must fit in registers");
 
      if (!this->ImmediateOf(operand).has_value()) ecpps::detail::AppendRange(built, EnsureMaterialisation(operand));
 

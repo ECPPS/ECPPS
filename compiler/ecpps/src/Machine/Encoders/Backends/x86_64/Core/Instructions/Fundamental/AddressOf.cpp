@@ -23,7 +23,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& destination = registerArray[0];
      const auto& source = registerArray[1];
 
-     runtime_assert(!this->IsSpilled(destination), "Address-of destination must not be spilled");
+     runtime_assert(!this->IsLargeObject(destination), "Address-of destination must fit in a register");
 
      ir::abstract::State newState{};
      newState.type = ir::abstract::StateType::Allocation;

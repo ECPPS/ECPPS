@@ -26,8 +26,8 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& left = registerArray[1];
      const auto& right = registerArray[2];
 
-     runtime_assert(!this->IsSpilled(left) && !this->IsSpilled(right) && !this->IsSpilled(destination),
-                    "LeftShift operands must not be spilled");
+     runtime_assert(!this->IsLargeObject(left) && !this->IsLargeObject(right) && !this->IsLargeObject(destination),
+                    "LeftShift operands must fit in registers");
 
      const bool countIsImmediate = this->ImmediateOf(right).has_value();
      if (!countIsImmediate)
@@ -148,8 +148,8 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      const auto& left = registerArray[1];
      const auto& right = registerArray[2];
 
-     runtime_assert(!this->IsSpilled(left) && !this->IsSpilled(right) && !this->IsSpilled(destination),
-                    "RightShift operands must not be spilled");
+     runtime_assert(!this->IsLargeObject(left) && !this->IsLargeObject(right) && !this->IsLargeObject(destination),
+                    "RightShift operands must fit in registers");
 
      const bool countIsImmediate = this->ImmediateOf(right).has_value();
      if (!countIsImmediate)

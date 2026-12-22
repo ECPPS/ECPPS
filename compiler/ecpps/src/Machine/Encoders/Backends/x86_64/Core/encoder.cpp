@@ -16,6 +16,7 @@
 #include "Execution/Operations.h"
 #include "Machine/Encoders/API/Target.h"
 #include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
+#include "Machine/Encoders/Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
 #include "Parsing/Tokeniser.h"
 #include "RuntimeAssert.h"
 #include "Shared/Diagnostics.h"
@@ -375,15 +376,15 @@ std::string ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Stringi
      }
      case X8664InstructionName::LeftShift:
      {
-          runtime_assert(instruction.description.size() == sizeof(SubInstruction), "invalid LEFT-SHIFT");
-          const auto* shift = std::launder(reinterpret_cast<const SubInstruction*>(instruction.description.data()));
+          runtime_assert(instruction.description.size() == sizeof(ShiftInstruction), "invalid LEFT-SHIFT");
+          const auto* shift = std::launder(reinterpret_cast<const ShiftInstruction*>(instruction.description.data()));
           return std::format("LEFT-SHIFT.{} {}, {}", ToString(shift->width), ToString(shift->modifiedDestination),
                              ToString(shift->source));
      }
      case X8664InstructionName::RightShift:
      {
-          runtime_assert(instruction.description.size() == sizeof(SubInstruction), "invalid RIGHT-SHIFT");
-          const auto* shift = std::launder(reinterpret_cast<const SubInstruction*>(instruction.description.data()));
+          runtime_assert(instruction.description.size() == sizeof(ShiftInstruction), "invalid RIGHT-SHIFT");
+          const auto* shift = std::launder(reinterpret_cast<const ShiftInstruction*>(instruction.description.data()));
           return std::format("RIGHT-SHIFT.{} {}, {}", ToString(shift->width), ToString(shift->modifiedDestination),
                              ToString(shift->source));
      }
@@ -552,8 +553,12 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           this->CollectDependencies(source, required);
 
      for (const auto& cell : this->_registerAllocator.Snapshot())
-          if (cell.owner.has_value() && !required.contains(cell.owner->index))
+     {
+          if (!cell.owner || required.contains(cell.owner->index)) continue;
+          if (this->_remainingUses[cell.owner->index] == 0) this->ReleaseRegister(*cell.owner);
+          else
                this->_evictable.insert(cell.owner->index);
+     }
 
      const bool hasDestination = instruction.type != ir::abstract::VirtualInstructionType::Return &&
                                  instruction.type != ir::abstract::VirtualInstructionType::ReturnAggregate &&
@@ -730,8 +735,10 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
                ecpps::detail::AppendRange(instructions, EnsureMaterialisation(source));
 
           const auto width = MapWidth(GetVRM().GetWidth(destination));
-          const auto reg = this->_registerAllocator.Allocate(destination);
-          const RegisterOperand output{reg};
+          const bool spilled = IsSpilled(destination);
+          ScratchRegister temporary{this->_registerAllocator};
+          const auto reg = temporary.Register();
+          const auto output = temporary.AsOperand();
           const auto lhs = RegisterOperand{PhysicalRegisterOf(operands[1])};
           ir::abstract::Instruction operation{};
           operation.description.resize(sizeof(ConditionalInstruction));
@@ -763,6 +770,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
                };
           }
           instructions.push_back(std::move(operation));
+          if (!isSelect && width != Width::W8) instructions.push_back(BuildMovzx(width, Width::W8, output, output));
           if (!isSelect && (this->_boolean.falsity != 0 || this->_boolean.truth != 1))
           {
                instructions.push_back(BuildArithmeticNegatation(width, output));
@@ -771,14 +779,17 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
                instructions.push_back(BuildBinaryXor(width, output, IntegerOperand{_boolean.falsity}));
           }
           for (const auto source : ir::abstract::SourceRegistersOf(instruction)) DereferenceAndMaybeFree(source);
-          if (IsSpilled(destination))
+          if (spilled)
           {
                instructions.push_back(BuildMov(width, EnsureStackSlot(destination), output));
-               this->_registerAllocator.Free(destination);
-               this->_evicted.insert(destination.index);
+               RecordStackDefinition(destination);
           }
           else
+          {
+               Redefine(destination, {});
+               temporary.Commit(destination);
                SetMaterialisedRegister(destination, reg);
+          }
           break;
      }
      case ecpps::ir::abstract::VirtualInstructionType::CompareAndJump:
@@ -820,19 +831,15 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      default: throw TracedException("Unknown instruction");
      }
 
-     switch (instruction.type)
+     using Type = ir::abstract::VirtualInstructionType;
+     if (instruction.type == Type::IndirectStore || instruction.type == Type::Call ||
+         instruction.type == Type::CallWithResult || instruction.type == Type::CallWithAggregateResult)
      {
-     case ecpps::ir::abstract::VirtualInstructionType::Copy:
-     case ecpps::ir::abstract::VirtualInstructionType::CopyInteger:
-     case ecpps::ir::abstract::VirtualInstructionType::Truncate:
-     case ecpps::ir::abstract::VirtualInstructionType::Reinterpret:
-          if (!instruction.operands.empty() && this->IsSpilled(instruction.operands[0]))
+          for (const auto index : this->_addressTaken)
           {
-               this->ReleaseRegister(instruction.operands[0]); // frees the stale register copy, if any
-               this->_evicted.insert(instruction.operands[0].index);
+               const ir::abstract::VirtualRegister reg{index};
+               if (this->GetVRM().IsMaterialised(reg)) this->RecordStackDefinition(reg);
           }
-          break;
-     default: break;
      }
 
      instructions.insert(instructions.begin(), this->_pendingSpills.begin(), this->_pendingSpills.end());
@@ -869,11 +876,11 @@ std::optional<std::uint64_t> ecpps::abi::encoders::x8664::X8664VirtualInstructio
      const auto& valueBase = *std::launder(reinterpret_cast<const AssignedValueBase*>(value.data.data()));
      if (valueBase.type != AssignedValueType::CopyInteger) return std::nullopt;
 
-     if (this->_evicted.contains(reg.index) || this->IsSpilled(reg) || this->GetVRM().IsMaterialised(reg))
-          return std::nullopt;
-
      const auto& copyValue = *std::launder(reinterpret_cast<const values::CopyIntegerToRegister*>(value.data.data()));
-     return std::get<0>(copyValue.parameters);
+     const auto literal = std::get<0>(copyValue.parameters);
+     if (this->GetVRM().GetWidth(reg) == 64 && !std::in_range<std::int32_t>(static_cast<std::int64_t>(literal)))
+          return std::nullopt;
+     return literal;
 }
 std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::
      ClearRegister(RegisterIndex reg, ir::abstract::VirtualRegister keep)
@@ -1400,6 +1407,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
 {
      const bool spilled = this->IsSpilled(virtualRegister);
 
+     if (this->IsLargeObject(virtualRegister)) return {};
      if (this->_evicted.contains(virtualRegister.index))
      {
           const auto slot = this->EnsureStackSlot(virtualRegister);
@@ -1564,9 +1572,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           const auto width = MapWidth(this->GetVRM().GetWidth(virtualRegister));
 
           outcome.instructions.push_back(BuildMov(width, slot, RegisterOperand{outcome.assignedRegister}));
-          this->_registerAllocator.Free(virtualRegister);
-          this->GetVRM().ClearMaterialisation(virtualRegister);
-          this->_evicted.insert(virtualRegister.index);
+          this->RecordStackDefinition(virtualRegister);
      }
 
      return std::move(outcome.instructions);
@@ -1644,6 +1650,14 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           },
           operand);
 }
+void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::RecordStackDefinition(
+     const ir::abstract::VirtualRegister reg)
+{
+     runtime_assert(this->_stackSlots.contains(reg.index), "Missing stack definition");
+     this->Redefine(reg, {});
+     if (!this->IsLargeObject(reg)) this->_evicted.insert(reg.index);
+}
+
 // Keep this by-value sink to move temporary states into the register map.
 void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Redefine(
      ecpps::ir::abstract::VirtualRegister reg,
@@ -1670,7 +1684,7 @@ ecpps::abi::encoders::x8664::Operand ecpps::abi::encoders::x8664::X8664VirtualIn
           const auto incomingBaseOffset =
                this->OmitsFramePointer() ? this->_stackFrameSize + this->SavedRegistersSize() + sizeof(std::uint64_t)
                                          : 2 * sizeof(std::uint64_t);
-          const auto offset = incomingBaseOffset + stack->offset;
+          const auto offset = incomingBaseOffset + this->_target->platform->InitialStackReserve() + stack->offset;
           const auto base = this->OmitsFramePointer() ? RegisterIndex::Rsp : RegisterIndex::Rbp;
           return MemoryOperand{.relativeTo = base, .offset = static_cast<std::int32_t>(offset)};
      }
@@ -1722,6 +1736,14 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::ResolveStackOp
                sub->source = this->ResolveStackOperand(sub->source);
                break;
           }
+          case X8664InstructionName::SignExtend:
+          case X8664InstructionName::ZeroExtend:
+          {
+               auto* extend = std::launder(reinterpret_cast<MovExtendInstruction*>(instruction.description.data()));
+               extend->source = ResolveStackOperand(extend->source);
+               extend->destination = ResolveStackOperand(extend->destination);
+               break;
+          }
           case X8664InstructionName::Cmp:
           {
                auto* c = std::launder(reinterpret_cast<CmpInstruction*>(instruction.description.data()));
@@ -1742,7 +1764,9 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Finalise(
      const std::size_t rawSize = this->_outgoingReserve + this->_localsSize;
      this->_stackFrameSize = rawSize;
 
-     if (rawSize != 0 || !this->_savedRegisters.empty())
+     const bool hasCall =
+          std::ranges::contains(instructions, X8664InstructionName::Call, &ir::abstract::Instruction::opcode);
+     if (rawSize != 0 || !this->_savedRegisters.empty() || hasCall)
      {
           const std::size_t alignment = this->_target->platform->StackAlignment();
           if (alignment != 0)
@@ -1757,7 +1781,7 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Finalise(
 
      this->ResolveStackOperands(instructions);
 
-     if (this->_stackFrameSize == 0 && this->_savedRegisters.empty()) return;
+     if (this->_stackFrameSize == 0 && this->_savedRegisters.empty() && !hasCall) return;
 
      this->InsertPrologue(instructions);
      this->InsertEpilogue(instructions);
@@ -1806,6 +1830,80 @@ std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8
           {
                const auto* sub = std::launder(reinterpret_cast<const SubInstruction*>(instruction.description.data()));
                record(sub->modifiedDestination);
+               break;
+          }
+          case X8664InstructionName::BinaryAnd:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const BinaryAndInstruction*>(instruction.description.data()));
+               record(value->modifiedDestination);
+               break;
+          }
+          case X8664InstructionName::BinaryOr:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const BinaryOrInstruction*>(instruction.description.data()));
+               record(value->modifiedDestination);
+               break;
+          }
+          case X8664InstructionName::BinaryXor:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const BinaryXorInstruction*>(instruction.description.data()));
+               record(value->modifiedDestination);
+               break;
+          }
+          case X8664InstructionName::LeftShift:
+          case X8664InstructionName::RightShift:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const ShiftInstruction*>(instruction.description.data()));
+               record(value->modifiedDestination);
+               break;
+          }
+          case X8664InstructionName::Neg:
+          {
+               const auto* value = std::launder(
+                    reinterpret_cast<const ArithmeticNegationInstruction*>(instruction.description.data()));
+               record(value->modifiedOperand);
+               break;
+          }
+          case X8664InstructionName::BitwiseNot:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const BitwiseNotInstruction*>(instruction.description.data()));
+               record(value->modifiedOperand);
+               break;
+          }
+          case X8664InstructionName::SignExtend:
+          case X8664InstructionName::ZeroExtend:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const MovExtendInstruction*>(instruction.description.data()));
+               record(value->destination);
+               break;
+          }
+          case X8664InstructionName::FunctionAddress:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const FunctionAddressInstruction*>(instruction.description.data()));
+               record(value->destination);
+               break;
+          }
+          case X8664InstructionName::Cmov:
+          case X8664InstructionName::Setcc:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const ConditionalInstruction*>(instruction.description.data()));
+               record(RegisterOperand{value->destination});
+               break;
+          }
+          case X8664InstructionName::Xchg:
+          {
+               const auto* value =
+                    std::launder(reinterpret_cast<const XchgInstruction*>(instruction.description.data()));
+               record(value->modifiedDestination);
+               record(value->modifiedSource);
                break;
           }
           default: break;
@@ -2071,7 +2169,7 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::ComputeLivenes
 bool ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::IsRematerialisable(
      const ir::abstract::VirtualRegister reg)
 {
-     if (this->IsMutable(reg)) return false;
+     if (this->IsMutable(reg) || this->_addressTaken.contains(reg.index)) return false;
      const auto& value = this->GetVRM().GetValue(reg);
      if (value.type != ir::abstract::StateType::Allocation) return false;
      return std::launder(reinterpret_cast<const AssignedValueBase*>(value.data.data()))->type ==
@@ -2105,7 +2203,7 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BeginBlock(
      {
           const ir::abstract::VirtualRegister reg{.index = v};
           this->_evicted.erase(v);
-          if (this->IsRematerialisable(reg)) continue;
+          if (this->IsLargeObject(reg) || this->IsRematerialisable(reg)) continue;
           std::ignore = this->EnsureStackSlot(reg);
           this->_evicted.insert(v);
      }
@@ -2121,7 +2219,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
      for (const auto v : live)
      {
           const ir::abstract::VirtualRegister reg{.index = v};
-          if (this->IsRematerialisable(reg) || this->_evicted.contains(v)) continue;
+          if (this->IsRematerialisable(reg) || this->_evicted.contains(v) || this->_addressTaken.contains(v)) continue;
 
           this->_pendingSpills.clear();
           this->_evictable.clear();
