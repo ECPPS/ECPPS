@@ -1326,7 +1326,7 @@ ecpps::Expression ecpps::ir::IR::ParseBinaryExpression(const ast::BinaryOperator
           [[maybe_unused]] const auto* discardedValue = LowerExpression(std::move(left), this->_built);
           return right;
      }
-     default: throw TracedException(std::logic_error("Invalid binary operator"));
+     default: throw TracedException(std::logic_error(std::format("Invalid binary operator {}", ToString(operator_))));
      }
 }
 

@@ -402,7 +402,7 @@ static std::vector<std::byte> BuildIdataBuffer(std::uint32_t idataVA,
           ensureSize(descPos + descriptorSize);
           std::memcpy(buffer.data() + descPos, &desc, descriptorSize);
 
-          ++descIndex;
+          descIndex++;
      }
 
      ecpps::linker::win::ImageImportDescriptor zero{};
@@ -614,7 +614,7 @@ std::vector<std::byte> ecpps::linker::win::PEImage::ToBytes(const std::string& i
           sectionHeadersPtr->VirtualSize =
                AlignUp(static_cast<std::uint32_t>(section.data.size()), this->ntHeaders.optionalHeader.fileAlignment);
           sectionHeadersPtr->Characteristics = static_cast<std::uint32_t>(section.flags);
-          ++sectionHeadersPtr;
+          sectionHeadersPtr++;
      }
 
      // Copy section data

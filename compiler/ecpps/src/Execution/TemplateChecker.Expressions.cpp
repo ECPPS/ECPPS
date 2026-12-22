@@ -20,10 +20,11 @@ namespace ecpps::ir
           scope.SetLocals(locals);
           for (const auto& binding : this->_bindings)
           {
-               if (binding.type == nullptr || IsDependent(binding.type)) continue;
-               if (binding.typeName) scope.typeAliases.insert_or_assign(binding.name, binding.type);
+               if (binding.type == nullptr) continue;
+               const auto* bindingType = IsDependent(binding.type) ? &this->_unknown : binding.type;
+               if (binding.typeName) scope.typeAliases.insert_or_assign(binding.name, bindingType);
                else
-                    locals->push_back({.local = Variable{binding.name, binding.type, StorageDuration::Automatic}});
+                    locals->push_back({.local = Variable{binding.name, bindingType, StorageDuration::Automatic}});
           }
           context.contextSequence.push_back(std::make_shared<FunctionContext>(&scope, scope.returnType));
           IR scratch{&context};

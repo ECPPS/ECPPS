@@ -485,29 +485,78 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
                                                         expression.Source());
                     }
      }
-     else
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
      {
-          for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+          const auto* function = dynamic_cast<const FunctionContext*>(context.get());
+          if (function == nullptr) continue;
+          const auto* functionScope = dynamic_cast<const FunctionScope*>(&context->GetScope());
+          const auto* parentClassScope =
+               functionScope != nullptr ? dynamic_cast<const ClassScope*>(functionScope->parentScope) : nullptr;
+          if (function->thisType == nullptr &&
+              (functionScope == nullptr || functionScope->isStatic ||
+               (functionScope->memberClassInfo == nullptr && parentClassScope == nullptr)))
+               continue;
+
+          const auto* thisPointer =
+               function->thisType != nullptr ? function->thisType->CastTo<typeSystem::PointerType>() : nullptr;
+          const auto* classType =
+               thisPointer != nullptr ? thisPointer->BaseType()->CastTo<typeSystem::ClassType>() : nullptr;
+          const auto* parentClassInfo =
+               parentClassScope != nullptr ? &GetTypeContext().Class(parentClassScope->id) : nullptr;
+          const std::array<const typeSystem::ClassInfo*, 3> classInfos{
+               functionScope != nullptr ? functionScope->memberClassInfo : nullptr,
+               classType != nullptr ? &classType->Info() : nullptr,
+               parentClassInfo,
+          };
+          for (const auto* classInfo : classInfos)
           {
-               const auto* function = dynamic_cast<const FunctionContext*>(context.get());
-               if (function == nullptr || function->thisType == nullptr) continue;
-               const auto* thisPointer = function->thisType->CastTo<typeSystem::PointerType>();
-               const auto* classType =
-                    thisPointer != nullptr ? thisPointer->BaseType()->CastTo<typeSystem::ClassType>() : nullptr;
-               if (classType == nullptr) break;
-               for (const auto& field : classType->Info().fields)
+               if (classInfo == nullptr) continue;
+               for (const auto& field : classInfo->fields)
                     if (!field.name.empty() && field.name == name)
                     {
+                         const auto* thisType =
+                              function->thisType != nullptr
+                                   ? function->thisType
+                                   : PointerTo(GetTypeContext().Get(TypeRequest{
+                                          .kind = TypeKind::Compound,
+                                          .qualifiers =
+                                               functionScope != nullptr && functionScope->memberClassInfo != nullptr
+                                                    ? detail::QualifiersFrom(
+                                                           functionScope->memberFunctionInfo.isConst,
+                                                           functionScope->memberFunctionInfo.isVolatile)
+                                                    : typeSystem::Qualifiers{},
+                                          .data = ClassRequest{.id = classInfo->id},
+                                     }));
                          auto objectPointer = std::make_unique<PRValue>(
-                              function->thisType,
+                              thisType,
                               std::unique_ptr<high::ThisExpressionNode, IRDeleter>{new (
                                    *this->GetContext().nodeAllocator) high::ThisExpressionNode(expression.Source())},
                               false);
-                         return this->BuildMemberAccess(std::move(objectPointer), classType->Info(), field,
+                         return this->BuildMemberAccess(std::move(objectPointer), *classInfo, field,
                                                         expression.Source());
                     }
-               break;
           }
+     }
+
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+     {
+          const auto* classContext = dynamic_cast<const ClassContext*>(context.get());
+          if (classContext == nullptr) continue;
+          const auto& classInfo = GetTypeContext().Class(classContext->classId);
+          for (const auto& field : classInfo.fields)
+               if (!field.name.empty() && field.name == name)
+               {
+                    const auto* objectType = GetTypeContext().Get(TypeRequest{
+                         .kind = TypeKind::Compound,
+                         .data = ClassRequest{.id = classInfo.id},
+                    });
+                    auto objectPointer = std::make_unique<PRValue>(
+                         PointerTo(objectType),
+                         std::unique_ptr<high::ThisExpressionNode, IRDeleter>{
+                              new (*this->GetContext().nodeAllocator) high::ThisExpressionNode(expression.Source())},
+                         false);
+                    return this->BuildMemberAccess(std::move(objectPointer), classInfo, field, expression.Source());
+               }
      }
 
      if (this->_objectInitialisationStack.empty())
