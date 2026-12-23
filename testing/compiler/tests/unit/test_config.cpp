@@ -43,3 +43,21 @@ TEST_CASE("Compiler config selects IR optimisation passes", "[unit][config]")
      const auto individual = MakeConfig({"ecpps", "/O:dce", "source.cpp"});
      CHECK((individual.optimisations.IsEnabled(ecpps::Optimisation::DeadCodeElimination)));
 }
+
+TEST_CASE("Compiler config selects named inline and instruction-cache policies", "[unit][config][optimiser]")
+{
+     const auto preset = MakeConfig({"ecpps", "/Os", "source.cpp"});
+     CHECK((preset.optimisations.inlinePolicy == ecpps::InlinePolicy::Size));
+     CHECK(preset.optimisations.IsEnabled(ecpps::Optimisation::InlineRegularFunctions));
+     CHECK(preset.optimisations.IsEnabled(ecpps::Optimisation::DeadCodeElimination));
+
+     const auto size = MakeConfig({"ecpps", "/O2", "/inline-policy:size", "/icache-size:32768", "source.cpp"});
+
+     CHECK((size.optimisations.inlinePolicy == ecpps::InlinePolicy::Size));
+     CHECK((size.optimisations.IsEnabled(ecpps::Optimisation::InlineRegularFunctions)));
+     CHECK((size.l1InstructionCacheBytes == 32768));
+
+     const auto speed = MakeConfig({"ecpps", "/inline-policy:speed", "source.cpp"});
+     CHECK((speed.optimisations.inlinePolicy == ecpps::InlinePolicy::Speed));
+     CHECK_FALSE(speed.l1InstructionCacheBytes.has_value());
+}

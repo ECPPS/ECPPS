@@ -5,7 +5,8 @@ namespace ecpps::optimisations
 {
      struct InlinePass
      {
-          explicit InlinePass(BumpAllocator& allocator) noexcept : _allocator(&allocator)
+          explicit InlinePass(BumpAllocator& allocator, const InlinePolicy policy = InlinePolicy::Speed) noexcept
+              : _allocator(&allocator), _policy(policy)
           {
           }
 
@@ -17,5 +18,7 @@ namespace ecpps::optimisations
 
      private:
           BumpAllocator* _allocator;
+          InlinePolicy _policy;
      };
+
 } // namespace ecpps::optimisations

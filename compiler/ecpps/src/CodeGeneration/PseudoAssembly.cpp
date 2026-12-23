@@ -15,6 +15,7 @@
 #include "AbstractNodes.h"
 #include "Execution/NodeBase.h"
 #include "Nodes.h"
+#include "Optimiser/TargetPipeline.h"
 #include "Optimiser/passes/deadCode.h"
 #include "Shared/Error.h"
 
@@ -54,7 +55,7 @@ static bool HasUnsupportedExternalClassABI(const ecpps::ir::FunctionScope& scope
      }
 
      return std::ranges::any_of(scope.parameters,
-                                [&platform](const auto& parameter)
+                                [&platform](const ecpps::ir::FunctionScope::Parameter& parameter)
                                 {
                                      return HasUnsupportedExternalClassArgument(parameter, platform);
                                 });
@@ -1346,6 +1347,21 @@ void ecpps::codegen::ParsingContext::ParseDereferenceNode(const ir::SSADerefNode
      };
      this->instructions.push_back(instruction);
 }
+std::size_t ecpps::codegen::ParsingContext::ControlFlowTarget(const ir::abstract::VirtualInstruction& instruction)
+{
+     using Type = ir::abstract::VirtualInstructionType;
+     if (instruction.type == Type::UnconditionalJump) return instruction.operands[0].index;
+     if (instruction.type == Type::CompareAndJump) return instruction.operands[3].index;
+     return std::numeric_limits<std::size_t>::max();
+}
+
+std::size_t ecpps::codegen::ParsingContext::SkipControlFlowLabels(
+     const std::vector<ir::abstract::VirtualInstruction>& code, const std::size_t count, std::size_t index)
+{
+     while (index < count && code[index].type == ir::abstract::VirtualInstructionType::Label) index++;
+     return index;
+}
+
 void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
 {
      using Type = ir::abstract::VirtualInstructionType;
@@ -1356,19 +1372,12 @@ void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
                this->diagnostics.push_back(std::make_unique<diagnostics::TypeError>(
                     std::format("Undefined label '{}'", node->Name()), node->Source()));
 
-     const auto targetOf = [](const ir::abstract::VirtualInstruction& i) -> std::size_t
-     {
-          if (i.type == Type::UnconditionalJump) return i.operands[0].index;
-          if (i.type == Type::CompareAndJump) return i.operands[3].index;
-          return None;
-     };
-
      if (!optimiseDeadJumps)
      {
           std::erase_if(this->instructions,
                         [&](const ir::abstract::VirtualInstruction& i)
                         {
-                             const auto t = targetOf(i);
+                             const auto t = ControlFlowTarget(i);
                              return t != None && !this->definedLabels.contains(t);
                         });
           return;
@@ -1385,17 +1394,11 @@ void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
           for (std::size_t i = 0; i < count; i++)
                if (code[i].type == Type::Label) position[code[i].operands[0].index] = i;
 
-          const auto skipLabels = [&](std::size_t i)
-          {
-               while (i < count && code[i].type == Type::Label) i++;
-               return i;
-          };
-
           std::vector<bool> dead(count, false);
 
           for (std::size_t i = 0; i < count; i++)
           {
-               const auto original = targetOf(code[i]);
+               const auto original = ControlFlowTarget(code[i]);
                if (original == None) continue;
                if (!position.contains(original))
                {
@@ -1405,9 +1408,9 @@ void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
                auto targetIndex = original;
                for (int hops = 0; hops < 32; hops++)
                {
-                    const auto next = skipLabels(position[targetIndex]);
+                    const auto next = SkipControlFlowLabels(code, count, position[targetIndex]);
                     if (next >= count || code[next].type != Type::UnconditionalJump) break;
-                    const auto onward = targetOf(code[next]);
+                    const auto onward = ControlFlowTarget(code[next]);
                     if (onward == targetIndex || !position.contains(onward)) break;
                     targetIndex = onward;
                }
@@ -1419,7 +1422,7 @@ void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
 
           for (std::size_t i = 0; i < count; i++)
           {
-               const auto targetIndex = targetOf(code[i]);
+               const auto targetIndex = ControlFlowTarget(code[i]);
                if (targetIndex == None || dead[i]) continue;
                for (std::size_t j = i + 1; j < count && code[j].type == Type::Label; j++)
                     if (code[j].operands[0].index == targetIndex)
@@ -1431,7 +1434,7 @@ void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
 
           std::unordered_map<std::size_t, std::size_t> references{};
           for (std::size_t i = 0; i < count; i++)
-               if (!dead[i] && targetOf(code[i]) != None) references[targetOf(code[i])]++;
+               if (!dead[i] && ControlFlowTarget(code[i]) != None) references[ControlFlowTarget(code[i])]++;
 
           bool unreachable = false;
           for (std::size_t i = 0; i < count; i++)
@@ -1584,6 +1587,8 @@ void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, S
           source.compiledRoutines.push_back(std::move(routine));
      }
      config.stringArray = context.GetStringSection();
+     ecpps::optimisations::RunRoutineOptimisationPipeline(source.compiledRoutines, *target, config.optimisations,
+                                                          config.l1InstructionCacheBytes);
 }
 void ecpps::codegen::ParsingContext::ParseCompareNode(const ir::SSACompareNode& node, const ir::SSABranchNode* branch)
 {

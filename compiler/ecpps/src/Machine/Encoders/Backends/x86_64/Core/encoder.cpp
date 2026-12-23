@@ -340,7 +340,27 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           {
                if (index == last && endsInTerminator)
                     ecpps::detail::AppendRange(instructions, this->FlushLiveOut(block));
-               ecpps::detail::AppendRange(instructions, EncodeSingle(input[index]));
+               auto encoded = EncodeSingle(input[index]);
+               const auto& source = input[index];
+               if (source.memoryEffect)
+               {
+                    const auto operand = source.memoryEffect->isWrite ? 0uz : 1uz;
+                    const auto slot = this->_stackSlots.find(source.operands.at(operand).index);
+                    if (slot != this->_stackSlots.end())
+                         std::ranges::for_each(
+                              encoded,
+                              [&](ir::abstract::Instruction& record)
+                              {
+                                   if (record.opcode != X8664InstructionName::Mov) return;
+                                   const auto& move = *std::launder(
+                                        reinterpret_cast<const MovInstruction*>(record.description.data()));
+                                   const auto* stack = std::get_if<StackOperand>(
+                                        source.memoryEffect->isWrite ? &move.destination : &move.source);
+                                   if (stack && !stack->isIncomingParameter && stack->offset == slot->second)
+                                        record.memoryEffect = source.memoryEffect;
+                              });
+               }
+               ecpps::detail::AppendRange(instructions, encoded | std::views::as_rvalue);
           }
           if (!endsInTerminator) ecpps::detail::AppendRange(instructions, this->FlushLiveOut(block));
      }
@@ -1787,22 +1807,23 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::Finalise(
      this->InsertEpilogue(instructions);
 }
 
+void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::RecordCalleeSavedWrite(std::uint32_t& written,
+                                                                                         const Operand& operand) const
+{
+     const auto* registerOperand = std::get_if<RegisterOperand>(&operand);
+     if (registerOperand == nullptr) return;
+
+     const auto index = registerOperand->index;
+     if (index == RegisterIndex::Rsp || index == RegisterIndex::Rbp) return;
+     if (!this->_target->platform->IsCalleeSaved(std::to_underlying(index))) return;
+
+     written |= 1U << std::to_underlying(index);
+}
+
 std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::
      CollectCalleeSavedWrites(const std::vector<ir::abstract::Instruction>& instructions) const
 {
      std::uint32_t written{};
-
-     const auto record = [this, &written](const Operand& operand)
-     {
-          const auto* registerOperand = std::get_if<RegisterOperand>(&operand);
-          if (registerOperand == nullptr) return;
-
-          const auto index = registerOperand->index;
-          if (index == RegisterIndex::Rsp || index == RegisterIndex::Rbp) return;
-          if (!this->_target->platform->IsCalleeSaved(std::to_underlying(index))) return;
-
-          written |= 1U << std::to_underlying(index);
-     };
 
      for (const auto& instruction : instructions)
      {
@@ -1811,46 +1832,46 @@ std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8
           case X8664InstructionName::Mov:
           {
                const auto* mov = std::launder(reinterpret_cast<const MovInstruction*>(instruction.description.data()));
-               record(mov->destination);
+               this->RecordCalleeSavedWrite(written, mov->destination);
                break;
           }
           case X8664InstructionName::Add:
           {
                const auto* add = std::launder(reinterpret_cast<const AddInstruction*>(instruction.description.data()));
-               record(add->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, add->modifiedDestination);
                break;
           }
           case X8664InstructionName::Lea:
           {
                const auto* lea = std::launder(reinterpret_cast<const LeaInstruction*>(instruction.description.data()));
-               record(lea->destination);
+               this->RecordCalleeSavedWrite(written, lea->destination);
                break;
           }
           case X8664InstructionName::Sub:
           {
                const auto* sub = std::launder(reinterpret_cast<const SubInstruction*>(instruction.description.data()));
-               record(sub->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, sub->modifiedDestination);
                break;
           }
           case X8664InstructionName::BinaryAnd:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const BinaryAndInstruction*>(instruction.description.data()));
-               record(value->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, value->modifiedDestination);
                break;
           }
           case X8664InstructionName::BinaryOr:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const BinaryOrInstruction*>(instruction.description.data()));
-               record(value->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, value->modifiedDestination);
                break;
           }
           case X8664InstructionName::BinaryXor:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const BinaryXorInstruction*>(instruction.description.data()));
-               record(value->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, value->modifiedDestination);
                break;
           }
           case X8664InstructionName::LeftShift:
@@ -1858,21 +1879,21 @@ std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8
           {
                const auto* value =
                     std::launder(reinterpret_cast<const ShiftInstruction*>(instruction.description.data()));
-               record(value->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, value->modifiedDestination);
                break;
           }
           case X8664InstructionName::Neg:
           {
                const auto* value = std::launder(
                     reinterpret_cast<const ArithmeticNegationInstruction*>(instruction.description.data()));
-               record(value->modifiedOperand);
+               this->RecordCalleeSavedWrite(written, value->modifiedOperand);
                break;
           }
           case X8664InstructionName::BitwiseNot:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const BitwiseNotInstruction*>(instruction.description.data()));
-               record(value->modifiedOperand);
+               this->RecordCalleeSavedWrite(written, value->modifiedOperand);
                break;
           }
           case X8664InstructionName::SignExtend:
@@ -1880,14 +1901,14 @@ std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8
           {
                const auto* value =
                     std::launder(reinterpret_cast<const MovExtendInstruction*>(instruction.description.data()));
-               record(value->destination);
+               this->RecordCalleeSavedWrite(written, value->destination);
                break;
           }
           case X8664InstructionName::FunctionAddress:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const FunctionAddressInstruction*>(instruction.description.data()));
-               record(value->destination);
+               this->RecordCalleeSavedWrite(written, value->destination);
                break;
           }
           case X8664InstructionName::Cmov:
@@ -1895,15 +1916,15 @@ std::vector<ecpps::abi::encoders::x8664::RegisterIndex> ecpps::abi::encoders::x8
           {
                const auto* value =
                     std::launder(reinterpret_cast<const ConditionalInstruction*>(instruction.description.data()));
-               record(RegisterOperand{value->destination});
+               this->RecordCalleeSavedWrite(written, RegisterOperand{value->destination});
                break;
           }
           case X8664InstructionName::Xchg:
           {
                const auto* value =
                     std::launder(reinterpret_cast<const XchgInstruction*>(instruction.description.data()));
-               record(value->modifiedDestination);
-               record(value->modifiedSource);
+               this->RecordCalleeSavedWrite(written, value->modifiedDestination);
+               this->RecordCalleeSavedWrite(written, value->modifiedSource);
                break;
           }
           default: break;
@@ -2082,6 +2103,14 @@ bool ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::IsTerminator(
             type == Type::CompareAndJump || type == Type::Unreachable;
 }
 
+std::size_t ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BlockForLabel(
+     const std::unordered_map<std::size_t, std::size_t>& labels, const std::size_t label) const
+{
+     const auto found = labels.find(label);
+     runtime_assert(found != labels.end(), "Jump to a label that was never placed");
+     return found->second;
+}
+
 void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildControlFlowGraph(
      const std::vector<ir::abstract::VirtualInstruction>& input)
 {
@@ -2110,12 +2139,6 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildControlFl
           begin = end;
      }
 
-     const auto blockOf = [&](const std::size_t label)
-     {
-          const auto it = blockOfLabel.find(label);
-          runtime_assert(it != blockOfLabel.end(), "Jump to a label that was never placed");
-          return it->second;
-     };
      for (std::size_t b = 0; b < this->_blocks.size(); b++)
      {
           auto& block = this->_blocks[b];
@@ -2126,9 +2149,11 @@ void ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::BuildControlFl
           case Type::Return:
           case Type::ReturnAggregate:
           case Type::Unreachable: break;
-          case Type::UnconditionalJump: block.successors.push_back(blockOf(last.operands[0].index)); break;
+          case Type::UnconditionalJump:
+               block.successors.push_back(this->BlockForLabel(blockOfLabel, last.operands[0].index));
+               break;
           case Type::CompareAndJump:
-               block.successors.push_back(blockOf(last.operands[3].index));
+               block.successors.push_back(this->BlockForLabel(blockOfLabel, last.operands[3].index));
                if (hasNext) block.successors.push_back(b + 1);
                break;
           default:

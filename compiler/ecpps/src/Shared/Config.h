@@ -116,9 +116,16 @@ namespace ecpps
           Count,
      };
 
+     enum struct InlinePolicy : bool
+     {
+          Size,
+          Speed,
+     };
+
      struct OptimisationFeatureSets
      {
           std::uint32_t maxConstantEvaluationDepth = 0x1000;
+          InlinePolicy inlinePolicy = InlinePolicy::Speed;
 
           [[nodiscard]]
           constexpr bool IsEnabled(Optimisation optimisation) const noexcept
@@ -139,6 +146,7 @@ namespace ecpps
           constexpr void Reset(void) noexcept
           {
                features.reset();
+               inlinePolicy = InlinePolicy::Speed;
           }
 
           std::bitset<std::to_underlying(Optimisation::Count)> features{};
@@ -185,6 +193,8 @@ namespace ecpps
           std::vector<char8_t> stringArray{};
 
           OptimisationFeatureSets optimisations{};
+
+          std::optional<std::size_t> l1InstructionCacheBytes{};
 
           abi::encoding::CompilationContext target{};
           abi::encoding::CompilationId currentTarget{};

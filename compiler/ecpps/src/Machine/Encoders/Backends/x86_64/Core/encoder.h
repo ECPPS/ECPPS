@@ -526,6 +526,10 @@ namespace ecpps::abi::encoders::x8664
           [[nodiscard]] std::vector<std::string_view> PredefinedMacroNames(void) const final;
 
           void Finalise(std::vector<ir::abstract::Instruction>& instructions) final;
+          [[nodiscard]] std::vector<RoutineOptimisationPass> RoutineOptimisationPasses(
+               const OptimisationFeatureSets& features) final;
+          [[nodiscard]] std::vector<EncodedInstructionOptimisationPass> EncodedInstructionOptimisationPasses(
+               const OptimisationFeatureSets& features) final;
 
           [[nodiscard]] std::size_t StackFrameSize(void) const noexcept
           {
@@ -545,6 +549,9 @@ namespace ecpps::abi::encoders::x8664
           }
 
      private:
+          void RecordCalleeSavedWrite(std::uint32_t& written, const Operand& operand) const;
+          [[nodiscard]] std::size_t BlockForLabel(const std::unordered_map<std::size_t, std::size_t>& labels,
+                                                  std::size_t label) const;
           [[nodiscard]] std::size_t NextUse(ir::abstract::VirtualRegister reg) const;
           [[nodiscard]] std::vector<ir::abstract::Instruction> Evict(ir::abstract::VirtualRegister victim);
           void SetMaterialisedRegister(ir::abstract::VirtualRegister reg, RegisterIndex physical);
