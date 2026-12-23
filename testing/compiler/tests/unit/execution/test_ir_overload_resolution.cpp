@@ -1918,6 +1918,105 @@ TEST_CASE("IR - Non-static member functions do not decay to ordinary function po
      CHECK_FALSE(fixture.diagnostics.diagnosticsList.empty());
 }
 
+TEST_CASE("IR - Unreachable internal-linkage functions are omitted and reachable ones are retained",
+          "[unit][ir][linkage]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          static int unused() { return 1; }
+          static int called() { return 2; }
+          static int caller() { return called(); }
+          static int declared_static();
+          int declaration_caller() { return declared_static(); }
+          int declared_static() { return 3; }
+          static int external_callee() { return 4; }
+          int externally_visible() { return external_callee(); }
+          inline int inline_function() { return 4; }
+          constexpr int constexpr_function() { return 5; }
+          namespace {
+               int anonymous_unused() { return 6; }
+               template <typename T> int local_template(T value) { return value; }
+               int template_caller() { return local_template(8); }
+          }
+          int main() { return caller(); }
+     )");
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+
+     const auto hasProcedure = [&nodes](const std::string_view name)
+     {
+          return std::ranges::any_of(nodes,
+                                     [name](const auto& node)
+                                     {
+                                          const auto* procedure =
+                                               dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get());
+                                          return procedure != nullptr && procedure->Name() == name;
+                                     });
+     };
+
+     CHECK_FALSE(hasProcedure("unused"));
+     CHECK(hasProcedure("called"));
+     CHECK(hasProcedure("caller"));
+     CHECK(hasProcedure("declared_static"));
+     CHECK(hasProcedure("declaration_caller"));
+     CHECK(hasProcedure("external_callee"));
+     CHECK(hasProcedure("externally_visible"));
+     CHECK(hasProcedure("inline_function"));
+     CHECK(hasProcedure("constexpr_function"));
+     CHECK_FALSE(hasProcedure("anonymous_unused"));
+     CHECK_FALSE(hasProcedure("local_template"));
+     CHECK_FALSE(hasProcedure("template_caller"));
+     CHECK(hasProcedure("main"));
+
+     for (const auto& node : nodes)
+          if (const auto* procedure = dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get()))
+          {
+               if (procedure->Name() == "inline_function" || procedure->Name() == "constexpr_function")
+                    CHECK(procedure->Linkage() == ecpps::abi::Linkage::External);
+               if (procedure->Name() == "called") CHECK(procedure->Linkage() == ecpps::abi::Linkage::Internal);
+               if (procedure->Name() == "declared_static") CHECK(procedure->Linkage() == ecpps::abi::Linkage::Internal);
+          }
+}
+
+TEST_CASE("IR - Taking the address of an internal-linkage function retains its procedure", "[unit][ir][linkage]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          static int target() { return 1; }
+          int main() {
+               int (*function)() = &target;
+               return function();
+          }
+     )");
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+
+     CHECK(std::ranges::any_of(nodes,
+                               [](const auto& node)
+                               {
+                                    const auto* procedure = dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get());
+                                    return procedure != nullptr && procedure->Name() == "target";
+                               }));
+}
+
+TEST_CASE("IR - Unreachable mutually recursive internal functions are omitted", "[unit][ir][linkage]")
+{
+     Fixture fixture{};
+     const auto nodes = ParseTemplateSource(fixture, R"(
+          static int second(int value);
+          static int first(int value) { return second(value); }
+          static int second(int value) { return first(value); }
+          int main() { return 0; }
+     )");
+     CHECK(fixture.diagnostics.diagnosticsList.empty());
+
+     CHECK(std::ranges::none_of(nodes,
+                                [](const auto& node)
+                                {
+                                     const auto* procedure = dynamic_cast<const ecpps::ir::ProcedureNode*>(node.get());
+                                     return procedure != nullptr &&
+                                            (procedure->Name() == "first" || procedure->Name() == "second");
+                                }));
+}
+
 TEST_CASE("IR - Function pointers do not convert to object pointers", "[unit][ir][overload-resolution]")
 {
      Fixture fixture{};
