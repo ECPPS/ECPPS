@@ -57,7 +57,7 @@ namespace
 
      void RemoveUnreachableInternalFunctions(std::vector<ecpps::ir::NodePointer>& nodes)
      {
-          std::unordered_map<const FunctionScope*, std::vector<const ecpps::ir::FunctionScope*>> calls{};
+          std::unordered_map<const ecpps::ir::FunctionScope*, std::vector<const ecpps::ir::FunctionScope*>> calls{};
           std::vector<const ecpps::ir::FunctionScope*> pending{};
           pending.reserve(nodes.size());
           calls.reserve(nodes.size());
@@ -76,7 +76,8 @@ namespace
                     if (const auto* call = dynamic_cast<const ecpps::ir::SSACallNode*>(bodyNode.get());
                         call != nullptr && !call->IsIndirect())
                          calls[scope].push_back(&call->Function());
-                    else if (const auto* address = dynamic_cast<const ecpps::ir::SSAFunctionAddressNode*>(bodyNode.get()))
+                    else if (const auto* address =
+                                  dynamic_cast<const ecpps::ir::SSAFunctionAddressNode*>(bodyNode.get()))
                          calls[scope].push_back(address->Function().get());
                }
           }
