@@ -1,7 +1,14 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <ranges>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <version>
@@ -55,16 +62,15 @@ namespace ecpps::detail
 
      inline constexpr ToVectorAdaptor ToVector{};
 
-     constexpr void ForEachWhile(std::invocable auto condition, std::invocable auto step)
-          requires std::convertible_to<std::invoke_result_t<decltype(condition)&>, bool> &&
-                   std::invocable<decltype(step)&>
+     constexpr void ForEachWhile(LValueInvocable auto condition, LValueInvocable auto step)
+          requires std::convertible_to<std::invoke_result_t<decltype(condition)&>, bool>
      {
           struct Iterator
           {
-               using difference_type = std::ptrdiff_t;
+               using difference_type [[maybe_unused]] = std::ptrdiff_t;
 
-               decltype(condition)* condition{};
-               decltype(step)* step{};
+               decltype(condition)* conditionPointer{};
+               decltype(step)* stepPointer{};
                bool isActive{};
 
                constexpr bool operator*() const noexcept
@@ -74,8 +80,8 @@ namespace ecpps::detail
 
                constexpr Iterator& operator++()
                {
-                    std::invoke(*step);
-                    isActive = static_cast<bool>(std::invoke(*condition));
+                    std::invoke(*stepPointer);
+                    isActive = static_cast<bool>(std::invoke(*conditionPointer));
                     return *this;
                }
 

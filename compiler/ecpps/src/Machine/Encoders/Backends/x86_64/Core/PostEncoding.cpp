@@ -5,6 +5,7 @@
 #include <iterator>
 #include <ranges>
 #include <set>
+#include "Shared/RangeCompat.h"
 #include "encoder.h"
 
 template <typename TPredicate>
@@ -355,13 +356,12 @@ void ecpps::abi::encoders::x8664::detail::EliminateEncodedDeadStores(
      std::vector<std::set<EncodedLocation>> liveIn(blocks.size());
      std::vector<std::set<EncodedLocation>> liveOut(blocks.size());
      bool changed = true;
-     std::ranges::for_each(
-          std::views::iota(0uz) | std::views::take_while(
-                                       [&changed](const std::size_t)
-                                       {
-                                            return changed;
-                                       }),
-          [&](const std::size_t)
+     ecpps::detail::ForEachWhile(
+          [&changed]
+          {
+               return changed;
+          },
+          [&]
           {
                changed = false;
                std::ranges::for_each(

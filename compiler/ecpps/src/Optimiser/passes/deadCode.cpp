@@ -11,6 +11,7 @@
 #include "CodeGeneration/AbstractNodes.h"
 #include "Execution/Operations.h"
 #include "Execution/Procedural.h"
+#include "Shared/RangeCompat.h"
 
 namespace
 {
@@ -317,16 +318,15 @@ namespace
           std::vector<LiveLocations> liveIn(blocks.size());
           std::vector<LiveLocations> liveOut(blocks.size());
           bool changed = true;
-          std::ranges::for_each(std::views::iota(0uz) | std::views::take_while(
-                                                             [&](const std::size_t)
-                                                             {
-                                                                  return changed;
-                                                             }),
-                                [&](const std::size_t)
-                                {
-                                     changed = false;
-                                     std::ranges::for_each(
-                                          std::views::iota(0uz, blocks.size()) | std::views::reverse,
+          ecpps::detail::ForEachWhile(
+               [&changed]
+               {
+                    return changed;
+               },
+               [&]
+               {
+                    changed = false;
+                    std::ranges::for_each(std::views::iota(0uz, blocks.size()) | std::views::reverse,
                                           [&](const std::size_t blockIndex)
                                           {
                                                LiveLocations out{};
@@ -348,7 +348,7 @@ namespace
                                                     changed = true;
                                                }
                                           });
-                                });
+               });
 
           std::vector<bool> removed(instructions.size());
           bool anyRemoved{};

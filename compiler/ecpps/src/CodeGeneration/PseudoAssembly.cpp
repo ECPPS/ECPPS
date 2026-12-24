@@ -2,6 +2,7 @@
 #include <RuntimeAssert.h>
 #include <Shared/Diagnostics.h>
 #include <TypeSystem/TypeBase.h>
+#include <algorithm>
 #include <atomic>
 #include <format>
 #include <ranges>
@@ -18,6 +19,7 @@
 #include "Optimiser/TargetPipeline.h"
 #include "Optimiser/passes/deadCode.h"
 #include "Shared/Error.h"
+#include "Shared/RangeCompat.h"
 
 using ecpps::codegen::Routine;
 
