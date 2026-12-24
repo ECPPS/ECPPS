@@ -117,28 +117,28 @@ std::vector<bool> ecpps::abi::encoders::x8664::detail::ReachableBlocks(
      std::vector<bool> reachable(blocks.size());
      if (blocks.empty()) return reachable;
      std::vector<std::size_t> pending{0};
-     std::ranges::for_each(std::views::iota(0uz) | std::views::take_while(
-                                                        [&pending](const std::size_t)
-                                                        {
-                                                             return !pending.empty();
-                                                        }),
-                           [&blocks, &pending, &reachable](const std::size_t)
-                           {
-                                const auto current = pending.back();
-                                pending.pop_back();
-                                if (reachable[current]) return;
-                                reachable[current] = true;
-                                if (blocks[current].hasUnknownSuccessor)
-                                {
-                                     std::ranges::for_each(std::views::iota(0uz, blocks.size()),
-                                                           [&pending, &reachable](const std::size_t index)
-                                                           {
-                                                                if (!reachable[index]) pending.push_back(index);
-                                                           });
-                                }
-                                else
-                                     std::ranges::copy(blocks[current].successors, std::back_inserter(pending));
-                           });
+     ecpps::detail::ForEachWhile(
+          [&pending]
+          {
+               return !pending.empty();
+          },
+          [&blocks, &pending, &reachable]
+          {
+               const auto current = pending.back();
+               pending.pop_back();
+               if (reachable[current]) return;
+               reachable[current] = true;
+               if (blocks[current].hasUnknownSuccessor)
+               {
+                    std::ranges::for_each(std::views::iota(0uz, blocks.size()),
+                                          [&pending, &reachable](const std::size_t index)
+                                          {
+                                               if (!reachable[index]) pending.push_back(index);
+                                          });
+               }
+               else
+                    std::ranges::copy(blocks[current].successors, std::back_inserter(pending));
+          });
      return reachable;
 }
 

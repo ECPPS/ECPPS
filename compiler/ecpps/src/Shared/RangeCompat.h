@@ -54,4 +54,44 @@ namespace ecpps::detail
      };
 
      inline constexpr ToVectorAdaptor ToVector{};
+
+     constexpr void ForEachWhile(std::invocable auto condition, std::invocable auto step)
+          requires std::convertible_to<std::invoke_result_t<decltype(condition)&>, bool> &&
+                   std::invocable<decltype(step)&>
+     {
+          struct Iterator
+          {
+               using difference_type = std::ptrdiff_t;
+
+               decltype(condition)* condition{};
+               decltype(step)* step{};
+               bool isActive{};
+
+               constexpr bool operator*() const noexcept
+               {
+                    return isActive;
+               }
+
+               constexpr Iterator& operator++()
+               {
+                    std::invoke(*step);
+                    isActive = static_cast<bool>(std::invoke(*condition));
+                    return *this;
+               }
+
+               constexpr void operator++(int)
+               {
+                    ++*this;
+               }
+
+               constexpr bool operator==([[maybe_unused]] std::default_sentinel_t sentinel) const noexcept
+               {
+                    return !isActive;
+               }
+          };
+
+          auto iterator =
+               Iterator{std::addressof(condition), std::addressof(step), static_cast<bool>(std::invoke(condition))};
+          std::ranges::advance(iterator, std::default_sentinel);
+     }
 } // namespace ecpps::detail

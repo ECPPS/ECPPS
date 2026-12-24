@@ -1278,7 +1278,7 @@ void ecpps::codegen::ParsingContext::ParseFunctionAddressNode(const ir::SSAFunct
 std::size_t ecpps::codegen::ParsingContext::LabelId(const std::string& name)
 {
      const auto [it, inserted] = this->labelIds.try_emplace(name, this->nextLabelId);
-     if (inserted) ++this->nextLabelId;
+     if (inserted) this->nextLabelId++;
      return it->second;
 }
 void ecpps::codegen::ParsingContext::PlaceLabel(const std::size_t id)
@@ -1356,117 +1356,184 @@ std::size_t ecpps::codegen::ParsingContext::ControlFlowTarget(const ir::abstract
 }
 
 std::size_t ecpps::codegen::ParsingContext::SkipControlFlowLabels(
-     const std::vector<ir::abstract::VirtualInstruction>& code, const std::size_t count, std::size_t index)
+     const std::vector<ir::abstract::VirtualInstruction>& code, const std::size_t count, const std::size_t index)
 {
-     while (index < count && code[index].type == ir::abstract::VirtualInstructionType::Label) index++;
-     return index;
+     const auto indexes = std::views::iota(index, count);
+     const auto result =
+          std::ranges::find_if_not(indexes,
+                                   [&code](const auto i)
+                                   {
+                                        return code[i].type == ir::abstract::VirtualInstructionType::Label;
+                                   });
+     return result == indexes.end() ? count : *result;
 }
 
 void ecpps::codegen::ParsingContext::FinaliseControlFlow(bool optimiseDeadJumps)
 {
      using Type = ir::abstract::VirtualInstructionType;
      constexpr auto None = std::numeric_limits<std::size_t>::max();
+     constexpr auto MaximumPasses = 8uz;
+     constexpr auto MaximumJumpHops = 32uz;
 
-     for (const auto& [id, node] : this->gotoReferences)
-          if (!this->definedLabels.contains(id))
-               this->diagnostics.push_back(std::make_unique<diagnostics::TypeError>(
-                    std::format("Undefined label '{}'", node->Name()), node->Source()));
+     std::ranges::for_each(this->gotoReferences,
+                           [this](const auto& reference)
+                           {
+                                const auto& [id, node] = reference;
+                                if (!this->definedLabels.contains(id))
+                                     this->diagnostics.push_back(std::make_unique<diagnostics::TypeError>(
+                                          std::format("Undefined label '{}'", node->Name()), node->Source()));
+                           });
 
      if (!optimiseDeadJumps)
      {
           std::erase_if(this->instructions,
-                        [&](const ir::abstract::VirtualInstruction& i)
+                        [this](const auto& instruction)
                         {
-                             const auto t = ControlFlowTarget(i);
+                             const auto t = ControlFlowTarget(instruction);
                              return t != None && !this->definedLabels.contains(t);
                         });
           return;
      }
 
      auto& code = this->instructions;
-     bool changed = true;
-     for (int pass = 0; changed && pass < 8; pass++)
-     {
-          changed = false;
-          const auto count = code.size();
+     bool hasChanged = true;
+     auto pass = 0uz;
 
-          std::unordered_map<std::size_t, std::size_t> position{};
-          for (std::size_t i = 0; i < count; i++)
-               if (code[i].type == Type::Label) position[code[i].operands[0].index] = i;
-
-          std::vector<bool> dead(count, false);
-
-          for (std::size_t i = 0; i < count; i++)
+     ecpps::detail::ForEachWhile(
+          [&]
           {
-               const auto original = ControlFlowTarget(code[i]);
-               if (original == None) continue;
-               if (!position.contains(original))
-               {
-                    dead[i] = true;
-                    continue;
-               }
-               auto targetIndex = original;
-               for (int hops = 0; hops < 32; hops++)
-               {
-                    const auto next = SkipControlFlowLabels(code, count, position[targetIndex]);
-                    if (next >= count || code[next].type != Type::UnconditionalJump) break;
-                    const auto onward = ControlFlowTarget(code[next]);
-                    if (onward == targetIndex || !position.contains(onward)) break;
-                    targetIndex = onward;
-               }
-               if (targetIndex == original) continue;
-               code[i].operands[code[i].type == Type::UnconditionalJump ? 0 : 3] =
-                    ir::abstract::VirtualRegister{targetIndex};
-               changed = true;
-          }
-
-          for (std::size_t i = 0; i < count; i++)
+               return hasChanged && pass < MaximumPasses;
+          },
+          [&]
           {
-               const auto targetIndex = ControlFlowTarget(code[i]);
-               if (targetIndex == None || dead[i]) continue;
-               for (std::size_t j = i + 1; j < count && code[j].type == Type::Label; j++)
-                    if (code[j].operands[0].index == targetIndex)
-                    {
-                         dead[i] = true;
-                         break;
-                    }
-          }
+               pass++;
+               hasChanged = false;
+               const auto count = code.size();
+               const auto indexes = std::views::iota(0uz, count);
 
-          std::unordered_map<std::size_t, std::size_t> references{};
-          for (std::size_t i = 0; i < count; i++)
-               if (!dead[i] && ControlFlowTarget(code[i]) != None) references[ControlFlowTarget(code[i])]++;
+               std::unordered_map<std::size_t, std::size_t> position{};
+               std::ranges::for_each(indexes,
+                                     [&](const auto i)
+                                     {
+                                          if (code[i].type == Type::Label) position[code[i].operands[0].index] = i;
+                                     });
 
-          bool unreachable = false;
-          for (std::size_t i = 0; i < count; i++)
-          {
-               if (code[i].type == Type::Label)
-               {
-                    if (!references.contains(code[i].operands[0].index)) dead[i] = true;
-                    else
-                         unreachable = false;
-                    continue;
-               }
-               if (unreachable) dead[i] = true;
-               if (dead[i]) continue;
-               if (code[i].type == Type::Return || code[i].type == Type::UnconditionalJump ||
-                   code[i].type == Type::Unreachable)
-                    unreachable = true;
-          }
+               std::vector<bool> dead(count, false);
 
-          std::size_t write = 0;
-          for (std::size_t read = 0; read < count; read++)
-          {
-               if (dead[read])
-               {
-                    changed = true;
-                    continue;
-               }
-               if (write != read) code[write] = std::move(code[read]);
-               write++;
-          }
-          code.erase(code.begin() + static_cast<std::ptrdiff_t>(write), code.end());
-     }
+               std::ranges::for_each(indexes,
+                                     [&](const auto i)
+                                     {
+                                          const auto original = ControlFlowTarget(code[i]);
+                                          if (original == None) return;
+                                          if (!position.contains(original))
+                                          {
+                                               dead[i] = true;
+                                               return;
+                                          }
+
+                                          auto targetIndex = original;
+                                          auto hops = 0uz;
+                                          bool canFollow = true;
+
+                                          ecpps::detail::ForEachWhile(
+                                               [&]
+                                               {
+                                                    return canFollow && hops < MaximumJumpHops;
+                                               },
+                                               [&]
+                                               {
+                                                    hops++;
+                                                    const auto next =
+                                                         SkipControlFlowLabels(code, count, position.at(targetIndex));
+                                                    if (next >= count || code[next].type != Type::UnconditionalJump)
+                                                    {
+                                                         canFollow = false;
+                                                         return;
+                                                    }
+
+                                                    const auto onward = ControlFlowTarget(code[next]);
+                                                    if (onward == targetIndex || !position.contains(onward))
+                                                    {
+                                                         canFollow = false;
+                                                         return;
+                                                    }
+
+                                                    targetIndex = onward;
+                                               });
+
+                                          if (targetIndex == original) return;
+                                          code[i].operands[code[i].type == Type::UnconditionalJump ? 0uz : 3uz] =
+                                               ir::abstract::VirtualRegister{targetIndex};
+                                          hasChanged = true;
+                                     });
+
+               std::ranges::for_each(indexes,
+                                     [&](const auto i)
+                                     {
+                                          const auto targetIndex = ControlFlowTarget(code[i]);
+                                          if (targetIndex == None || dead[i]) return;
+
+                                          const auto labels = std::views::iota(i + 1, count) |
+                                                              std::views::take_while(
+                                                                   [&code](const auto j)
+                                                                   {
+                                                                        return code[j].type == Type::Label;
+                                                                   });
+
+                                          dead[i] =
+                                               std::ranges::any_of(labels,
+                                                                   [&](const auto j)
+                                                                   {
+                                                                        return code[j].operands[0].index == targetIndex;
+                                                                   });
+                                     });
+
+               std::unordered_map<std::size_t, std::size_t> references{};
+               std::ranges::for_each(indexes,
+                                     [&](const auto i)
+                                     {
+                                          if (dead[i]) return;
+                                          const auto target = ControlFlowTarget(code[i]);
+                                          if (target != None) references[target]++;
+                                     });
+
+               bool unreachable = false;
+               std::ranges::for_each(indexes,
+                                     [&](const auto i)
+                                     {
+                                          if (code[i].type == Type::Label)
+                                          {
+                                               if (!references.contains(code[i].operands[0].index)) dead[i] = true;
+                                               else
+                                                    unreachable = false;
+                                               return;
+                                          }
+
+                                          if (unreachable) dead[i] = true;
+                                          if (dead[i]) return;
+
+                                          if (code[i].type == Type::Return || code[i].type == Type::UnconditionalJump ||
+                                              code[i].type == Type::Unreachable)
+                                               unreachable = true;
+                                     });
+
+               auto write = 0uz;
+               std::ranges::for_each(indexes,
+                                     [&](const auto read)
+                                     {
+                                          if (dead[read])
+                                          {
+                                               hasChanged = true;
+                                               return;
+                                          }
+
+                                          if (write != read) code[write] = std::move(code[read]);
+                                          write++;
+                                     });
+               code.erase(code.begin() + static_cast<std::ptrdiff_t>(write), code.end());
+          });
 }
+
 std::size_t ecpps::codegen::ParsingContext::AllocateVirtual(const std::size_t ssaIndex, const std::size_t width,
                                                             AllocationDescriptor::Type type)
 {
