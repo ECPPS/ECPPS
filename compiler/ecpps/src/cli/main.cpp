@@ -3,6 +3,7 @@
 #include "Machine/Encoders/API/Target.h"
 #include "Machine/Encoders/Context.h"
 #include "Machine/Encoders/InstructionEncoder.h"
+#include "Optimiser/TargetPipeline.h"
 #include "Optimiser/selector.h"
 #include "Shared/RangeCompat.h"
 #include "TypeSystem/TypeBase.h"
@@ -49,22 +50,22 @@
 #include <Shared/Diagnostics.h>
 
 #ifdef _WIN32
+static void EnableStandardHandleVirtualProcessing(const DWORD standardHandle)
+{
+     auto* const handle = GetStdHandle(standardHandle);
+     if (handle == INVALID_HANDLE_VALUE) return;
+
+     DWORD mode{};
+     if (!GetConsoleMode(handle, &mode)) return;
+
+     mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+     SetConsoleMode(handle, mode);
+}
+
 static void EnableVirtualProcessing(void)
 {
-     const auto enable = [](const DWORD standardHandle)
-     {
-          auto* const handle = GetStdHandle(standardHandle);
-          if (handle == INVALID_HANDLE_VALUE) return;
-
-          DWORD mode{};
-          if (!GetConsoleMode(handle, &mode)) return;
-
-          mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-          SetConsoleMode(handle, mode);
-     };
-
-     enable(STD_OUTPUT_HANDLE);
-     enable(STD_ERROR_HANDLE);
+     EnableStandardHandleVirtualProcessing(STD_OUTPUT_HANDLE);
+     EnableStandardHandleVirtualProcessing(STD_ERROR_HANDLE);
 }
 #endif
 
@@ -173,7 +174,7 @@ namespace
      [[nodiscard]] bool HasFatalDiagnostics(const SourceFile& source, const CompilerConfig& config)
      {
           return std::ranges::any_of(source.diagnostics.diagnosticsList,
-                                     [&config](const auto& diagnostic)
+                                     [&config](const diagnostics::DiagnosticsMessage& diagnostic)
                                      {
                                           return IsDiagnosticsCritical(diagnostic, config);
                                      });
@@ -497,6 +498,7 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::VInst)) return FinishDump(source, config, outputState);
 
+               optimisations::PostEncodingPassPipeline postEncodingPipeline{*target.encoder, config.optimisations};
                for (auto& routine : source.compiledRoutines)
                {
                     target.encoder->SetFunctionCallTable(routine.copyOfUsageTable);
@@ -517,6 +519,7 @@ namespace
                     if (config.StopsAfter(VerboseFeature::IInst)) continue;
 
                     target.encoder->Finalise(routine.physicalInstructions);
+                    postEncodingPipeline.Execute(routine.physicalInstructions);
                }
 
                if (config.StopsAfter(VerboseFeature::IInst)) return FinishDump(source, config, outputState);

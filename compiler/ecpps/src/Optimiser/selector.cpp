@@ -9,7 +9,8 @@ std::vector<ecpps::optimisations::Pass> ecpps::optimisations::SelectPasses(ecpps
 {
      std::vector<ecpps::optimisations::Pass> passes{};
      passes.reserve(features.features.count());
-     if (features.IsEnabled(Optimisation::InlineRegularFunctions)) passes.emplace_back(InlinePass{allocator});
+     if (features.IsEnabled(Optimisation::InlineRegularFunctions))
+          passes.emplace_back(InlinePass{allocator, features.inlinePolicy});
      if (features.IsEnabled(Optimisation::DeadCodeElimination)) passes.emplace_back(DeadCodePass{});
      return passes;
 }

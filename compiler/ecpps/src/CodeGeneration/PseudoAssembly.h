@@ -257,6 +257,9 @@ namespace ecpps::codegen
           explicit ParsingContext(ecpps::abi::ABI& abi);
 
      private:
+          [[nodiscard]] static std::size_t ControlFlowTarget(const ir::abstract::VirtualInstruction& instruction);
+          [[nodiscard]] static std::size_t SkipControlFlowLabels(
+               const std::vector<ir::abstract::VirtualInstruction>& code, std::size_t count, std::size_t index);
           void DereferenceSSA(std::size_t ssaIndex);
           [[nodiscard]] std::size_t AllocateVirtual(std::size_t ssaIndex, std::size_t width,
                                                     AllocationDescriptor::Type type);

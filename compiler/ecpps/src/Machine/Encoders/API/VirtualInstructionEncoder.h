@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
+#include <optional>
 #include <string_view>
 #include <vector>
 #include "CodeGeneration/AbstractNodes.h"
@@ -12,12 +15,21 @@ namespace ecpps::ir
      struct FunctionScope;
 }
 
+namespace ecpps::codegen
+{
+     struct Routine;
+}
+
 namespace ecpps::abi::api
 {
      struct Target;
 
      struct VirtualInstructionEncoder
      {
+          using RoutineOptimisationPass =
+               std::function<void(std::vector<codegen::Routine>&, Target&, InlinePolicy, std::optional<std::size_t>)>;
+          using EncodedInstructionOptimisationPass = std::function<void(std::vector<ir::abstract::Instruction>&)>;
+
           explicit VirtualInstructionEncoder(const ecpps::abi::ISA isa, Target& target) : _target(&target), _isa(isa)
           {
           }
@@ -43,6 +55,16 @@ namespace ecpps::abi::api
 
           virtual void Finalise(std::vector<ir::abstract::Instruction>& instructions) = 0;
           virtual void ApplyOptimisations(OptimisationFeatureSets optimisations) = 0;
+          [[nodiscard]] virtual std::vector<RoutineOptimisationPass> RoutineOptimisationPasses(
+               [[maybe_unused]] const OptimisationFeatureSets& optimisations)
+          {
+               return {};
+          }
+          [[nodiscard]] virtual std::vector<EncodedInstructionOptimisationPass> EncodedInstructionOptimisationPasses(
+               [[maybe_unused]] const OptimisationFeatureSets& optimisations)
+          {
+               return {};
+          }
           void SetFunctionCallTable(std::vector<const ir::FunctionScope*> scopes)
           {
                this->_scopes = std::move(scopes);
