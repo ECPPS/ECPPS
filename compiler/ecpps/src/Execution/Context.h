@@ -1013,6 +1013,43 @@ namespace ecpps::ir
           {
           }
      };
+     struct TranslationUnitId
+     {
+          std::uint64_t value{};
+          bool operator==(const TranslationUnitId&) const = default;
+     };
+
+     [[nodiscard]] TranslationUnitId NextTranslationUnitId(void) noexcept;
+
+     struct VariableId
+     {
+          TranslationUnitId translationUnit{};
+          std::uint64_t value{};
+          bool operator==(const VariableId&) const = default;
+     };
+
+     struct NamespaceVariableDeclaration
+     {
+          Location source{};
+          Location point{};
+          ast::VariableDeclarationNode::Flags flags{};
+          bool isDefinition{};
+     };
+
+     struct NamespaceScope;
+     struct NamespaceVariable
+     {
+          VariableId id{};
+          typeSystem::NonowningTypePointer type{};
+          bool hasUnknownArrayBound{};
+          abi::Linkage linkage = abi::Linkage::External;
+          typeSystem::LanguageLinkage languageLinkage = typeSystem::LanguageLinkage::Cpp;
+          StorageDuration storageDuration = StorageDuration::Static;
+          NamespaceScope* targetScope{};
+          std::vector<NamespaceVariableDeclaration> declarations{};
+          std::optional<Location> definitionSource{};
+     };
+
      struct FunctionScope final : Scope, ir::Entity
      {
           typeSystem::NonowningTypePointer returnType{};
@@ -1306,6 +1343,7 @@ namespace ecpps::ir
      {
           bool isInline = false;
           std::vector<std::unique_ptr<NamespaceScope>> subNamespaces{};
+          std::unordered_map<std::string, std::unique_ptr<NamespaceVariable>> variables{};
           explicit NamespaceScope(void) : ir::Entity(ir::EntityKind::Namespace, std::nullopt)
           {
           }
@@ -1432,6 +1470,8 @@ namespace ecpps::ir
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
           std::vector<TemplateInstantiationFrame> templateInstantiationTrace{};
+          TranslationUnitId translationUnitId = NextTranslationUnitId();
+          std::shared_ptr<std::uint64_t> nextNamespaceVariableId = std::make_shared<std::uint64_t>(1);
 
           using Instantiation = TemplateSideTable::Instantiation;
           enum struct InstantiationMode : bool

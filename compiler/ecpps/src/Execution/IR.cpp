@@ -479,6 +479,11 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
           const std::string aliasName = aliasNode->AliasName()->ToString(0);
 
           auto& currentScope = this->GetContext().contextSequence.back()->GetScope();
+          if (auto* namespaceScope = dynamic_cast<NamespaceScope*>(&currentScope);
+              namespaceScope != nullptr &&
+              CheckNamespaceVariableConflict(*namespaceScope, aliasName, "type alias", aliasNode->Source()))
+               return;
+
           currentScope.typeAliases[aliasName] = targetType;
 
           return;
@@ -636,6 +641,9 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
 
      const auto namespacePath = NamespacePathFromContext();
      const std::string name = FunctionName(signature.name.get());
+     if (auto* namespaceScope = dynamic_cast<NamespaceScope*>(&this->GetContext().contextSequence.back()->GetScope());
+         namespaceScope != nullptr && CheckNamespaceVariableConflict(*namespaceScope, name, "function", source))
+          return;
      if (!ValidateFunctionReturnType(this->GetContext(), returnType, namespacePath.empty() && name == "main", source))
           return;
 
@@ -1633,6 +1641,9 @@ void ecpps::ir::IR::ParseNamespace(const ast::NamespaceNode& node)
      auto& parentScope = this->GetContext().contextSequence.back()->GetScope();
      auto* parentNamespace = dynamic_cast<NamespaceScope*>(&parentScope);
      runtime_assert(parentNamespace != nullptr, "Parent scope for namespace was not a namespace");
+     if (parentNamespace != nullptr && !namespaceName.empty() &&
+         CheckNamespaceVariableConflict(*parentNamespace, namespaceName, "namespace", node.Source()))
+          return;
 
      NamespaceScope* namespacePointer{};
      if (namespaceName.empty())

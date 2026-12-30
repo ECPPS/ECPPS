@@ -225,7 +225,12 @@ namespace ecpps::ir
           void ParseFunctionDefinition(const ast::FunctionDefinitionNode& node);
           [[nodiscard]] bool ParseConstructorDefinition(const ast::FunctionDefinitionNode& node);
           void ParseReturn(const ast::ReturnNode& node);
+          [[nodiscard]] bool CheckUnsupportedVariableSpecifier(const ast::VariableDeclarationNode& node);
           void ParseVariableDeclaration(const ast::VariableDeclarationNode& node);
+          void ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope);
+          [[nodiscard]] bool CheckNamespaceVariableConflict(const NamespaceScope& scope, const std::string& name,
+                                                            std::string_view declarationKind, const Location& source);
+
           void InitialiseLocal(const ast::VariableDeclarationNode::Declarator& decl,
                                typeSystem::NonowningTypePointer variableType, const std::string& varName,
                                SingleAssignRegisterNode* ssaNode, bool isArray);
