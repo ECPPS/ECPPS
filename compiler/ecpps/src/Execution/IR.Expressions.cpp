@@ -624,6 +624,21 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
      }
 
      for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+          if (const auto* functionScope = dynamic_cast<const FunctionScope*>(&context->GetScope());
+              functionScope != nullptr && std::ranges::any_of(functionScope->blockExternDeclarations,
+                                                              [&name](const auto& declaration)
+                                                              {
+                                                                   return declaration.name == name;
+                                                              }))
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "Namespace-scope variable references are not supported yet", expression.Source()));
+               return nullptr;
+          }
+
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           if (const auto* namespaceScope = dynamic_cast<const NamespaceScope*>(&context->GetScope());
               namespaceScope != nullptr && namespaceScope->variables.contains(name))
           {

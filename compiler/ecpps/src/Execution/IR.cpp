@@ -55,6 +55,23 @@ namespace
                });
      }
 
+     [[nodiscard]] std::shared_ptr<ecpps::ir::FunctionScope> FindCLanguageFunction(ecpps::ir::NamespaceScope& scope,
+                                                                                   const std::string_view name)
+     {
+          const auto function = std::ranges::find_if(scope.functions,
+                                                     [name](const auto& candidate)
+                                                     {
+                                                          return candidate != nullptr && candidate->Name() == name &&
+                                                                 candidate->linkage == ecpps::abi::Linkage::CLinkage;
+                                                     });
+          if (function != scope.functions.end()) return *function;
+
+          for (const auto& nested : scope.subNamespaces)
+               if (auto match = FindCLanguageFunction(*nested, name); match != nullptr) return match;
+
+          return nullptr;
+     }
+
      void RemoveUnreachableInternalFunctions(std::vector<ecpps::ir::NodePointer>& nodes)
      {
           std::unordered_map<const ecpps::ir::FunctionScope*, std::vector<const ecpps::ir::FunctionScope*>> calls{};
@@ -433,6 +450,12 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
           return;
      }
 
+     if (auto* const linkageNode = dynamic_cast<ast::LinkageSpecificationNode*>(node.get()); linkageNode != nullptr)
+     {
+          ParseLinkageSpecification(*linkageNode);
+          return;
+     }
+
      if (auto* const ifNode = dynamic_cast<ast::IfStatementNode*>(node.get()); ifNode != nullptr)
      {
           ParseIfStatement(*ifNode);
@@ -583,9 +606,10 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
           return;
      }
      const auto& astParams = signature.parameters.parameters;
-     auto functionLanguageLinkage = signature.externOptional.has_value() && signature.externOptional->View() == "C"
-                                         ? typeSystem::LanguageLinkage::C
-                                         : typeSystem::LanguageLinkage::Cpp;
+     auto functionLanguageLinkage = this->_languageLinkage.value_or(typeSystem::LanguageLinkage::Cpp);
+     if (signature.externOptional.has_value())
+          functionLanguageLinkage = signature.externOptional->View() == "C" ? typeSystem::LanguageLinkage::C
+                                                                            : typeSystem::LanguageLinkage::Cpp;
      const auto isNoexcept = EvaluateNoexceptSpecifier(signature.noexceptSpecifier);
      if (!isNoexcept.has_value()) return;
      auto parsedParameters = ParseFunctionParameters(astParams, functionLanguageLinkage, signature.isVariadic);
@@ -659,6 +683,9 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      const bool hasInternalLinkage = (signature.storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
                                      HasAnonymousNamespace(this->GetContext());
      if (hasInternalLinkage) linkage = abi::Linkage::Internal;
+     else if (functionLanguageLinkage == typeSystem::LanguageLinkage::C)
+          linkage = abi::Linkage::CLinkage;
+
      if (signature.externOptional.has_value())
      {
           const std::string_view languageLinkage =
@@ -716,8 +743,33 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      functionScope->parameters = parameters;
      functionScope->isVariadic = signature.isVariadic;
      functionScope->isNoexcept = *isNoexcept;
+     functionScope->languageLinkage = functionLanguageLinkage;
      functionScope->returnsByPointer = typeSystem::IsClass(returnType);
      auto& functions = this->GetContext().contextSequence.back()->GetScope().functions;
+     if (linkage == abi::Linkage::CLinkage)
+     {
+          auto* const currentNamespace =
+               dynamic_cast<NamespaceScope*>(&this->GetContext().contextSequence.back()->GetScope());
+          auto* const globalNamespace = dynamic_cast<NamespaceScope*>(this->GetContext().globalScope.get());
+          if (currentNamespace != nullptr && globalNamespace != nullptr)
+               if (auto cFunction = FindCLanguageFunction(*globalNamespace, name);
+                   cFunction != nullptr && !std::ranges::contains(functions, cFunction))
+               {
+                    if (!FunctionSignatureMatcher{
+                             .name = name,
+                             .parameters = parameters,
+                             .isVariadic = signature.isVariadic,
+                        }(cFunction))
+                    {
+                         DiagnosticSink::Report(
+                              this->GetContext(),
+                              diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                   "Conflicting declarations of a function with C language linkage", source));
+                         return;
+                    }
+                    functions.push_back(cFunction);
+               }
+     }
      const auto existing = std::ranges::find_if(
           functions,
           FunctionSignatureMatcher{.name = name, .parameters = parameters, .isVariadic = signature.isVariadic});
@@ -743,6 +795,7 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
           {
                linkage = (*existing)->linkage;
                functionScope->linkage = linkage;
+               functionScope->languageLinkage = (*existing)->languageLinkage;
           }
           if ((*existing)->returnType != returnType)
           {
@@ -1093,10 +1146,10 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 
      const bool isDeletedDefinition = node.BodyKind() == ast::FunctionBodyKind::Deleted;
 
-     auto functionLanguageLinkage =
-          node.Signature().externOptional.has_value() && node.Signature().externOptional->View() == "C"
-               ? typeSystem::LanguageLinkage::C
-               : typeSystem::LanguageLinkage::Cpp;
+     auto functionLanguageLinkage = this->_languageLinkage.value_or(typeSystem::LanguageLinkage::Cpp);
+     if (node.Signature().externOptional.has_value())
+          functionLanguageLinkage = node.Signature().externOptional->View() == "C" ? typeSystem::LanguageLinkage::C
+                                                                                   : typeSystem::LanguageLinkage::Cpp;
      const auto isNoexcept = EvaluateNoexceptSpecifier(node.Signature().noexceptSpecifier);
      if (!isNoexcept.has_value()) return;
      auto parsedParameters = ParseFunctionParameters(node.Signature().parameters.parameters, functionLanguageLinkage,
@@ -1175,6 +1228,8 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      const bool hasInternalLinkage = (node.Signature().storageClassSpecifier & ast::StorageClassSpecifier::Static) ||
                                      HasAnonymousNamespace(this->GetContext());
      if (hasInternalLinkage) linkage = abi::Linkage::Internal;
+     else if (functionLanguageLinkage == typeSystem::LanguageLinkage::C)
+          linkage = abi::Linkage::CLinkage;
 
      if ((returnType != nullptr && !typeSystem::g_void->CommonWith(returnType)) &&
          (!RequireComplete(returnType, node.Source(), "a function return type")))
@@ -1239,11 +1294,36 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
      functionScope->parameters = parameters;
      functionScope->isVariadic = node.Signature().isVariadic;
      functionScope->isNoexcept = *isNoexcept;
+     functionScope->languageLinkage = functionLanguageLinkage;
      functionScope->returnsByPointer = typeSystem::IsClass(returnType);
      functionScope->linkage = linkage;
      functionScope->isMemberFunctionDefined = true;
      functionScope->isDeleted = isDeletedDefinition;
      auto& functions = this->GetContext().contextSequence.back()->GetScope().functions;
+     if (linkage == abi::Linkage::CLinkage)
+     {
+          auto* const currentNamespace =
+               dynamic_cast<NamespaceScope*>(&this->GetContext().contextSequence.back()->GetScope());
+          auto* const globalNamespace = dynamic_cast<NamespaceScope*>(this->GetContext().globalScope.get());
+          if (currentNamespace != nullptr && globalNamespace != nullptr)
+               if (auto cFunction = FindCLanguageFunction(*globalNamespace, name);
+                   cFunction != nullptr && !std::ranges::contains(functions, cFunction))
+               {
+                    if (!FunctionSignatureMatcher{
+                             .name = name,
+                             .parameters = parameters,
+                             .isVariadic = node.Signature().isVariadic,
+                        }(cFunction))
+                    {
+                         DiagnosticSink::Report(
+                              this->GetContext(),
+                              diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                   "Conflicting declarations of a function with C language linkage", node.Source()));
+                         return;
+                    }
+                    functions.push_back(cFunction);
+               }
+     }
      const auto matchingDeclaration = std::ranges::find_if(
           functions,
           FunctionSignatureMatcher{.name = name, .parameters = parameters, .isVariadic = node.Signature().isVariadic});
@@ -1282,6 +1362,7 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
           {
                linkage = (*matchingDeclaration)->linkage;
                functionScope->linkage = linkage;
+               functionScope->languageLinkage = (*matchingDeclaration)->languageLinkage;
           }
           if ((*matchingDeclaration)->returnType != returnType)
           {
@@ -1679,4 +1760,30 @@ void ecpps::ir::IR::ParseNamespace(const ast::NamespaceNode& node)
           if (decl != nullptr) ParseNode(decl);
      }
      this->GetContext().contextSequence.pop_back();
+}
+
+void ecpps::ir::IR::ParseLinkageSpecification(const ast::LinkageSpecificationNode& node)
+{
+     const auto language = node.Language().View();
+     if (language != "C" && language != "C++")
+     {
+          DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                                                          "Invalid language linkage specification", node.Source()));
+          return;
+     }
+
+     if (this->GetContext().contextSequence.empty() ||
+         dynamic_cast<NamespaceScope*>(&this->GetContext().contextSequence.back()->GetScope()) == nullptr)
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "A linkage specification must appear at namespace scope", node.Source()));
+          return;
+     }
+
+     const auto previousLanguageLinkage = std::exchange(
+          this->_languageLinkage, language == "C" ? typeSystem::LanguageLinkage::C : typeSystem::LanguageLinkage::Cpp);
+     for (const auto& declaration : node.Declarations())
+          if (declaration != nullptr) ParseNode(declaration);
+     this->_languageLinkage = previousLanguageLinkage;
 }

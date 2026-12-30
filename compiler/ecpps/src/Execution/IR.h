@@ -130,6 +130,7 @@ namespace ecpps::ir
 
           std::vector<NodePointer> _built{};
           Context* _context;
+          std::optional<typeSystem::LanguageLinkage> _languageLinkage{};
 
           enum struct ObjectInitialisationMode : std::uint_fast8_t
           {
@@ -227,7 +228,9 @@ namespace ecpps::ir
           void ParseReturn(const ast::ReturnNode& node);
           [[nodiscard]] bool CheckUnsupportedVariableSpecifier(const ast::VariableDeclarationNode& node);
           void ParseVariableDeclaration(const ast::VariableDeclarationNode& node);
-          void ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope);
+          void ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope,
+                                                 bool isBlockExtern = false);
+          void ParseLinkageSpecification(const ast::LinkageSpecificationNode& node);
           [[nodiscard]] bool CheckNamespaceVariableConflict(const NamespaceScope& scope, const std::string& name,
                                                             std::string_view declarationKind, const Location& source);
 
