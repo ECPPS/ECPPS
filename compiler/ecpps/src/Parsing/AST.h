@@ -824,11 +824,12 @@ namespace ecpps::ast
                InitialisationType initialiserType;
                std::vector<NodePointer> arrayLevels;
                std::shared_ptr<ecpps::ast::Declarator> syntax;
+               Location source{};
                explicit Declarator(NodePointer name, InitialisationType initialiserType,
                                    NodePointer initialiser = nullptr, std::vector<NodePointer> arrayLevels = {},
-                                   std::shared_ptr<ecpps::ast::Declarator> syntax = nullptr)
+                                   std::shared_ptr<ecpps::ast::Declarator> syntax = nullptr, Location source = {})
                    : name(std::move(name)), initialiser(std::move(initialiser)), initialiserType(initialiserType),
-                     arrayLevels(std::move(arrayLevels)), syntax(std::move(syntax))
+                     arrayLevels(std::move(arrayLevels)), syntax(std::move(syntax)), source(source)
                {
                }
           };
@@ -838,8 +839,12 @@ namespace ecpps::ast
                bool isTypedef = false;
                bool isFriend = false;
                ConstantExpressionSpecifier constexprSpecifier = ConstantExpressionSpecifier::None;
+               std::optional<Location> constexprSpecifierLocation;
+               std::optional<InternedString> languageLinkage;
+               bool isDirectLinkageSpecification{};
                bool isInline = false;
                StorageClassSpecifier storageClassSpecifier = StorageClassSpecifier::None;
+               bool hasExplicitStorageClassSpecifier{};
           };
 
           VariableDeclarationNode(NodePointer type, std::vector<Declarator> declarators, Flags flags,
@@ -1137,6 +1142,7 @@ namespace ecpps::ast
           bool isFriend = false;
           bool isTypedef = false;
           ConstantExpressionSpecifier constexprSpecifier = ConstantExpressionSpecifier::None;
+          std::optional<Location> constexprSpecifierLocation;
           bool isInline = false;
           StorageClassSpecifier storageSpecifier = StorageClassSpecifier::None;
           NodePointer definingTypeSpecifier = nullptr;
@@ -1256,6 +1262,7 @@ namespace ecpps::ast
           NodePointer ParseDeclaration(ASTContext& context);
           NodePointer ParseBlockDeclaration(ASTContext& context);
           NodePointer ParseUsingDeclaration(ASTContext& context);
+          NodePointer ParseLinkageSpecification(ASTContext& context);
           NodePointer ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile);
           NodePointer ParseNameDeclaration(ASTContext& context);
           NodePointer ParseTemplateDeclaration(ASTContext& context, bool isMember = false);
@@ -1333,7 +1340,7 @@ namespace ecpps::ast
           NodePointer ParseClassOrDecltype(ASTContext& context); // class-or-decltype
           bool ParseCtorInitialiser(ASTContext& context, std::vector<MemberInitialiser>& initialisers);
           std::optional<ParametersAndQualifiers> ParseParametersAndQualifiers(ASTContext& context);
-          std::optional<Declarator> ParseDeclarator(ASTContext& context);
+          std::optional<Declarator> ParseDeclarator(ASTContext& context, bool parseFunctionSuffix = true);
           void ParseBlockBody(ASTContext& context, std::vector<NodePointer>& body);
           void ParseBodyOrStatement(ASTContext& context, std::vector<NodePointer>& body);
           void ParseVirtSpecifierSeq(bool& isOverride, bool& isFinal);

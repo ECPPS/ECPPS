@@ -379,10 +379,14 @@ namespace ecpps::ast
                built += "consteval ";
           else if (this->_flags.constexprSpecifier == ConstantExpressionSpecifier::Constinit)
                built += "constinit ";
+          if (this->_flags.languageLinkage.has_value())
+               built += "extern \"" + std::string(this->_flags.languageLinkage->View()) + "\" ";
           if (this->_flags.isInline) built += "inline ";
           if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Static) built += "static ";
           if (this->_flags.storageClassSpecifier & StorageClassSpecifier::ThreadLocal) built += "thread_local ";
-          if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Extern) built += "extern ";
+          if ((this->_flags.storageClassSpecifier & StorageClassSpecifier::Extern) &&
+              !this->_flags.languageLinkage.has_value())
+               built += "extern ";
           if (this->_flags.storageClassSpecifier & StorageClassSpecifier::Mutable) built += "mutable ";
           if (this->_flags.isFriend) built += "friend ";
           if (this->_explicitSpecifier) built += "explicit ";

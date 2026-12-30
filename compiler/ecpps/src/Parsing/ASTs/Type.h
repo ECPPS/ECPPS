@@ -83,6 +83,37 @@ namespace ecpps::ast
           SBOVector<NodePointer> _declarations;
      };
 
+     class LinkageSpecificationNode final : public Node
+     {
+     public:
+          explicit LinkageSpecificationNode(InternedString language, SBOVector<NodePointer> declarations,
+                                            Location source)
+              : Node(source), _language(language), _declarations(std::move(declarations))
+          {
+          }
+
+          [[nodiscard]] InternedString Language(void) const noexcept
+          {
+               return this->_language;
+          }
+          [[nodiscard]] const SBOVector<NodePointer>& Declarations(void) const noexcept
+          {
+               return this->_declarations;
+          }
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               std::string built = std::string(indent * PrettyIndent, ' ') + "extern \"" +
+                                   std::string(this->_language.View()) + "\" {";
+               for (const auto& declaration : this->_declarations)
+                    if (declaration != nullptr) built += "\n" + declaration->ToString(indent + 1);
+               return built + "\n" + std::string(indent * PrettyIndent, ' ') + "}";
+          }
+
+     private:
+          InternedString _language;
+          SBOVector<NodePointer> _declarations;
+     };
+
      class BasicType final : public Node
      {
      public:

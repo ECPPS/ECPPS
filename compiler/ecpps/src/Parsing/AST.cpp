@@ -617,12 +617,57 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
                return ParseBlockDeclaration(context);
           }
 
+          if (keyword == "extern" && Peek(1).type == TokenType::Literal &&
+              std::holds_alternative<StringLiteral>(Peek(1).value) && Peek(2).type == TokenType::LeftBrace)
+               return ParseLinkageSpecification(context);
+
           if (keyword == "typedef" || keyword == "friend" || keyword == "thread_local" || keyword == "mutable" ||
               keyword == "class" || keyword == "struct" || keyword == "union")
                return ParseSimpleDeclaration(context);
      }
 
      return ParseFunctionDefinition(context);
+}
+
+NodePointer ecpps::ast::AST::ParseLinkageSpecification(ASTContext& context)
+{
+     auto source = Peek().location;
+     Advance(); // extern
+     if (Peek().type != TokenType::Literal || !std::holds_alternative<StringLiteral>(Peek().value))
+     {
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("a language string after 'extern'", Peek()), Peek().location);
+          return nullptr;
+     }
+
+     const auto language = std::get<StringLiteral>(Peek().value).value;
+     Advance();
+     if (!Match(TokenType::LeftBrace))
+     {
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'{' after a language string", Peek()), Peek().location);
+          return nullptr;
+     }
+
+     SBOVector<NodePointer> declarations{};
+     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     {
+          const auto before = CurrentPosition();
+          auto declaration = ParseDeclaration(context);
+          if (declaration != nullptr) declarations.Push(std::move(declaration));
+          else if (CurrentPosition() == before)
+               Advance();
+     }
+     if (!Match(TokenType::RightBrace))
+     {
+          ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
+                            ExpectedTokenMessage("'}' at end of linkage specification", Peek()), Peek().location);
+          return nullptr;
+     }
+
+     source.endPosition = Peek(-1).location.endPosition;
+     return std::unique_ptr<LinkageSpecificationNode, ASTDeleter>(
+          new (context) LinkageSpecificationNode(language, std::move(declarations), source));
 }
 
 static const ecpps::ast::Node* TerminalId(const NodePointer& name)
@@ -1120,7 +1165,7 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
      }
 
      auto declarator = ParseDeclarator(context);
-     if (!declarator.has_value()) return nullptr;
+     if (!declarator.has_value()) return fallBackToSimpleDeclaration();
      if (!declarator->IsFunction()) return fallBackToSimpleDeclaration();
 
      if (declarator->nested != nullptr)
@@ -1517,6 +1562,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
      bool isConstexpr = false;
      bool isConsteval = false;
      bool isConstinit = false;
+     std::optional<Location> constexprSpecifierLocation;
      bool isInline = false;
      bool isVirtual = false;
      bool isStatic = false;
@@ -1570,6 +1616,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                               "Duplicate 'constexpr' specifier", Peek().location));
                     }
                     isConstexpr = true;
+                    if (!constexprSpecifierLocation.has_value()) constexprSpecifierLocation = Peek().location;
                }
                else if (keyword == "consteval")
                {
@@ -1579,6 +1626,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                               "Duplicate 'consteval' specifier", Peek().location));
                     }
                     isConsteval = true;
+                    if (!constexprSpecifierLocation.has_value()) constexprSpecifierLocation = Peek().location;
                }
                else if (keyword == "constinit")
                {
@@ -1588,6 +1636,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                               "Duplicate 'constinit' specifier", Peek().location));
                     }
                     isConstinit = true;
+                    if (!constexprSpecifierLocation.has_value()) constexprSpecifierLocation = Peek().location;
                }
                else if (keyword == "inline")
                {
@@ -1782,6 +1831,7 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
           .isFriend = isFriend,
           .isTypedef = isTypedef,
           .constexprSpecifier = constexprSpec,
+          .constexprSpecifierLocation = constexprSpecifierLocation,
           .isInline = isInline,
           .storageSpecifier = storageSpecifier,
           .definingTypeSpecifier = std::move(typeSpecifier),
@@ -2213,7 +2263,8 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
      return std::optional<ParametersAndQualifiers>{std::move(result)};
 }
 
-std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContext& context)
+std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContext& context,
+                                                                       const bool parseFunctionSuffix)
 {
      Declarator declarator{};
      declarator.location = Peek().location;
@@ -2249,7 +2300,7 @@ std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContex
 
      while (!AtEnd())
      {
-          if (Peek().type == TokenType::LeftParenthesis)
+          if (parseFunctionSuffix && Peek().type == TokenType::LeftParenthesis)
           {
                auto parameters = ParseParametersAndQualifiers(context);
                if (!parameters.has_value()) return std::nullopt;
@@ -2429,8 +2480,17 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
      const auto start = CurrentPosition();
      Location source = Peek().location;
 
-     auto [isFriend, isTypedef, constexprSpecifier, isInline, storageSpecifier, definingTypeSpecifier,
-           functionSpecifier] = ParseDeclSpecifiers(context);
+     std::optional<InternedString> languageLinkage{};
+     if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "extern" && Peek(1).type == TokenType::Literal &&
+         std::holds_alternative<StringLiteral>(Peek(1).value))
+     {
+          Advance(); // extern
+          languageLinkage = std::get<StringLiteral>(Peek().value).value;
+          Advance();
+     }
+
+     auto [isFriend, isTypedef, constexprSpecifier, constexprSpecifierLocation, isInline, storageSpecifier,
+           definingTypeSpecifier, functionSpecifier] = ParseDeclSpecifiers(context);
      auto [isVirtual, optExplicitSpecifier] = std::move(functionSpecifier);
      // note: definingTypeSpecifier is a bit misleading. this has to be addressed at some point
 
@@ -2441,6 +2501,8 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
           if (CurrentPosition() == start) Advance();
           return nullptr;
      }
+     const bool hasExplicitStorageClassSpecifier = storageSpecifier != StorageClassSpecifier::None;
+     if (languageLinkage.has_value()) storageSpecifier |= StorageClassSpecifier::Extern;
      if (Match(TokenType::SemiColon))
      {
           // TODO: Check if it's defining
@@ -2454,8 +2516,18 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
      do
      {
           // clang-format on
+          const auto declaratorStart = CurrentPosition();
+          auto& diagnostics = this->_diagnostics.get().diagnosticsList;
+          const auto diagnosticsBeforeDeclarator = diagnostics.size();
           auto parsedDeclarator = ParseDeclarator(context);
+          if (!parsedDeclarator.has_value())
+          {
+               diagnostics.resize(diagnosticsBeforeDeclarator);
+               SetPosition(declaratorStart);
+               parsedDeclarator = ParseDeclarator(context, false);
+          }
           if (!parsedDeclarator.has_value()) return nullptr;
+          const auto declaratorSource = parsedDeclarator->location;
           std::vector<NodePointer> arrayLevels{};
           const bool hasFunctionSuffix =
                std::ranges::any_of(parsedDeclarator->suffixes,
@@ -2492,25 +2564,30 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
           auto syntax = hasComplexDeclarator ? std::make_shared<ecpps::ast::Declarator>(std::move(*parsedDeclarator))
                                              : std::shared_ptr<ecpps::ast::Declarator>{};
           declarators.emplace_back(std::move(id), initialisationType, std::move(initialiser), std::move(arrayLevels),
-                                   std::move(syntax));
+                                   std::move(syntax), declaratorSource);
      } while ((Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == ",") &&
               (Advance(), true));
 
      if (!Match(TokenType::SemiColon))
           this->_diagnostics.get().diagnosticsList.push_back(std::make_unique<diagnostics::SyntaxError>(
                ExpectedTokenMessage("';' after the expression statement", Peek()), Peek().location));
+     source.endPosition = Peek(-1).location.endPosition;
 
-     return std::unique_ptr<VariableDeclarationNode, ecpps::ast::ASTDeleter>(
-          new (context) VariableDeclarationNode(std::move(definingTypeSpecifier), std::move(declarators),
-                                                /*flags*/
-                                                VariableDeclarationNode::Flags{
-                                                     .isTypedef = isTypedef,
-                                                     .isFriend = isFriend,
-                                                     .constexprSpecifier = constexprSpecifier,
-                                                     .isInline = isInline,
-                                                     .storageClassSpecifier = storageSpecifier,
-                                                },
-                                                std::move(optExplicitSpecifier), source));
+     return std::unique_ptr<VariableDeclarationNode, ecpps::ast::ASTDeleter>(new (context) VariableDeclarationNode(
+          std::move(definingTypeSpecifier), std::move(declarators),
+          /*flags*/
+          VariableDeclarationNode::Flags{
+               .isTypedef = isTypedef,
+               .isFriend = isFriend,
+               .constexprSpecifier = constexprSpecifier,
+               .constexprSpecifierLocation = constexprSpecifierLocation,
+               .languageLinkage = languageLinkage,
+               .isDirectLinkageSpecification = languageLinkage.has_value(),
+               .isInline = isInline,
+               .storageClassSpecifier = storageSpecifier,
+               .hasExplicitStorageClassSpecifier = hasExplicitStorageClassSpecifier,
+          },
+          std::move(optExplicitSpecifier), source));
 }
 
 NodePointer ecpps::ast::AST::TryParseDeclSpecifier([[maybe_unused]] ASTContext& context)

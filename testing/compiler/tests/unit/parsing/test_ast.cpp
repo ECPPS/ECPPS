@@ -30,9 +30,9 @@ namespace
           }
      };
 
-     ecpps::Token Keyword(const std::string& value)
+     ecpps::Token Keyword(const std::string& value, const ecpps::Location location = Source)
      {
-          return ecpps::Token{ecpps::TokenType::Keyword, TestStringPool().Intern(value), Source};
+          return ecpps::Token{ecpps::TokenType::Keyword, TestStringPool().Intern(value), location};
      }
 
      ecpps::Token Identifier(const std::string& value)
@@ -746,6 +746,27 @@ TEST_CASE("AST - Initialised variable retains its type, name, and value", "[unit
      if (initialiser == nullptr) return;
      REQUIRE((initialiser->Value() == 5));
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+}
+
+TEST_CASE("AST - Distinguish namespace initialisers from function declarators", "[unit][parsing][ast]")
+{
+     using ecpps::ast::InitialisationType;
+     using ecpps::ast::VariableDeclarationNode;
+     Fixture fixture{};
+     const auto nodes = fixture.Parse(
+          {Keyword("int"), Identifier("a"), Operator("="), Integer(1), Operator(","), Identifier("b"),
+           Punctuation(ecpps::TokenType::LeftBrace), Identifier("a"), Punctuation(ecpps::TokenType::RightBrace),
+           Operator(","), Identifier("c"), Punctuation(ecpps::TokenType::LeftParenthesis), Integer(2),
+           Punctuation(ecpps::TokenType::RightParenthesis), Punctuation(ecpps::TokenType::SemiColon)});
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     REQUIRE(nodes.size() == 1);
+     const auto* declaration = dynamic_cast<const VariableDeclarationNode*>(nodes.front().get());
+     REQUIRE(declaration != nullptr);
+     const auto& variables = declaration->Declarators();
+     REQUIRE(variables.size() == 3);
+     CHECK(variables[0].initialiserType == InitialisationType::EqualInitialiser);
+     CHECK(variables[1].initialiserType == InitialisationType::BracedInitialiser);
+     CHECK(variables[2].initialiserType == InitialisationType::ParenthesisedExpressionList);
 }
 
 TEST_CASE("AST - Function declaration retains its signature", "[unit][parsing][ast]")
