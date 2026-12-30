@@ -347,10 +347,9 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                variableType = GetTypeContext().Get(arrayRequest);
                hasUnknownArrayBound = false;
           }
-          else if (hasUnknownArrayBound && hasDefinition)
-          {
-               if (!InferArrayLength(nullptr, variableType, name, declarator.name->Source()).has_value()) continue;
-          }
+          else if (hasUnknownArrayBound && hasDefinition &&
+                   !InferArrayLength(nullptr, variableType, name, declarator.name->Source()).has_value())
+               continue;
 
           if (!typeSystem::IsObject(variableType) && !typeSystem::IsArray(variableType) &&
               !typeSystem::IsReference(variableType))
