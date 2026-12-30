@@ -202,8 +202,23 @@ bool ecpps::ir::IR::CheckNamespaceVariableConflict(const NamespaceScope& scope, 
      return true;
 }
 
-void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope)
+void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope,
+                                                      const bool isBlockExtern)
 {
+     std::optional<typeSystem::LanguageLinkage> declaredLanguageLinkage = this->_languageLinkage;
+     if (node.GetFlags().languageLinkage.has_value())
+     {
+          const auto language = node.GetFlags().languageLinkage->View();
+          if (language != "C" && language != "C++")
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                                           "Invalid language linkage specification", node.Source()));
+               return;
+          }
+          declaredLanguageLinkage = language == "C" ? typeSystem::LanguageLinkage::C : typeSystem::LanguageLinkage::Cpp;
+     }
+
      const bool hasThreadStorage = node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::ThreadLocal;
      if (hasThreadStorage)
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -317,8 +332,9 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                     });
           if (variableType == nullptr) continue;
 
-          const bool hasDefinition = declarator.initialiser != nullptr ||
-                                     !(node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Extern);
+          const bool hasDefinition =
+               !isBlockExtern && (declarator.initialiser != nullptr ||
+                                  !(node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Extern));
           if (hasUnknownArrayBound && declarator.initialiser != nullptr)
           {
                const auto inferredLength =
@@ -356,9 +372,30 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
           }
 
           auto position = scope.variables.find(name);
-          if (position != scope.variables.end() &&
-              !AreCompatibleNamespaceVariableTypes(position->second->type, position->second->hasUnknownArrayBound,
-                                                   variableType, hasUnknownArrayBound))
+          std::shared_ptr<NamespaceVariable> variable = position == scope.variables.end() ? nullptr : position->second;
+          if (variable == nullptr)
+          {
+               const auto hiddenPosition = scope.blockExternVariables.find(name);
+               if (hiddenPosition != scope.blockExternVariables.end()) variable = hiddenPosition->second;
+          }
+          if (variable == nullptr && !isBlockExtern && declaredLanguageLinkage == typeSystem::LanguageLinkage::C)
+          {
+               const auto globalScope = std::dynamic_pointer_cast<NamespaceScope>(this->GetContext().globalScope);
+               if (globalScope != nullptr && globalScope.get() != &scope)
+               {
+                    const auto globalPosition = globalScope->variables.find(name);
+                    if (globalPosition != globalScope->variables.end()) variable = globalPosition->second;
+               }
+               if (variable == nullptr)
+               {
+                    const auto cPosition = this->GetContext().cLinkageNamespaceVariables.find(name);
+                    if (cPosition != this->GetContext().cLinkageNamespaceVariables.end()) variable = cPosition->second;
+               }
+          }
+
+          if (variable != nullptr &&
+              !AreCompatibleNamespaceVariableTypes(variable->type, variable->hasUnknownArrayBound, variableType,
+                                                   hasUnknownArrayBound))
           {
                DiagnosticSink::Report(
                     this->GetContext(),
@@ -369,12 +406,13 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
           }
 
           const bool hasStaticSpecifier = node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Static;
-          const bool hasExternSpecifier = node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Extern;
+          const bool hasExternSpecifier = isBlockExtern || declaredLanguageLinkage.has_value() ||
+                                          node.GetFlags().isDirectLinkageSpecification ||
+                                          (node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Extern);
           abi::Linkage linkage = abi::Linkage::External;
-
-          if (position != scope.variables.end())
+          if (variable != nullptr)
           {
-               if (hasStaticSpecifier && position->second->linkage != abi::Linkage::Internal)
+               if (hasStaticSpecifier && variable->linkage != abi::Linkage::Internal)
                {
                     DiagnosticSink::Report(
                          this->GetContext(),
@@ -383,7 +421,7 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                               declarator.name->Source()));
                     continue;
                }
-               linkage = position->second->linkage;
+               linkage = variable->linkage;
           }
           else if (hasStaticSpecifier || NamespaceHasInternalLinkage(scope) ||
                    (HasTopLevelQualifier(variableType, typeSystem::Qualifiers::Const) &&
@@ -392,7 +430,7 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                linkage = abi::Linkage::Internal;
 
           const auto storageDuration = hasThreadStorage ? StorageDuration::ThreadLocal : StorageDuration::Static;
-          if (position != scope.variables.end() && position->second->storageDuration != storageDuration)
+          if (variable != nullptr && variable->storageDuration != storageDuration)
           {
                DiagnosticSink::Report(
                     this->GetContext(),
@@ -402,9 +440,27 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                continue;
           }
 
-          if (position == scope.variables.end())
+          std::optional<typeSystem::LanguageLinkage> languageLinkage = declaredLanguageLinkage;
+          if (variable != nullptr)
           {
-               auto variable = std::make_unique<NamespaceVariable>();
+               if (!declaredLanguageLinkage.has_value()) languageLinkage = variable->languageLinkage;
+               else if (variable->languageLinkage.has_value() && variable->languageLinkage != declaredLanguageLinkage)
+               {
+                    DiagnosticSink::Report(
+                         this->GetContext(),
+                         diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                              std::format("Conflicting language linkage for namespace-scope variable '{}'", name),
+                              declarator.name->Source()));
+                    continue;
+               }
+          }
+          if (linkage == abi::Linkage::Internal) languageLinkage = std::nullopt;
+          else if (!languageLinkage.has_value())
+               languageLinkage = typeSystem::LanguageLinkage::Cpp;
+
+          if (variable == nullptr)
+          {
+               variable = std::make_shared<NamespaceVariable>();
                variable->id = VariableId{
                     .translationUnit = this->GetContext().translationUnitId,
                     .value = (*this->GetContext().nextNamespaceVariableId)++,
@@ -412,29 +468,63 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                variable->type = variableType;
                variable->hasUnknownArrayBound = hasUnknownArrayBound;
                variable->linkage = linkage;
+               variable->languageLinkage = languageLinkage;
                variable->storageDuration = storageDuration;
                variable->targetScope = &scope;
-               position = scope.variables.emplace(name, std::move(variable)).first;
+               if (isBlockExtern) scope.blockExternVariables.emplace(name, variable);
+               else
+                    position = scope.variables.emplace(name, variable).first;
+          }
+          else if (variable->languageLinkage != languageLinkage && linkage != abi::Linkage::Internal)
+          {
+               variable->languageLinkage = languageLinkage;
           }
 
-          auto& variable = *position->second;
+          if (!isBlockExtern && position == scope.variables.end())
+               position = scope.variables.emplace(name, variable).first;
 
-          if (variable.hasUnknownArrayBound && !hasUnknownArrayBound)
+          if (linkage == abi::Linkage::External && languageLinkage == typeSystem::LanguageLinkage::C)
+               this->GetContext().cLinkageNamespaceVariables.try_emplace(name, variable);
+
+          if (variable->hasUnknownArrayBound && !hasUnknownArrayBound)
           {
-               variable.type = variableType;
-               variable.hasUnknownArrayBound = false;
+               variable->type = variableType;
+               variable->hasUnknownArrayBound = false;
           }
           const auto declaratorSource = declarator.source.line != 0 ? declarator.source : declarator.name->Source();
           const auto declarationPoint = Location{declaratorSource.line, declaratorSource.endPosition,
                                                  declaratorSource.endPosition, declaratorSource.fileName};
-          variable.declarations.push_back({
+          variable->declarations.push_back({
                .source = declarator.name->Source(),
                .point = declarationPoint,
+               .targetScope = &scope,
                .flags = node.GetFlags(),
                .isDefinition = hasDefinition,
           });
-          if (hasDefinition && !variable.definitionSource.has_value())
-               variable.definitionSource = declarator.name->Source();
+          if (hasDefinition && !variable->definitionSource.has_value())
+               variable->definitionSource = declarator.name->Source();
+
+          if (isBlockExtern)
+          {
+               const auto functionContext =
+                    std::ranges::find_if(this->GetContext().contextSequence | std::views::reverse,
+                                         [](const auto& context)
+                                         {
+                                              return dynamic_cast<FunctionContext*>(context.get()) != nullptr;
+                                         });
+               if (functionContext != this->GetContext().contextSequence.rend())
+               {
+                    if (auto* functionScope = dynamic_cast<FunctionScope*>(&(*functionContext)->GetScope());
+                        functionScope != nullptr)
+                         functionScope->blockExternDeclarations.push_back({
+                              .name = name,
+                              .variableId = variable->id,
+                              .type = variableType,
+                              .targetScope = &scope,
+                              .source = declarator.name->Source(),
+                         });
+               }
+          }
 
           if (const auto* initialiserList = dynamic_cast<const ast::InitialiserListNode*>(declarator.initialiser.get());
               initialiserList != nullptr)
@@ -521,9 +611,51 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
      }
      if (node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Extern)
      {
-          DiagnosticSink::Report(this->GetContext(),
-                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                      "Block-scope extern variable declarations are not supported yet", node.Source()));
+          if (dynamic_cast<FunctionContext*>(context) == nullptr)
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "Block-scope extern variable declarations are not supported in this context", node.Source()));
+               return;
+          }
+          if (node.GetFlags().languageLinkage.has_value())
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                           "A linkage specification must appear at namespace scope", node.Source()));
+               return;
+          }
+          if (std::ranges::any_of(node.Declarators(),
+                                  [](const auto& declarator)
+                                  {
+                                       return declarator.initialiser != nullptr;
+                                  }))
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "A block-scope extern variable declaration cannot have an initialiser", node.Source()));
+               return;
+          }
+
+          const auto namespaceContext =
+               std::ranges::find_if(this->GetContext().contextSequence | std::views::reverse,
+                                    [](const auto& enclosingContext)
+                                    {
+                                         return dynamic_cast<NamespaceScope*>(&enclosingContext->GetScope()) != nullptr;
+                                    });
+          if (namespaceContext == this->GetContext().contextSequence.rend())
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "A block-scope extern declaration has no enclosing namespace", node.Source()));
+               return;
+          }
+          auto* const namespaceScope = dynamic_cast<NamespaceScope*>(&(*namespaceContext)->GetScope());
+          runtime_assert(namespaceScope != nullptr, "Namespace context did not own a namespace scope");
+          if (namespaceScope != nullptr) ParseNamespaceVariableDeclaration(node, *namespaceScope, true);
           return;
      }
      if (node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::Static)

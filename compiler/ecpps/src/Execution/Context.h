@@ -1027,23 +1027,22 @@ namespace ecpps::ir
           std::uint64_t value{};
           bool operator==(const VariableId&) const = default;
      };
-
+     struct NamespaceScope;
      struct NamespaceVariableDeclaration
      {
           Location source{};
           Location point{};
+          NamespaceScope* targetScope{};
           ast::VariableDeclarationNode::Flags flags{};
           bool isDefinition{};
      };
-
-     struct NamespaceScope;
      struct NamespaceVariable
      {
           VariableId id{};
           typeSystem::NonowningTypePointer type{};
           bool hasUnknownArrayBound{};
           abi::Linkage linkage = abi::Linkage::External;
-          typeSystem::LanguageLinkage languageLinkage = typeSystem::LanguageLinkage::Cpp;
+          std::optional<typeSystem::LanguageLinkage> languageLinkage{};
           StorageDuration storageDuration = StorageDuration::Static;
           NamespaceScope* targetScope{};
           std::vector<NamespaceVariableDeclaration> declarations{};
@@ -1354,7 +1353,8 @@ namespace ecpps::ir
      {
           bool isInline = false;
           std::vector<std::unique_ptr<NamespaceScope>> subNamespaces{};
-          std::unordered_map<std::string, std::unique_ptr<NamespaceVariable>> variables{};
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> variables{};
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> blockExternVariables{};
           explicit NamespaceScope(void) : ir::Entity(ir::EntityKind::Namespace, std::nullopt)
           {
           }
@@ -1483,6 +1483,7 @@ namespace ecpps::ir
           std::vector<TemplateInstantiationFrame> templateInstantiationTrace{};
           TranslationUnitId translationUnitId = NextTranslationUnitId();
           std::shared_ptr<std::uint64_t> nextNamespaceVariableId = std::make_shared<std::uint64_t>(1);
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> cLinkageNamespaceVariables{};
 
           using Instantiation = TemplateSideTable::Instantiation;
           enum struct InstantiationMode : bool
