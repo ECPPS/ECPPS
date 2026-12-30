@@ -1013,6 +1013,42 @@ namespace ecpps::ir
           {
           }
      };
+     struct TranslationUnitId
+     {
+          std::uint64_t value{};
+          bool operator==(const TranslationUnitId&) const = default;
+     };
+
+     [[nodiscard]] TranslationUnitId NextTranslationUnitId(void) noexcept;
+
+     struct VariableId
+     {
+          TranslationUnitId translationUnit{};
+          std::uint64_t value{};
+          bool operator==(const VariableId&) const = default;
+     };
+     struct NamespaceScope;
+     struct NamespaceVariableDeclaration
+     {
+          Location source{};
+          Location point{};
+          NamespaceScope* targetScope{};
+          ast::VariableDeclarationNode::Flags flags{};
+          bool isDefinition{};
+     };
+     struct NamespaceVariable
+     {
+          VariableId id{};
+          typeSystem::NonowningTypePointer type{};
+          bool hasUnknownArrayBound{};
+          abi::Linkage linkage = abi::Linkage::External;
+          std::optional<typeSystem::LanguageLinkage> languageLinkage{};
+          StorageDuration storageDuration = StorageDuration::Static;
+          NamespaceScope* targetScope{};
+          std::vector<NamespaceVariableDeclaration> declarations{};
+          std::optional<Location> definitionSource{};
+     };
+
      struct FunctionScope final : Scope, ir::Entity
      {
           typeSystem::NonowningTypePointer returnType{};
@@ -1084,6 +1120,17 @@ namespace ecpps::ir
 
           typeSystem::TemplateId templateId{typeSystem::InvalidTemplateId};
           std::vector<std::string> namespacePath{};
+          typeSystem::LanguageLinkage languageLinkage = typeSystem::LanguageLinkage::Cpp;
+
+          struct BlockExternDeclaration
+          {
+               std::string name{};
+               VariableId variableId{};
+               typeSystem::NonowningTypePointer type{};
+               NamespaceScope* targetScope{};
+               Location source{};
+          };
+          std::vector<BlockExternDeclaration> blockExternDeclarations{};
 
           explicit FunctionScope(void) : ir::Entity(ir::EntityKind::Function, std::nullopt)
           {
@@ -1306,6 +1353,8 @@ namespace ecpps::ir
      {
           bool isInline = false;
           std::vector<std::unique_ptr<NamespaceScope>> subNamespaces{};
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> variables{};
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> blockExternVariables{};
           explicit NamespaceScope(void) : ir::Entity(ir::EntityKind::Namespace, std::nullopt)
           {
           }
@@ -1432,6 +1481,9 @@ namespace ecpps::ir
           ScopePtr globalScope = std::make_unique<NamespaceScope>();
           std::deque<ContextPointer> contextSequence{};
           std::vector<TemplateInstantiationFrame> templateInstantiationTrace{};
+          TranslationUnitId translationUnitId = NextTranslationUnitId();
+          std::shared_ptr<std::uint64_t> nextNamespaceVariableId = std::make_shared<std::uint64_t>(1);
+          std::unordered_map<std::string, std::shared_ptr<NamespaceVariable>> cLinkageNamespaceVariables{};
 
           using Instantiation = TemplateSideTable::Instantiation;
           enum struct InstantiationMode : bool

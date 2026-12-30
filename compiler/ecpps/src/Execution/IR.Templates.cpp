@@ -136,6 +136,10 @@ namespace ecpps::ir
 
 void ecpps::ir::IR::ParseTemplateNode(const ast::TemplateNode& node)
 {
+     if (const auto* variable = dynamic_cast<const ast::VariableDeclarationNode*>(node.Declaration().get());
+         variable != nullptr && CheckUnsupportedVariableSpecifier(*variable))
+          return;
+
      if (dynamic_cast<const ClassContext*>(GetContext().contextSequence.back().get()) == nullptr)
           TemplateChecker::Check(GetContext(), node);
 

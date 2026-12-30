@@ -26,6 +26,53 @@
 
 #include "Execution/IR.Internal.h"
 
+namespace
+{
+     [[nodiscard]] const ecpps::ir::NamespaceVariable* FindQualifiedNamespaceVariable(
+          ecpps::ir::Context& context, const ecpps::ast::QualifiedIdNode& name)
+     {
+          const auto& path = name.Path();
+          if (path.empty()) return nullptr;
+
+          const bool isGlobalQualified =
+               dynamic_cast<const ecpps::ast::GlobalScopeNode*>(path.front().get()) != nullptr;
+          const auto qualifierStart = static_cast<std::size_t>(isGlobalQualified);
+          const ecpps::ir::NamespaceScope* currentNamespace{};
+          if (isGlobalQualified)
+               currentNamespace = dynamic_cast<const ecpps::ir::NamespaceScope*>(context.globalScope.get());
+          else
+               for (const auto& scopeContext : context.contextSequence | std::views::reverse)
+                    if (const auto* namespaceScope =
+                             dynamic_cast<const ecpps::ir::NamespaceScope*>(&scopeContext->GetScope());
+                        namespaceScope != nullptr)
+                    {
+                         currentNamespace = namespaceScope;
+                         break;
+                    }
+
+          if (currentNamespace == nullptr || path.size() <= qualifierStart) return nullptr;
+
+          for (const auto& qualifier :
+               path | std::views::drop(qualifierStart) | std::views::take(path.size() - qualifierStart - 1uz))
+          {
+               const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(qualifier.get());
+               if (identifier == nullptr) return nullptr;
+               const auto nested = std::ranges::find_if(currentNamespace->subNamespaces,
+                                                        [identifier](const auto& candidate)
+                                                        {
+                                                             return candidate->Name() == identifier->Value().View();
+                                                        });
+               if (nested == currentNamespace->subNamespaces.end()) return nullptr;
+               currentNamespace = nested->get();
+          }
+
+          const auto* identifier = dynamic_cast<const ecpps::ast::IdentifierNode*>(path.back().get());
+          if (identifier == nullptr) return nullptr;
+          const auto variable = currentNamespace->variables.find(std::string{identifier->Value().View()});
+          return variable == currentNamespace->variables.end() ? nullptr : variable->second.get();
+     }
+} // namespace
+
 ecpps::Expression ecpps::ir::IR::ParseStringLiteral(const ast::StringLiteralNode& expression) const
 {
      const auto length = expression.Value().length();
@@ -576,6 +623,32 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
           }
      }
 
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+          if (const auto* functionScope = dynamic_cast<const FunctionScope*>(&context->GetScope());
+              functionScope != nullptr && std::ranges::any_of(functionScope->blockExternDeclarations,
+                                                              [&name](const auto& declaration)
+                                                              {
+                                                                   return declaration.name == name;
+                                                              }))
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "Namespace-scope variable references are not supported yet", expression.Source()));
+               return nullptr;
+          }
+
+     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
+          if (const auto* namespaceScope = dynamic_cast<const NamespaceScope*>(&context->GetScope());
+              namespaceScope != nullptr && namespaceScope->variables.contains(name))
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "Namespace-scope variable references are not supported yet", expression.Source()));
+               return nullptr;
+          }
+
      if (auto function = ParseFunctionAddress(expression); function != nullptr) return function;
 
      std::string errorMessage = "Unresolved identifier " + name;
@@ -649,7 +722,17 @@ ecpps::Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& express
      if (auto* const templateId = dynamic_cast<ast::SimpleTemplateIdNode*>(expression.get()); templateId != nullptr)
           return this->ParseFunctionAddress(*templateId);
      if (auto* const qualifiedId = dynamic_cast<ast::QualifiedIdNode*>(expression.get()); qualifiedId != nullptr)
+     {
+          if (FindQualifiedNamespaceVariable(this->GetContext(), *qualifiedId) != nullptr)
+          {
+               DiagnosticSink::Report(
+                    this->GetContext(),
+                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                         "Namespace-scope variable references are not supported yet", expression->Source()));
+               return nullptr;
+          }
           if (auto function = this->ParseFunctionAddress(*qualifiedId); function != nullptr) return function;
+     }
      if (auto* const stringLiteral = dynamic_cast<ast::StringLiteralNode*>(expression.get()); stringLiteral != nullptr)
           return this->ParseStringLiteral(*stringLiteral);
      if (auto* const sizeofNode = dynamic_cast<ast::SizeOfNode*>(expression.get()); sizeofNode != nullptr)

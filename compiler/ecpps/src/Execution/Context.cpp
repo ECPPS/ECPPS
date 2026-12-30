@@ -1,5 +1,12 @@
 #include "Context.h"
 
+ecpps::ir::TranslationUnitId ecpps::ir::NextTranslationUnitId(void) noexcept
+{
+     static std::atomic<std::uint64_t> next{1};
+
+     return TranslationUnitId{next.fetch_add(1, std::memory_order::relaxed)};
+}
+
 ecpps::ir::Scope::~Scope(void) = default;
 ecpps::ir::ContextBase::~ContextBase(void) = default;
 
