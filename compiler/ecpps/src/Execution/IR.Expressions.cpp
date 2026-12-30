@@ -18,6 +18,7 @@
 #include "Parsing/AST.h"
 #include "Parsing/ASTs/General.h"
 #include "Parsing/ASTs/Type.h"
+#include "RuntimeAssert.h"
 #include "Shared/BumpAllocator.h"
 #include "TypeSystem/ArithmeticTypes.h"
 #include "TypeSystem/ClassInfo.h"
@@ -28,8 +29,8 @@
 
 namespace
 {
-     [[nodiscard]] const ecpps::ir::NamespaceVariable* FindQualifiedNamespaceVariable(
-          ecpps::ir::Context& context, const ecpps::ast::QualifiedIdNode& name)
+     [[nodiscard]] ecpps::ir::NamespaceVariable* FindQualifiedNamespaceVariable(ecpps::ir::Context& context,
+                                                                                const ecpps::ast::QualifiedIdNode& name)
      {
           const auto& path = name.Path();
           if (path.empty()) return nullptr;
@@ -37,13 +38,11 @@ namespace
           const bool isGlobalQualified =
                dynamic_cast<const ecpps::ast::GlobalScopeNode*>(path.front().get()) != nullptr;
           const auto qualifierStart = static_cast<std::size_t>(isGlobalQualified);
-          const ecpps::ir::NamespaceScope* currentNamespace{};
-          if (isGlobalQualified)
-               currentNamespace = dynamic_cast<const ecpps::ir::NamespaceScope*>(context.globalScope.get());
+          ecpps::ir::NamespaceScope* currentNamespace{};
+          if (isGlobalQualified) currentNamespace = dynamic_cast<ecpps::ir::NamespaceScope*>(context.globalScope.get());
           else
                for (const auto& scopeContext : context.contextSequence | std::views::reverse)
-                    if (const auto* namespaceScope =
-                             dynamic_cast<const ecpps::ir::NamespaceScope*>(&scopeContext->GetScope());
+                    if (auto* namespaceScope = dynamic_cast<ecpps::ir::NamespaceScope*>(&scopeContext->GetScope());
                         namespaceScope != nullptr)
                     {
                          currentNamespace = namespaceScope;
@@ -72,6 +71,42 @@ namespace
           return variable == currentNamespace->variables.end() ? nullptr : variable->second.get();
      }
 } // namespace
+
+bool ecpps::ir::IR::NamespaceVariableHasId::operator()(
+     const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry) const noexcept
+{
+     return entry.second != nullptr && entry.second->id == this->id;
+}
+
+ecpps::ir::NamespaceVariable* ecpps::ir::IR::NamespaceVariableFromContext::operator()(
+     const ContextPointer& scopeContext) const
+{
+     runtime_assert(this->ir != nullptr, "IR ctx was null");
+     auto* namespaceScope = dynamic_cast<NamespaceScope*>(&scopeContext->GetScope());
+     return namespaceScope == nullptr ? nullptr : this->ir->FindNamespaceVariableInScope(*namespaceScope, this->id);
+}
+
+bool ecpps::ir::IR::NamespaceVariableWasFound::operator()(NamespaceVariable* variable) const noexcept
+{
+     return variable != nullptr;
+}
+
+ecpps::ir::NamespaceVariable* ecpps::ir::IR::FindNamespaceVariableInScope(NamespaceScope& scope, VariableId id)
+{
+     const auto variable = std::ranges::find_if(scope.variables, NamespaceVariableHasId{id});
+     if (variable != scope.variables.end()) return variable->second.get();
+
+     const auto blockExternVariable = std::ranges::find_if(scope.blockExternVariables, NamespaceVariableHasId{id});
+     return blockExternVariable == scope.blockExternVariables.end() ? nullptr : blockExternVariable->second.get();
+}
+
+ecpps::ir::NamespaceVariable* ecpps::ir::IR::FindNamespaceVariableById(VariableId id)
+{
+     const auto namespaceVariables = this->GetContext().contextSequence | std::views::reverse |
+                                     std::views::transform(NamespaceVariableFromContext{.ir = this, .id = id});
+     const auto variable = std::ranges::find_if(namespaceVariables, NamespaceVariableWasFound{});
+     return variable == namespaceVariables.end() ? nullptr : *variable;
+}
 
 ecpps::Expression ecpps::ir::IR::ParseStringLiteral(const ast::StringLiteralNode& expression) const
 {
@@ -127,6 +162,7 @@ ecpps::Expression ecpps::ir::IR::ParseSizeofExpression(const ast::SizeOfNode& ex
           }
      }
      Expression operand{};
+     const auto previousUseKind = std::exchange(this->_namespaceVariableUseKind, NamespaceVariableUseKind::Unevaluated);
      if (auto* basicTypeNode = dynamic_cast<ast::BasicType*>(expression.Value().get()); basicTypeNode != nullptr)
      {
           const auto& identifierName = basicTypeNode->ToString(0);
@@ -138,6 +174,7 @@ ecpps::Expression ecpps::ir::IR::ParseSizeofExpression(const ast::SizeOfNode& ex
      {
           operand = ParseExpression(expression.Value());
      }
+     this->_namespaceVariableUseKind = previousUseKind;
 
      if (operand == nullptr) return nullptr;
 
@@ -191,6 +228,7 @@ ecpps::Expression ecpps::ir::IR::ParseAlignofExpression(const ast::AlignOfNode& 
           }
      }
      Expression operand{};
+     const auto previousUseKind = std::exchange(this->_namespaceVariableUseKind, NamespaceVariableUseKind::Unevaluated);
      if (auto* basicTypeNode = dynamic_cast<ast::BasicType*>(expression.Value().get()); basicTypeNode != nullptr)
      {
           const auto& identifierName = basicTypeNode->ToString(0);
@@ -202,6 +240,7 @@ ecpps::Expression ecpps::ir::IR::ParseAlignofExpression(const ast::AlignOfNode& 
      {
           operand = ParseExpression(expression.Value());
      }
+     this->_namespaceVariableUseKind = previousUseKind;
 
      if (operand == nullptr) return nullptr;
 
@@ -464,6 +503,37 @@ ecpps::Expression ecpps::ir::IR::ParseThisExpression(const Location& source)
      return nullptr;
 }
 
+void ecpps::ir::IR::RecordNamespaceVariableUse(NamespaceVariable& variable, const Location& source)
+{
+     const bool isReference = variable.type->CastTo<typeSystem::ReferenceType>() != nullptr;
+     auto requirement = NamespaceVariableDefinitionRequirement::PendingInitialisation;
+     switch (this->_namespaceVariableUseKind)
+     {
+     case NamespaceVariableUseKind::Address:
+     case NamespaceVariableUseKind::ReferenceBinding:
+          if (!isReference) requirement = NamespaceVariableDefinitionRequirement::Required;
+          break;
+     case NamespaceVariableUseKind::DiscardedValue:
+          if (!isReference) requirement = NamespaceVariableDefinitionRequirement::NotRequired;
+          break;
+     case NamespaceVariableUseKind::Unevaluated:
+          requirement = NamespaceVariableDefinitionRequirement::NotRequired;
+          break;
+     case NamespaceVariableUseKind::PotentiallyEvaluated:
+          if (!isReference)
+          {
+               const auto* qualifiedType = variable.type->CastTo<typeSystem::QualifiedType>();
+               const bool canBeConstantValueRead = qualifiedType != nullptr && qualifiedType->IsConst() &&
+                                                   !qualifiedType->IsVolatile() &&
+                                                   variable.type->CastTo<typeSystem::IntegralType>() != nullptr;
+               if (!canBeConstantValueRead) requirement = NamespaceVariableDefinitionRequirement::Required;
+          }
+          break;
+     }
+     variable.uses.push_back(
+          {.source = source, .kind = this->_namespaceVariableUseKind, .definitionRequirement = requirement});
+}
+
 ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expression)
 {
      const std::string name{expression.Value().View()};
@@ -625,12 +695,25 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
 
      for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           if (const auto* functionScope = dynamic_cast<const FunctionScope*>(&context->GetScope());
-              functionScope != nullptr && std::ranges::any_of(functionScope->blockExternDeclarations,
-                                                              [&name](const auto& declaration)
-                                                              {
-                                                                   return declaration.name == name;
-                                                              }))
+              functionScope != nullptr)
           {
+               const auto declaration = std::ranges::find_if(functionScope->blockExternDeclarations,
+                                                             [&name](const auto& candidate)
+                                                             {
+                                                                  return candidate.name == name;
+                                                             });
+               if (declaration == functionScope->blockExternDeclarations.end()) continue;
+               auto* variable = this->FindNamespaceVariableById(declaration->variableId);
+               if (variable != nullptr) RecordNamespaceVariableUse(*variable, expression.Source());
+               if (this->_namespaceVariableUseKind == NamespaceVariableUseKind::Unevaluated &&
+                   declaration->type != nullptr)
+               {
+                    const auto* variableType = declaration->type;
+                    if (const auto* referenceType = variableType->CastTo<typeSystem::ReferenceType>();
+                        referenceType != nullptr)
+                         variableType = referenceType->BaseType();
+                    return std::make_unique<LValue>(variableType, nullptr, false);
+               }
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -642,6 +725,16 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
           if (const auto* namespaceScope = dynamic_cast<const NamespaceScope*>(&context->GetScope());
               namespaceScope != nullptr && namespaceScope->variables.contains(name))
           {
+               auto* variable = namespaceScope->variables.at(name).get();
+               RecordNamespaceVariableUse(*variable, expression.Source());
+               if (this->_namespaceVariableUseKind == NamespaceVariableUseKind::Unevaluated)
+               {
+                    const auto* variableType = variable->type;
+                    if (const auto* referenceType = variableType->CastTo<typeSystem::ReferenceType>();
+                        referenceType != nullptr)
+                         variableType = referenceType->BaseType();
+                    return std::make_unique<LValue>(variableType, nullptr, false);
+               }
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
@@ -723,8 +816,17 @@ ecpps::Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& express
           return this->ParseFunctionAddress(*templateId);
      if (auto* const qualifiedId = dynamic_cast<ast::QualifiedIdNode*>(expression.get()); qualifiedId != nullptr)
      {
-          if (FindQualifiedNamespaceVariable(this->GetContext(), *qualifiedId) != nullptr)
+          if (auto* variable = FindQualifiedNamespaceVariable(this->GetContext(), *qualifiedId); variable != nullptr)
           {
+               RecordNamespaceVariableUse(*variable, expression->Source());
+               if (this->_namespaceVariableUseKind == NamespaceVariableUseKind::Unevaluated)
+               {
+                    const auto* variableType = variable->type;
+                    if (const auto* referenceType = variableType->CastTo<typeSystem::ReferenceType>();
+                        referenceType != nullptr)
+                         variableType = referenceType->BaseType();
+                    return std::make_unique<LValue>(variableType, nullptr, false);
+               }
                DiagnosticSink::Report(
                     this->GetContext(),
                     diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(

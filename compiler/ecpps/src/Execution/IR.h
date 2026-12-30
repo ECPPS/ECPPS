@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "../Parsing/AST.h"
@@ -19,6 +20,23 @@
 namespace ecpps::ir
 {
      class FunctionCallNode;
+
+     struct LanguageLinkageAdapter
+     {
+          [[nodiscard]] static std::optional<typeSystem::LanguageLinkage> FromSpelling(
+               const std::string_view spelling) noexcept
+          {
+               if (spelling == "C") return typeSystem::LanguageLinkage::C;
+               if (spelling == "C++") return typeSystem::LanguageLinkage::Cpp;
+               return std::nullopt;
+          }
+
+          [[nodiscard]] static bool SharesEntityAcrossNamespaces(
+               const typeSystem::LanguageLinkage languageLinkage) noexcept
+          {
+               return languageLinkage == typeSystem::LanguageLinkage::C;
+          }
+     };
 
      enum struct MatchingScore : std::size_t
      {
@@ -131,6 +149,7 @@ namespace ecpps::ir
           std::vector<NodePointer> _built{};
           Context* _context;
           std::optional<typeSystem::LanguageLinkage> _languageLinkage{};
+          NamespaceVariableUseKind _namespaceVariableUseKind = NamespaceVariableUseKind::PotentiallyEvaluated;
 
           enum struct ObjectInitialisationMode : std::uint_fast8_t
           {
@@ -231,6 +250,39 @@ namespace ecpps::ir
           void ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope,
                                                  bool isBlockExtern = false);
           void ParseLinkageSpecification(const ast::LinkageSpecificationNode& node);
+          void RecordNamespaceVariableUse(NamespaceVariable& variable, const Location& source);
+          struct NamespaceVariableHasId
+          {
+               VariableId id{};
+               [[nodiscard]] bool operator()(
+                    const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry) const noexcept;
+          };
+          struct NamespaceVariableFromContext
+          {
+               IR* ir{}; // TODO: nonnull
+               VariableId id{};
+               [[nodiscard]] NamespaceVariable* operator()(const ContextPointer& scopeContext) const;
+          };
+          struct NamespaceVariableWasFound
+          {
+               [[nodiscard]] bool operator()(NamespaceVariable* variable) const noexcept;
+          };
+          [[nodiscard]] NamespaceVariable* FindNamespaceVariableInScope(NamespaceScope& scope, VariableId id);
+          [[nodiscard]] NamespaceVariable* FindNamespaceVariableById(VariableId id);
+          void CheckInlineVariableDefinitions(void);
+          struct IsInlineVariableDeclaration
+          {
+               [[nodiscard]] bool operator()(const NamespaceVariableDeclaration& declaration) const noexcept;
+          };
+          struct RequiresVariableDefinition
+          {
+               [[nodiscard]] bool operator()(const NamespaceVariableUse& use) const noexcept;
+          };
+          void CheckInlineVariableDefinition(const std::string& name, NamespaceVariable& variable,
+                                             std::vector<VariableId>& checkedVariables);
+          void CheckInlineVariableEntry(std::vector<VariableId>& checkedVariables,
+                                        const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry);
+          void CheckInlineNamespaceScope(std::vector<VariableId>& checkedVariables, NamespaceScope* scope);
           [[nodiscard]] bool CheckNamespaceVariableConflict(const NamespaceScope& scope, const std::string& name,
                                                             std::string_view declarationKind, const Location& source);
 

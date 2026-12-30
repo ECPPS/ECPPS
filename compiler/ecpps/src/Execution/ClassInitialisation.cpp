@@ -1516,7 +1516,14 @@ void ecpps::ir::IR::InitialiseReferenceAtAddress(typeSystem::NonowningTypePointe
           binding = &list->Initialisers().front();
      }
 
+     const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+     const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(binding->get()) != nullptr ||
+                                   dynamic_cast<const ast::QualifiedIdNode*>(binding->get()) != nullptr;
+
+     if (directIdentifier && previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+          this->_namespaceVariableUseKind = NamespaceVariableUseKind::ReferenceBinding;
      auto referent = ParseExpression(*binding);
+     this->_namespaceVariableUseKind = previousVariableUseKind;
      if (referent == nullptr) return;
 
      if ((aggregateElement || initialisationType == ast::InitialisationType::BracedInitialiser ||

@@ -7,7 +7,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -24,10 +23,8 @@
 #include "Execution/NodeBase.h"
 #include "Execution/Operations.h"
 #include "Execution/OverloadDiagnostics.h"
-#include "Execution/Procedural.h"
 #include "Parsing/AST.h"
 #include "Parsing/ASTs/General.h"
-#include "Parsing/ASTs/Type.h"
 #include "Shared/BumpAllocator.h"
 #include "Shared/Diagnostics.h"
 #include "Shared/Error.h"
@@ -906,7 +903,14 @@ ecpps::Expression ecpps::ir::IR::ParseCompoundAssignmentExpression(ecpps::Expres
 ecpps::Expression ecpps::ir::IR::ParseUnaryExpression(const ast::UnaryOperatorNode& node)
 {
      const auto operator_ = node.Value();
+     const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+     const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(node.Operand().get()) != nullptr ||
+                                   dynamic_cast<const ast::QualifiedIdNode*>(node.Operand().get()) != nullptr;
+     if (operator_ == ast::Operator::Ampersand && directIdentifier &&
+         previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+          this->_namespaceVariableUseKind = NamespaceVariableUseKind::Address;
      auto operand = ParseExpression(node.Operand());
+     this->_namespaceVariableUseKind = previousVariableUseKind;
      if (operand == nullptr) return nullptr;
 
      bool hasMemberOperator = typeSystem::IsClass(operand->Type());

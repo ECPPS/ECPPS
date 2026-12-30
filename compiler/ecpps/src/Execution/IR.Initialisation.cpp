@@ -208,15 +208,15 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
      std::optional<typeSystem::LanguageLinkage> declaredLanguageLinkage = this->_languageLinkage;
      if (node.GetFlags().languageLinkage.has_value())
      {
-          const auto language = node.GetFlags().languageLinkage->View();
-          if (language != "C" && language != "C++")
+          const auto languageLinkage = LanguageLinkageAdapter::FromSpelling(node.GetFlags().languageLinkage->View());
+          if (!languageLinkage.has_value())
           {
                DiagnosticSink::Report(this->GetContext(),
                                       diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
                                            "Invalid language linkage specification", node.Source()));
                return;
           }
-          declaredLanguageLinkage = language == "C" ? typeSystem::LanguageLinkage::C : typeSystem::LanguageLinkage::Cpp;
+          declaredLanguageLinkage = languageLinkage;
      }
 
      const bool hasThreadStorage = node.GetFlags().storageClassSpecifier & ast::StorageClassSpecifier::ThreadLocal;
@@ -377,7 +377,8 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                const auto hiddenPosition = scope.blockExternVariables.find(name);
                if (hiddenPosition != scope.blockExternVariables.end()) variable = hiddenPosition->second;
           }
-          if (variable == nullptr && !isBlockExtern && declaredLanguageLinkage == typeSystem::LanguageLinkage::C)
+          if (variable == nullptr && !isBlockExtern && declaredLanguageLinkage.has_value() &&
+              LanguageLinkageAdapter::SharesEntityAcrossNamespaces(*declaredLanguageLinkage))
           {
                const auto globalScope = std::dynamic_pointer_cast<NamespaceScope>(this->GetContext().globalScope);
                if (globalScope != nullptr && globalScope.get() != &scope)
@@ -457,6 +458,33 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
           else if (!languageLinkage.has_value())
                languageLinkage = typeSystem::LanguageLinkage::Cpp;
 
+          const auto reportWithPreviousDefinition =
+               [this, &declarator](std::string message, const Location& previousDefinition)
+          {
+               auto diagnostic = diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    std::move(message), declarator.name->Source());
+               diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
+                    "note", "previous definition is here", previousDefinition));
+               DiagnosticSink::Report(this->GetContext(), std::move(diagnostic));
+          };
+
+          auto previousDefinition = variable != nullptr ? variable->definitionSource : std::nullopt;
+          std::optional<std::string> definitionError{};
+          if (previousDefinition.has_value() && node.GetFlags().isInline &&
+              std::ranges::none_of(variable->declarations,
+                                   [](const auto& declaration)
+                                   {
+                                        return declaration.flags.isInline;
+                                   }))
+          {
+               definitionError = std::format(
+                    "The first inline declaration of namespace-scope variable '{}' follows a definition", name);
+          }
+          else if (hasDefinition && previousDefinition.has_value())
+          {
+               definitionError = std::format("Redefinition of namespace-scope variable '{}'", name);
+          }
+
           if (variable == nullptr)
           {
                variable = std::make_shared<NamespaceVariable>();
@@ -482,7 +510,8 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
           if (!isBlockExtern && position == scope.variables.end())
                position = scope.variables.emplace(name, variable).first;
 
-          if (linkage == abi::Linkage::External && languageLinkage == typeSystem::LanguageLinkage::C)
+          if (linkage == abi::Linkage::External && languageLinkage.has_value() &&
+              LanguageLinkageAdapter::SharesEntityAcrossNamespaces(*languageLinkage))
                this->GetContext().cLinkageNamespaceVariables.try_emplace(name, variable);
 
           if (variable->hasUnknownArrayBound && !hasUnknownArrayBound)
@@ -502,6 +531,11 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
           });
           if (hasDefinition && !variable->definitionSource.has_value())
                variable->definitionSource = declarator.name->Source();
+          if (definitionError.has_value())
+          {
+               reportWithPreviousDefinition(std::move(*definitionError), *previousDefinition);
+               continue;
+          }
 
           if (isBlockExtern)
           {
@@ -525,15 +559,22 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                }
           }
 
+          const auto parseInitialiser = [this, variableType](const ast::NodePointer& initialiser)
+          {
+               const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+               const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(initialiser.get()) != nullptr ||
+                                             dynamic_cast<const ast::QualifiedIdNode*>(initialiser.get()) != nullptr;
+               if (typeSystem::IsReference(variableType) && directIdentifier &&
+                   previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+                    this->_namespaceVariableUseKind = NamespaceVariableUseKind::ReferenceBinding;
+               static_cast<void>(ParseExpression(initialiser));
+               this->_namespaceVariableUseKind = previousVariableUseKind;
+          };
           if (const auto* initialiserList = dynamic_cast<const ast::InitialiserListNode*>(declarator.initialiser.get());
               initialiserList != nullptr)
-               std::ranges::for_each(initialiserList->Initialisers(),
-                                     [this](const auto& initialiser)
-                                     {
-                                          static_cast<void>(ParseExpression(initialiser));
-                                     });
+               std::ranges::for_each(initialiserList->Initialisers(), parseInitialiser);
           else if (declarator.initialiser != nullptr)
-               static_cast<void>(ParseExpression(declarator.initialiser));
+               parseInitialiser(declarator.initialiser);
      }
 
      DiagnosticSink::Report(this->GetContext(),
@@ -593,12 +634,49 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 
      if (CheckUnsupportedVariableSpecifier(node)) return;
 
+     const auto storageSpecifier = node.GetFlags().storageClassSpecifier;
+     if (node.GetFlags().isDirectLinkageSpecification && node.GetFlags().hasExplicitStorageClassSpecifier)
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "A declaration directly contained in a linkage specification cannot specify a storage class",
+                    node.Source()));
+          return;
+     }
+     if ((storageSpecifier & ast::StorageClassSpecifier::Static) &&
+         (storageSpecifier & ast::StorageClassSpecifier::Extern))
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "A variable declaration cannot specify both 'static' and 'extern'", node.Source()));
+          return;
+     }
+     if (storageSpecifier & ast::StorageClassSpecifier::Mutable)
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "The 'mutable' specifier can only be used on a non-static data member", node.Source()));
+          return;
+     }
+
      auto* const context = this->GetContext().contextSequence.back().get();
      if (auto* const namespaceContext = dynamic_cast<NamespaceContext*>(context); namespaceContext != nullptr)
      {
           auto* const namespaceScope = dynamic_cast<NamespaceScope*>(&namespaceContext->GetScope());
           runtime_assert(namespaceScope != nullptr, "Namespace context does not own a namespace scope");
           if (namespaceScope != nullptr) ParseNamespaceVariableDeclaration(node, *namespaceScope);
+          return;
+     }
+
+     if (node.GetFlags().isInline)
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "The 'inline' specifier cannot be used on a block-scope variable declaration", node.Source()));
           return;
      }
 

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -378,6 +379,7 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
      ecpps::ir::detail::InitialiseBuiltinTypes(context);
      ir.GetContext().contextSequence.push_back(std::make_unique<NamespaceContext>(ir.GetContext().globalScope.get()));
      for (const auto& node : ast) ir.ParseNode(node);
+     ir.CheckInlineVariableDefinitions();
      auto& instantiated = context.templateTable->built;
      ir._built.insert(ir._built.end(), std::make_move_iterator(instantiated.begin()),
                       std::make_move_iterator(instantiated.end()));
@@ -415,6 +417,68 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
           currentScope = nestedNamespace;
      }
      return currentScope;
+}
+
+void ecpps::ir::IR::CheckInlineVariableDefinitions(void)
+{
+     auto* const globalScope = dynamic_cast<NamespaceScope*>(this->GetContext().globalScope.get());
+     if (globalScope == nullptr) return;
+
+     std::vector<VariableId> checkedVariables{};
+     this->CheckInlineNamespaceScope(checkedVariables, globalScope);
+}
+
+bool ecpps::ir::IR::IsInlineVariableDeclaration::operator()(
+     const NamespaceVariableDeclaration& declaration) const noexcept
+{
+     return declaration.flags.isInline;
+}
+
+bool ecpps::ir::IR::RequiresVariableDefinition::operator()(const NamespaceVariableUse& use) const noexcept
+{
+     return use.definitionRequirement == NamespaceVariableDefinitionRequirement::Required;
+}
+
+void ecpps::ir::IR::CheckInlineVariableDefinition(const std::string& name, NamespaceVariable& variable,
+                                                  std::vector<VariableId>& checkedVariables)
+{
+#if defined(__clang__) && !defined(_MSVC_STL_UPDATE)
+     if (std::ranges::find(checkedVariables, variable.id) != checkedVariables.end()) return;
+#endif
+     checkedVariables.push_back(variable.id);
+     if (variable.definitionSource.has_value() ||
+         std::ranges::none_of(variable.declarations, IsInlineVariableDeclaration{}))
+          return;
+
+     const auto use = std::ranges::find_if(variable.uses, RequiresVariableDefinition{});
+     if (use == variable.uses.end()) return;
+
+     auto diagnostic = diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+          std::format("Inline namespace-scope variable '{}' is odr-used but has no reachable definition in this "
+                      "translation unit",
+                      name),
+          use->source);
+     const auto inlineDeclaration = std::ranges::find_if(variable.declarations, IsInlineVariableDeclaration{});
+     if (inlineDeclaration != variable.declarations.end())
+          diagnostic->SubDiagnostics().push_back(std::make_unique<diagnostics::Information>(
+               "note", "inline declaration is here", inlineDeclaration->source));
+     DiagnosticSink::Report(this->GetContext(), std::move(diagnostic));
+}
+
+void ecpps::ir::IR::CheckInlineVariableEntry(
+     std::vector<VariableId>& checkedVariables,
+     const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry)
+{
+     if (entry.second != nullptr) this->CheckInlineVariableDefinition(entry.first, *entry.second, checkedVariables);
+}
+
+void ecpps::ir::IR::CheckInlineNamespaceScope(std::vector<VariableId>& checkedVariables, NamespaceScope* scope)
+{
+     const auto checkEntry = std::bind_front(&IR::CheckInlineVariableEntry, this, std::ref(checkedVariables));
+     std::ranges::for_each(scope->variables, checkEntry);
+     const auto checkNested = std::bind_front(&IR::CheckInlineNamespaceScope, this, std::ref(checkedVariables));
+     std::ranges::for_each(scope->subNamespaces | std::views::transform(&std::unique_ptr<NamespaceScope>::get),
+                           checkNested);
 }
 
 void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
@@ -579,7 +643,14 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
           return;
      }
 
+     const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+     const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(node.get()) != nullptr ||
+                                   dynamic_cast<const ast::QualifiedIdNode*>(node.get()) != nullptr;
+     if (previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+          this->_namespaceVariableUseKind = directIdentifier ? NamespaceVariableUseKind::DiscardedValue
+                                                             : NamespaceVariableUseKind::PotentiallyEvaluated;
      auto expression = ParseExpression(node);
+     this->_namespaceVariableUseKind = previousVariableUseKind;
      if (expression == nullptr) return;
 
      auto* function = dynamic_cast<FunctionContext*>(this->GetContext().contextSequence.back().get());
@@ -608,8 +679,17 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      const auto& astParams = signature.parameters.parameters;
      auto functionLanguageLinkage = this->_languageLinkage.value_or(typeSystem::LanguageLinkage::Cpp);
      if (signature.externOptional.has_value())
-          functionLanguageLinkage = signature.externOptional->View() == "C" ? typeSystem::LanguageLinkage::C
-                                                                            : typeSystem::LanguageLinkage::Cpp;
+     {
+          const auto languageLinkage = LanguageLinkageAdapter::FromSpelling(signature.externOptional->View());
+          if (!languageLinkage.has_value())
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                                           "Invalid language linkage specification", source));
+               return;
+          }
+          functionLanguageLinkage = *languageLinkage;
+     }
      const auto isNoexcept = EvaluateNoexceptSpecifier(signature.noexceptSpecifier);
      if (!isNoexcept.has_value()) return;
      auto parsedParameters = ParseFunctionParameters(astParams, functionLanguageLinkage, signature.isVariadic);
@@ -685,23 +765,6 @@ void ecpps::ir::IR::ParseFunctionDeclaration(const ast::FunctionSignature& signa
      if (hasInternalLinkage) linkage = abi::Linkage::Internal;
      else if (functionLanguageLinkage == typeSystem::LanguageLinkage::C)
           linkage = abi::Linkage::CLinkage;
-
-     if (signature.externOptional.has_value())
-     {
-          const std::string_view languageLinkage =
-               signature.externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
-          if (languageLinkage == "C")
-          {
-               if (!hasInternalLinkage) linkage = abi::Linkage::CLinkage;
-          }
-          else if (languageLinkage != "C++")
-          {
-               DiagnosticSink::Report(this->GetContext(),
-                                      diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                                           "Invalid language linkage specification", source));
-          }
-     }
-     // TODO: Error on conflicting linkage specification
 
      bool isDllImportExport{};
      std::string dllImportName{};
@@ -1148,8 +1211,17 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 
      auto functionLanguageLinkage = this->_languageLinkage.value_or(typeSystem::LanguageLinkage::Cpp);
      if (node.Signature().externOptional.has_value())
-          functionLanguageLinkage = node.Signature().externOptional->View() == "C" ? typeSystem::LanguageLinkage::C
-                                                                                   : typeSystem::LanguageLinkage::Cpp;
+     {
+          const auto languageLinkage = LanguageLinkageAdapter::FromSpelling(node.Signature().externOptional->View());
+          if (!languageLinkage.has_value())
+          {
+               DiagnosticSink::Report(this->GetContext(),
+                                      diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
+                                           "Invalid language linkage specification", node.Source()));
+               return;
+          }
+          functionLanguageLinkage = *languageLinkage;
+     }
      const auto isNoexcept = EvaluateNoexceptSpecifier(node.Signature().noexceptSpecifier);
      if (!isNoexcept.has_value()) return;
      auto parsedParameters = ParseFunctionParameters(node.Signature().parameters.parameters, functionLanguageLinkage,
@@ -1236,21 +1308,6 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 
           return;
 
-     if (node.Signature().externOptional.has_value())
-     {
-          const std::string_view languageLinkage =
-               node.Signature().externOptional->View(); // NOLINT(bugprone-unchecked-optional-access)
-          if (languageLinkage == "C")
-          {
-               if (!hasInternalLinkage) linkage = abi::Linkage::CLinkage;
-          }
-          else if (languageLinkage != "C++")
-          {
-               DiagnosticSink::Report(this->GetContext(),
-                                      diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
-                                           "Invalid language linkage specification", node.Source()));
-          }
-     }
      // TODO: Error on conflicting linkage specification
 
      bool isDllImportExport{};
@@ -1599,7 +1656,16 @@ void ecpps::ir::IR::ParseReturn(const ast::ReturnNode& node)
           return;
      }
 
+     const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+     const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(node.Value().get()) != nullptr ||
+                                   dynamic_cast<const ast::QualifiedIdNode*>(node.Value().get()) != nullptr;
+
+     if (function->returnType->CastTo<typeSystem::ReferenceType>() != nullptr && directIdentifier &&
+         previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+          this->_namespaceVariableUseKind = NamespaceVariableUseKind::ReferenceBinding;
+
      auto returnExpression = ParseExpression(node.Value(), function->returnType);
+     this->_namespaceVariableUseKind = previousVariableUseKind;
      if (returnExpression == nullptr) return;
 
      auto optionalConstexpr = returnExpression->Value()->TryConstantEvaluate(EvaluationContext{.currentDepth = 0});
@@ -1764,8 +1830,8 @@ void ecpps::ir::IR::ParseNamespace(const ast::NamespaceNode& node)
 
 void ecpps::ir::IR::ParseLinkageSpecification(const ast::LinkageSpecificationNode& node)
 {
-     const auto language = node.Language().View();
-     if (language != "C" && language != "C++")
+     const auto languageLinkage = LanguageLinkageAdapter::FromSpelling(node.Language().View());
+     if (!languageLinkage.has_value())
      {
           DiagnosticSink::Report(this->GetContext(), diagnostics::DiagnosticsBuilder<diagnostics::SyntaxError>{}.Build(
                                                           "Invalid language linkage specification", node.Source()));
@@ -1781,8 +1847,7 @@ void ecpps::ir::IR::ParseLinkageSpecification(const ast::LinkageSpecificationNod
           return;
      }
 
-     const auto previousLanguageLinkage = std::exchange(
-          this->_languageLinkage, language == "C" ? typeSystem::LanguageLinkage::C : typeSystem::LanguageLinkage::Cpp);
+     const auto previousLanguageLinkage = std::exchange(this->_languageLinkage, *languageLinkage);
      for (const auto& declaration : node.Declarations())
           if (declaration != nullptr) ParseNode(declaration);
      this->_languageLinkage = previousLanguageLinkage;

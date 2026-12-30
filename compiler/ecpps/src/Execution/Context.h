@@ -1016,7 +1016,7 @@ namespace ecpps::ir
      struct TranslationUnitId
      {
           std::uint64_t value{};
-          bool operator==(const TranslationUnitId&) const = default;
+          constexpr bool operator==(const TranslationUnitId&) const = default;
      };
 
      [[nodiscard]] TranslationUnitId NextTranslationUnitId(void) noexcept;
@@ -1025,7 +1025,7 @@ namespace ecpps::ir
      {
           TranslationUnitId translationUnit{};
           std::uint64_t value{};
-          bool operator==(const VariableId&) const = default;
+          constexpr bool operator==(const VariableId&) const = default;
      };
      struct NamespaceScope;
      struct NamespaceVariableDeclaration
@@ -1035,6 +1035,27 @@ namespace ecpps::ir
           NamespaceScope* targetScope{};
           ast::VariableDeclarationNode::Flags flags{};
           bool isDefinition{};
+     };
+     enum struct NamespaceVariableUseKind : std::uint8_t
+     {
+          PotentiallyEvaluated,
+          Address,
+          ReferenceBinding,
+          DiscardedValue,
+          Unevaluated,
+     };
+     enum struct NamespaceVariableDefinitionRequirement : std::uint8_t
+     {
+          PendingInitialisation,
+          NotRequired,
+          Required,
+     };
+     struct NamespaceVariableUse
+     {
+          Location source{};
+          NamespaceVariableUseKind kind{NamespaceVariableUseKind::PotentiallyEvaluated};
+          NamespaceVariableDefinitionRequirement definitionRequirement =
+               NamespaceVariableDefinitionRequirement::PendingInitialisation;
      };
      struct NamespaceVariable
      {
@@ -1046,6 +1067,7 @@ namespace ecpps::ir
           StorageDuration storageDuration = StorageDuration::Static;
           NamespaceScope* targetScope{};
           std::vector<NamespaceVariableDeclaration> declarations{};
+          std::vector<NamespaceVariableUse> uses{};
           std::optional<Location> definitionSource{};
      };
 
