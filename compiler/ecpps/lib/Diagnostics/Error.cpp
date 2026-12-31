@@ -58,8 +58,8 @@ namespace
                normalised.push_back(character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a')
                                                                          : static_cast<char>(character));
 
-          return normalised.contains("utf-8") || normalised.contains("utf8") ||
-                 ecpps::platformlib::StandardErrorSupportsUnicode();
+           if (locale.empty()) return ecpps::platformlib::StandardErrorSupportsUnicode();
+           return normalised.contains("utf-8") || normalised.contains("utf8");
      }
 
      [[nodiscard]] bool InRange(const std::uint32_t value, const std::uint32_t first, const std::uint32_t last) noexcept
