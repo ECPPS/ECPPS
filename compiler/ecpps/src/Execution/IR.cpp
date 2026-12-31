@@ -379,6 +379,7 @@ std::vector<IRNodePointer> ecpps::ir::IR::Parse(Context& context, const std::vec
      ecpps::ir::detail::InitialiseBuiltinTypes(context);
      ir.GetContext().contextSequence.push_back(std::make_unique<NamespaceContext>(ir.GetContext().globalScope.get()));
      for (const auto& node : ast) ir.ParseNode(node);
+     ir.FinaliseNamespaceVariableUses();
      ir.CheckInlineVariableDefinitions();
      auto& instantiated = context.templateTable->built;
      ir._built.insert(ir._built.end(), std::make_move_iterator(instantiated.begin()),
@@ -479,6 +480,56 @@ void ecpps::ir::IR::CheckInlineNamespaceScope(std::vector<VariableId>& checkedVa
      const auto checkNested = std::bind_front(&IR::CheckInlineNamespaceScope, this, std::ref(checkedVariables));
      std::ranges::for_each(scope->subNamespaces | std::views::transform(&std::unique_ptr<NamespaceScope>::get),
                            checkNested);
+}
+
+void ecpps::ir::IR::FinaliseNamespaceVariableUses(void)
+{
+     auto* const globalScope = dynamic_cast<NamespaceScope*>(this->GetContext().globalScope.get());
+     if (globalScope == nullptr) return;
+
+     const auto finaliseVariable = [](NamespaceVariable& variable)
+     {
+          const auto* qualifiedType = variable.type->CastTo<typeSystem::QualifiedType>();
+          const bool canBeConstantValueRead = qualifiedType != nullptr && qualifiedType->IsConst() &&
+                                              !qualifiedType->IsVolatile() &&
+                                              variable.type->CastTo<typeSystem::IntegralType>() != nullptr;
+          if (!canBeConstantValueRead) return;
+
+          std::ranges::for_each(
+               variable.uses,
+               [&variable](auto& use)
+               {
+                    if (use.definitionRequirement != NamespaceVariableDefinitionRequirement::PendingInitialisation)
+                         return;
+
+                    const bool hasConstantInitialiser =
+                         use.wasInitialisationKnownAtUse && variable.initialisation.has_value() &&
+                         variable.initialisation->isValid &&
+                         variable.initialisation->classification == NamespaceVariableInitialisationClass::Constant;
+                    use.definitionRequirement = hasConstantInitialiser
+                                                     ? NamespaceVariableDefinitionRequirement::NotRequired
+                                                     : NamespaceVariableDefinitionRequirement::Required;
+               });
+     };
+     const auto visitNamespace = [&finaliseVariable](auto&& self, NamespaceScope& scope) -> void
+     {
+          std::ranges::for_each(scope.variables | std::views::values,
+                                [&finaliseVariable](const auto& variable)
+                                {
+                                     if (variable != nullptr) finaliseVariable(*variable);
+                                });
+          std::ranges::for_each(scope.blockExternVariables | std::views::values,
+                                [&finaliseVariable](const auto& variable)
+                                {
+                                     if (variable != nullptr) finaliseVariable(*variable);
+                                });
+          std::ranges::for_each(scope.subNamespaces,
+                                [&self](const auto& nested)
+                                {
+                                     self(self, *nested);
+                                });
+     };
+     visitNamespace(visitNamespace, *globalScope);
 }
 
 void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)

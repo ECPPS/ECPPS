@@ -59,6 +59,7 @@ namespace ecpps::ir
           IncomingReturnSlot,
           Unreachable,
           Nullptr,
+          NamespaceVariableAddress,
      };
      enum struct ComparisonPredicate : std::uint_fast8_t
      {

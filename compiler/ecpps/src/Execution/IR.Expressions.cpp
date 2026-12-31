@@ -72,42 +72,6 @@ namespace
      }
 } // namespace
 
-bool ecpps::ir::IR::NamespaceVariableHasId::operator()(
-     const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry) const noexcept
-{
-     return entry.second != nullptr && entry.second->id == this->id;
-}
-
-ecpps::ir::NamespaceVariable* ecpps::ir::IR::NamespaceVariableFromContext::operator()(
-     const ContextPointer& scopeContext) const
-{
-     runtime_assert(this->ir != nullptr, "IR ctx was null");
-     auto* namespaceScope = dynamic_cast<NamespaceScope*>(&scopeContext->GetScope());
-     return namespaceScope == nullptr ? nullptr : this->ir->FindNamespaceVariableInScope(*namespaceScope, this->id);
-}
-
-bool ecpps::ir::IR::NamespaceVariableWasFound::operator()(NamespaceVariable* variable) const noexcept
-{
-     return variable != nullptr;
-}
-
-ecpps::ir::NamespaceVariable* ecpps::ir::IR::FindNamespaceVariableInScope(NamespaceScope& scope, VariableId id)
-{
-     const auto variable = std::ranges::find_if(scope.variables, NamespaceVariableHasId{id});
-     if (variable != scope.variables.end()) return variable->second.get();
-
-     const auto blockExternVariable = std::ranges::find_if(scope.blockExternVariables, NamespaceVariableHasId{id});
-     return blockExternVariable == scope.blockExternVariables.end() ? nullptr : blockExternVariable->second.get();
-}
-
-ecpps::ir::NamespaceVariable* ecpps::ir::IR::FindNamespaceVariableById(VariableId id)
-{
-     const auto namespaceVariables = this->GetContext().contextSequence | std::views::reverse |
-                                     std::views::transform(NamespaceVariableFromContext{.ir = this, .id = id});
-     const auto variable = std::ranges::find_if(namespaceVariables, NamespaceVariableWasFound{});
-     return variable == namespaceVariables.end() ? nullptr : *variable;
-}
-
 ecpps::Expression ecpps::ir::IR::ParseStringLiteral(const ast::StringLiteralNode& expression) const
 {
      const auto length = expression.Value().length();
@@ -530,8 +494,10 @@ void ecpps::ir::IR::RecordNamespaceVariableUse(NamespaceVariable& variable, cons
           }
           break;
      }
-     variable.uses.push_back(
-          {.source = source, .kind = this->_namespaceVariableUseKind, .definitionRequirement = requirement});
+     variable.uses.push_back({.source = source,
+                              .kind = this->_namespaceVariableUseKind,
+                              .definitionRequirement = requirement,
+                              .wasInitialisationKnownAtUse = variable.initialisation.has_value()});
 }
 
 ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& expression)
@@ -692,34 +658,6 @@ ecpps::Expression ecpps::ir::IR::ParseIdExpression(const ast::IdentifierNode& ex
                     true);
           }
      }
-
-     for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
-          if (const auto* functionScope = dynamic_cast<const FunctionScope*>(&context->GetScope());
-              functionScope != nullptr)
-          {
-               const auto declaration = std::ranges::find_if(functionScope->blockExternDeclarations,
-                                                             [&name](const auto& candidate)
-                                                             {
-                                                                  return candidate.name == name;
-                                                             });
-               if (declaration == functionScope->blockExternDeclarations.end()) continue;
-               auto* variable = this->FindNamespaceVariableById(declaration->variableId);
-               if (variable != nullptr) RecordNamespaceVariableUse(*variable, expression.Source());
-               if (this->_namespaceVariableUseKind == NamespaceVariableUseKind::Unevaluated &&
-                   declaration->type != nullptr)
-               {
-                    const auto* variableType = declaration->type;
-                    if (const auto* referenceType = variableType->CastTo<typeSystem::ReferenceType>();
-                        referenceType != nullptr)
-                         variableType = referenceType->BaseType();
-                    return std::make_unique<LValue>(variableType, nullptr, false);
-               }
-               DiagnosticSink::Report(
-                    this->GetContext(),
-                    diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                         "Namespace-scope variable references are not supported yet", expression.Source()));
-               return nullptr;
-          }
 
      for (const auto& context : this->GetContext().contextSequence | std::views::reverse)
           if (const auto* namespaceScope = dynamic_cast<const NamespaceScope*>(&context->GetScope());

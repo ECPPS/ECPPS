@@ -71,6 +71,32 @@ namespace
           }
           return left == right;
      }
+
+     [[nodiscard]] bool HasDynamicNamespaceVariableInitialisation(
+          const std::span<const ecpps::ir::NodePointer> operations)
+     {
+          return std::ranges::any_of(operations,
+                                     [](const auto& operation)
+                                     {
+                                          switch (operation->Kind())
+                                          {
+                                          case ecpps::ir::NodeKind::Call:
+                                          case ecpps::ir::NodeKind::CompareExchange:
+                                          case ecpps::ir::NodeKind::Dereference:
+                                          case ecpps::ir::NodeKind::Load: return true;
+                                          default: return false;
+                                          }
+                                     });
+     }
+
+     [[nodiscard]] bool NamespaceVariableRequiresDestruction(ecpps::typeSystem::NonowningTypePointer type)
+     {
+          if (type == nullptr || type->CastTo<ecpps::typeSystem::ReferenceType>() != nullptr) return false;
+          while (const auto* array = type->CastTo<ecpps::typeSystem::ArrayType>()) type = array->ElementType();
+          const auto* classType = type->CastTo<ecpps::typeSystem::ClassType>();
+          return classType != nullptr &&
+                 classType->Info().Has(ecpps::typeSystem::ClassInfo::Property::NontrivialDestructor);
+     }
 } // namespace
 
 static bool IsExplicitlyConstObjectType(const ecpps::ast::Node* type)
@@ -200,6 +226,107 @@ bool ecpps::ir::IR::CheckNamespaceVariableConflict(const NamespaceScope& scope, 
                            declarationKind),
                source));
      return true;
+}
+
+void ecpps::ir::IR::BuildNamespaceVariableInitialisation(NamespaceVariable& variable,
+                                                         const ast::VariableDeclarationNode::Declarator& declarator)
+{
+     if (variable.initialisation.has_value()) return;
+
+     const auto* initialiser = declarator.initialiser != nullptr ? &declarator.initialiser : nullptr;
+     const bool hasInitialiser = initialiser != nullptr;
+     const auto source = hasInitialiser ? declarator.initialiser->Source() : declarator.name->Source();
+     NamespaceVariableInitialisation result{.source = source,
+                                            .kind = hasInitialiser ? declarator.initialiserType
+                                                                   : ast::InitialisationType::Default,
+                                            .hasInitialiser = hasInitialiser,
+                                            .isValid = true};
+     const auto* elementType = detail::StripArrayLayers(variable.type);
+     if (!hasInitialiser && typeSystem::IsReference(variable.type))
+     {
+          DiagnosticSink::Report(this->GetContext(),
+                                 diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                                      "A reference variable requires an initialiser", declarator.name->Source()));
+          result.isValid = false;
+          variable.initialisation = std::move(result);
+          return;
+     }
+     const auto* qualifiedElementType = elementType->CastTo<typeSystem::QualifiedType>();
+     if (!hasInitialiser && qualifiedElementType != nullptr && qualifiedElementType->IsConst() && IsScalar(elementType))
+     {
+          DiagnosticSink::Report(
+               this->GetContext(),
+               diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
+                    "A const-qualified scalar object requires an initialiser during default-initialisation",
+                    declarator.name->Source()));
+          result.isValid = false;
+          variable.initialisation = std::move(result);
+          return;
+     }
+     const bool needsInitialisation =
+          hasInitialiser || typeSystem::IsReference(variable.type) || typeSystem::IsClass(elementType);
+     if (!needsInitialisation)
+     {
+          variable.initialisation = std::move(result);
+          return;
+     }
+
+     auto functionScope = std::make_shared<FunctionScope>();
+     auto locals = std::make_shared<std::vector<FunctionScope::LocalEntity>>();
+     functionScope->SetLocals(locals);
+     auto functionContext = std::make_shared<FunctionContext>(functionScope.get(), typeSystem::g_void.get());
+     auto& contextSequence = this->GetContext().contextSequence;
+     contextSequence.push_back(std::move(functionContext));
+     const auto firstOperation = this->_built.size();
+     const auto diagnosticsBefore = DiagnosticSink::List(this->GetContext()).size();
+
+     auto& allocator = *this->GetContext().nodeAllocator;
+     auto* currentFunction = dynamic_cast<FunctionContext*>(contextSequence.back().get());
+     runtime_assert(currentFunction != nullptr, "Namespace variable initialisation requires a function context");
+     const auto* addressType = PointerTo(variable.type);
+     RegisterPriorityInfo info{.regClass = RegisterClass::AddressTemporary};
+     auto address = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>{
+          new (allocator) SingleAssignRegisterNode(currentFunction->GetNextRegisterIndex(), info, addressType->Width(),
+                                                   addressType->Alignment(), source, addressType->Size())};
+     const auto* addressPointer = address.get();
+     this->_built.push_back(std::unique_ptr<NamespaceVariableAddressNode, IRDeleter>{
+          new (allocator) NamespaceVariableAddressNode(std::move(address), &variable, source)});
+
+     const auto previousVariableUseKind = this->_namespaceVariableUseKind;
+     const bool directIdentifier =
+          hasInitialiser && (dynamic_cast<const ast::IdentifierNode*>(initialiser->get()) != nullptr ||
+                             dynamic_cast<const ast::QualifiedIdNode*>(initialiser->get()) != nullptr);
+     if (typeSystem::IsReference(variable.type) && directIdentifier &&
+         previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
+          this->_namespaceVariableUseKind = NamespaceVariableUseKind::ReferenceBinding;
+     InitialiseAtAddress(variable.type, addressPointer, initialiser,
+                         hasInitialiser ? declarator.initialiserType : ast::InitialisationType::Default,
+                         hasInitialiser ? ObjectInitialisationMode::Explicit : ObjectInitialisationMode::Default,
+                         source);
+     this->_namespaceVariableUseKind = previousVariableUseKind;
+     contextSequence.pop_back();
+
+     std::ranges::move(this->_built | std::views::drop(firstOperation), std::back_inserter(result.operations));
+     this->_built.resize(firstOperation);
+     const bool hasDynamicWork = HasDynamicNamespaceVariableInitialisation(result.operations);
+     const bool hasInitialisationWork =
+          std::ranges::any_of(result.operations,
+                              [](const auto& operation)
+                              {
+                                   return operation->Kind() != NodeKind::NamespaceVariableAddress;
+                              });
+     result.classification = hasDynamicWork          ? NamespaceVariableInitialisationClass::Dynamic
+                             : hasInitialisationWork ? NamespaceVariableInitialisationClass::Constant
+                                                     : NamespaceVariableInitialisationClass::Zero;
+
+     result.requiresDestruction = NamespaceVariableRequiresDestruction(variable.type);
+     result.isValid =
+          !std::ranges::any_of(DiagnosticSink::List(this->GetContext()) | std::views::drop(diagnosticsBefore),
+                               [](const auto& diagnostic)
+                               {
+                                    return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error;
+                               });
+     variable.initialisation = std::move(result);
 }
 
 void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope,
@@ -537,6 +664,8 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                continue;
           }
 
+          if (hasDefinition) BuildNamespaceVariableInitialisation(*variable, declarator);
+
           if (isBlockExtern)
           {
                const auto functionContext =
@@ -558,28 +687,11 @@ void ecpps::ir::IR::ParseNamespaceVariableDeclaration(const ast::VariableDeclara
                          });
                }
           }
-
-          const auto parseInitialiser = [this, variableType](const ast::NodePointer& initialiser)
-          {
-               const auto previousVariableUseKind = this->_namespaceVariableUseKind;
-               const bool directIdentifier = dynamic_cast<const ast::IdentifierNode*>(initialiser.get()) != nullptr ||
-                                             dynamic_cast<const ast::QualifiedIdNode*>(initialiser.get()) != nullptr;
-               if (typeSystem::IsReference(variableType) && directIdentifier &&
-                   previousVariableUseKind != NamespaceVariableUseKind::Unevaluated)
-                    this->_namespaceVariableUseKind = NamespaceVariableUseKind::ReferenceBinding;
-               static_cast<void>(ParseExpression(initialiser));
-               this->_namespaceVariableUseKind = previousVariableUseKind;
-          };
-          if (const auto* initialiserList = dynamic_cast<const ast::InitialiserListNode*>(declarator.initialiser.get());
-              initialiserList != nullptr)
-               std::ranges::for_each(initialiserList->Initialisers(), parseInitialiser);
-          else if (declarator.initialiser != nullptr)
-               parseInitialiser(declarator.initialiser);
      }
 
      DiagnosticSink::Report(this->GetContext(),
                             diagnostics::DiagnosticsBuilder<diagnostics::TypeError>{}.Build(
-                                 "Namespace-scope variable declarations are not supported yet", node.Source()));
+                                 "Namespace-scope variable code generation is not supported yet", node.Source()));
 }
 
 void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode& node)

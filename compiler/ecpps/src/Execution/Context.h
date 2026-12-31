@@ -1053,9 +1053,26 @@ namespace ecpps::ir
      struct NamespaceVariableUse
      {
           Location source{};
-          NamespaceVariableUseKind kind{NamespaceVariableUseKind::PotentiallyEvaluated};
+          NamespaceVariableUseKind kind = NamespaceVariableUseKind::PotentiallyEvaluated;
           NamespaceVariableDefinitionRequirement definitionRequirement =
                NamespaceVariableDefinitionRequirement::PendingInitialisation;
+          bool wasInitialisationKnownAtUse{};
+     };
+     enum struct NamespaceVariableInitialisationClass : std::uint8_t
+     {
+          Zero,
+          Constant,
+          Dynamic,
+     };
+     struct NamespaceVariableInitialisation
+     {
+          Location source{};
+          ast::InitialisationType kind = ast::InitialisationType::Default;
+          NamespaceVariableInitialisationClass classification = NamespaceVariableInitialisationClass::Zero;
+          bool hasInitialiser{};
+          bool isValid{};
+          bool requiresDestruction{};
+          std::vector<NodePointer> operations{};
      };
      struct NamespaceVariable
      {
@@ -1068,6 +1085,7 @@ namespace ecpps::ir
           NamespaceScope* targetScope{};
           std::vector<NamespaceVariableDeclaration> declarations{};
           std::vector<NamespaceVariableUse> uses{};
+          std::optional<NamespaceVariableInitialisation> initialisation{};
           std::optional<Location> definitionSource{};
      };
 

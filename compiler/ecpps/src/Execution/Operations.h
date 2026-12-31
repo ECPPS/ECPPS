@@ -1085,6 +1085,37 @@ namespace ecpps::ir
           const SingleAssignRegisterNode* _operand;
      };
 
+     class NamespaceVariableAddressNode final : public NodeBase
+     {
+     public:
+          explicit NamespaceVariableAddressNode(SSAPointer result, NamespaceVariable* variable, Location source)
+              : NodeBase(NodeKind::NamespaceVariableAddress, source), _result(std::move(result)), _variable(variable)
+          {
+               runtime_assert(this->_result != nullptr && this->_variable != nullptr,
+                              "Invalid namespace variable address");
+          }
+
+          [[nodiscard]] const SingleAssignRegisterNode& Result(void) const noexcept
+          {
+               return *this->_result;
+          }
+          [[nodiscard]] const NamespaceVariable& Variable(void) const noexcept
+          {
+               return *this->_variable;
+          }
+
+          [[nodiscard]] std::string ToString(const std::size_t indent) const override
+          {
+               return std::format("{: <{}}{} = __namespace_address({}, {})", ' ', indent * ast::PrettyIndent,
+                                  this->_result->ToString(0), this->_variable->id.translationUnit.value,
+                                  this->_variable->id.value);
+          }
+
+     private:
+          SSAPointer _result;
+          NamespaceVariable* _variable;
+     };
+
      class SSAFunctionAddressNode final : public NodeBase
      {
      public:

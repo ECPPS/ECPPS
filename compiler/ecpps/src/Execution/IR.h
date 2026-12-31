@@ -249,26 +249,11 @@ namespace ecpps::ir
           void ParseVariableDeclaration(const ast::VariableDeclarationNode& node);
           void ParseNamespaceVariableDeclaration(const ast::VariableDeclarationNode& node, NamespaceScope& scope,
                                                  bool isBlockExtern = false);
+          void BuildNamespaceVariableInitialisation(NamespaceVariable& variable,
+                                                    const ast::VariableDeclarationNode::Declarator& declarator);
           void ParseLinkageSpecification(const ast::LinkageSpecificationNode& node);
           void RecordNamespaceVariableUse(NamespaceVariable& variable, const Location& source);
-          struct NamespaceVariableHasId
-          {
-               VariableId id{};
-               [[nodiscard]] bool operator()(
-                    const std::pair<const std::string, std::shared_ptr<NamespaceVariable>>& entry) const noexcept;
-          };
-          struct NamespaceVariableFromContext
-          {
-               IR* ir{}; // TODO: nonnull
-               VariableId id{};
-               [[nodiscard]] NamespaceVariable* operator()(const ContextPointer& scopeContext) const;
-          };
-          struct NamespaceVariableWasFound
-          {
-               [[nodiscard]] bool operator()(NamespaceVariable* variable) const noexcept;
-          };
-          [[nodiscard]] NamespaceVariable* FindNamespaceVariableInScope(NamespaceScope& scope, VariableId id);
-          [[nodiscard]] NamespaceVariable* FindNamespaceVariableById(VariableId id);
+          void FinaliseNamespaceVariableUses(void);
           void CheckInlineVariableDefinitions(void);
           struct IsInlineVariableDeclaration
           {
