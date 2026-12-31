@@ -1,3 +1,4 @@
+#include <Diagnostics/DamerauLevenshtein.h>
 #include <Diagnostics/Error.h>
 #include <ecpps/platformlib/Console.h>
 #include <ecpps/platformlib/Runtime.h>
@@ -14,7 +15,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <Diagnostics/DamerauLevenshtein.h>
 
 namespace
 {
@@ -59,7 +59,7 @@ namespace
                                                                          : static_cast<char>(character));
 
           return normalised.contains("utf-8") || normalised.contains("utf8") ||
-                    ecpps::platformlib::StandardErrorSupportsUnicode();
+                 ecpps::platformlib::StandardErrorSupportsUnicode();
      }
 
      [[nodiscard]] bool InRange(const std::uint32_t value, const std::uint32_t first, const std::uint32_t last) noexcept

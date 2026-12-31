@@ -1,4 +1,6 @@
 #pragma once
+#include <ecpps/TypeSystem/Entities.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <ecpps/utilitieslib/SBOVector.h>
 #include <bitset>
 #include <cstdint>
@@ -8,8 +10,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <ecpps/TypeSystem/Entities.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
 
 namespace ecpps::typeSystem
 {

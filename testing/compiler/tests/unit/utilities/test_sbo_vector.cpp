@@ -1,5 +1,5 @@
-#include <ecpps/utilitieslib/SBOVector.h>
 #include <TestHelpers.h>
+#include <ecpps/utilitieslib/SBOVector.h>
 #include <catch2/catch_all.hpp>
 #include <string>
 #include <vector>

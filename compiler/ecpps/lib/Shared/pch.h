@@ -11,6 +11,7 @@
 #ifdef _WIN32
 #include <corecrt.h> // NOLINT
 #endif
+#include <Shared/RangeCompat.h>
 #include <algorithm>     // NOLINT
 #include <cassert>       // NOLINT
 #include <chrono>        // NOLINT
@@ -39,7 +40,6 @@
 #include <utility>       // NOLINT
 #include <variant>       // NOLINT
 #include <vector>        // NOLINT
-#include <Shared/RangeCompat.h>
 
 // NOLINTEND()
 #ifdef __clang__

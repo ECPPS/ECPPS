@@ -1,10 +1,10 @@
 #pragma once
 
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
 
 namespace ecpps::ir
 {

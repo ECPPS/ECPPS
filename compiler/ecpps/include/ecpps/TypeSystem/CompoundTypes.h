@@ -1,8 +1,8 @@
 #pragma once
 
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <algorithm>
 #include <format>
-#include <ecpps/TypeSystem/TypeBase.h>
 
 namespace ecpps::typeSystem
 {

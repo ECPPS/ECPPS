@@ -1,18 +1,3 @@
-#include <TypeSystem/TypeBase.h>
-#include <algorithm>
-#include <cstddef>
-#include <format>
-#include <functional>
-#include <iterator>
-#include <limits>
-#include <memory>
-#include <optional>
-#include <ranges>
-#include <string>
-#include <tuple>
-#include <utility>
-#include <variant>
-#include <vector>
 #include <Execution/ClassInheritance.h>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
@@ -28,6 +13,21 @@
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassInfo.h>
 #include <TypeSystem/ClassType.h>
+#include <TypeSystem/TypeBase.h>
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "IR.Internal.h"
 

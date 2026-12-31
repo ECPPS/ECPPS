@@ -1,9 +1,9 @@
 #pragma once
 
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/NodeBase.h>
 #include <Parsing/AST.h>
 #include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
 #include <catch2/catch_all.hpp>
 #include <filesystem>
 #include <fstream>

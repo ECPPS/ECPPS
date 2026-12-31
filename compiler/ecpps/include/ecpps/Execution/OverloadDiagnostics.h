@@ -1,12 +1,12 @@
 #pragma once
 
+#include <ecpps/Diagnostics/Error.h>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
 
 namespace ecpps::ir::overloadDiagnostics
 {

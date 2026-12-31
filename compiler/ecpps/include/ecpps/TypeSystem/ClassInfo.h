@@ -1,4 +1,7 @@
 #pragma once
+#include <ecpps/Diagnostics/Error.h>
+#include <ecpps/TypeSystem/TemplateInfo.h>
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
@@ -8,9 +11,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
-#include <ecpps/TypeSystem/TemplateInfo.h>
-#include <ecpps/TypeSystem/TypeBase.h>
 
 namespace ecpps::typeSystem
 {

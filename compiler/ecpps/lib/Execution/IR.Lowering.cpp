@@ -1,6 +1,20 @@
+#include <CodeGeneration/AbstractNodes.h>
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
+#include <Execution/HighLevel.h>
 #include <Execution/IR.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Execution/Procedural.h>
+#include <Parsing/AST.h>
+#include <Shared/BumpAllocator.h>
+#include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -10,20 +24,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Execution/Constexpr.h>
-#include <Execution/Context.h>
-#include <Execution/Diagnostics.h>
-#include <Execution/Expressions.h>
-#include <Execution/HighLevel.h>
-#include <Execution/NodeBase.h>
-#include <Execution/Operations.h>
-#include <Parsing/AST.h>
-#include <Execution/Procedural.h>
-#include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
 
 #include "IR.Internal.h"
 

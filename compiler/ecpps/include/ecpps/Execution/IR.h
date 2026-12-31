@@ -1,4 +1,12 @@
 #pragma once
+#include <ecpps/CodeGeneration/AbstractNodes.h>
+#include <ecpps/Execution/Context.h>
+#include <ecpps/Execution/Expressions.h>
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Parsing/AST.h>
+#include <ecpps/Parsing/ASTs/Type.h>
+#include <ecpps/TypeSystem/ArithmeticTypes.h>
+#include <ecpps/TypeSystem/ClassInfo.h>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -7,14 +15,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/Parsing/ASTs/Type.h>
-#include <ecpps/TypeSystem/ArithmeticTypes.h>
-#include <ecpps/CodeGeneration/AbstractNodes.h>
-#include <ecpps/Execution/Context.h>
-#include <ecpps/Execution/Expressions.h>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/TypeSystem/ClassInfo.h>
 
 namespace ecpps::ir
 {

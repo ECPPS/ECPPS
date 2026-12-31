@@ -1,4 +1,5 @@
 #pragma once
+#include <ecpps/Execution/Context.h>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -6,7 +7,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <ecpps/Execution/Context.h>
 
 namespace ecpps::ir
 {

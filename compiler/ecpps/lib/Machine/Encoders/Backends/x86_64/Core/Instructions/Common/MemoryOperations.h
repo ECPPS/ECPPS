@@ -1,5 +1,8 @@
 #pragma once
 
+#include <CodeGeneration/AbstractNodes.h>
+#include <Diagnostics/Diagnostics.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -7,10 +10,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <CodeGeneration/AbstractNodes.h>
 #include "Backends/x86_64/Core/encoder.h"
-#include <ecpps/utilitieslib/RuntimeAssert.h>
-#include <Diagnostics/Diagnostics.h>
 
 namespace ecpps::abi::encoders::x8664
 {

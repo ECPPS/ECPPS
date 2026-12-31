@@ -1,4 +1,9 @@
+#include <Diagnostics/Diagnostics.h>
 #include <Machine/ABI.h>
+#include <Machine/Machine.h>
+#include <Machine/Mangling.h>
+#include <Machine/Vendor/Shared/ISA.h>
+#include <Shared/RangeCompat.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <concepts>
@@ -7,11 +12,6 @@
 #include <ranges>
 #include <set>
 #include <vector>
-#include <Diagnostics/Diagnostics.h>
-#include <Shared/RangeCompat.h>
-#include <Machine/Machine.h>
-#include <Machine/Mangling.h>
-#include <Machine/Vendor/Shared/ISA.h>
 
 using ecpps::abi::ABI;
 

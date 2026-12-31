@@ -1,10 +1,10 @@
 #pragma once
-#include <memory>
-#include <string_view>
-#include <vector>
 #include <ecpps/Parsing/AST.h>
 #include <ecpps/TypeSystem/TemplateInfo.h>
 #include <ecpps/TypeSystem/UnresolvedType.h>
+#include <memory>
+#include <string_view>
+#include <vector>
 
 namespace ecpps::ast
 {

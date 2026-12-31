@@ -1,11 +1,11 @@
 #pragma once
 
-#include <memory>
-#include <vector>
 #include <ecpps/CodeGeneration/AbstractNodes.h>
 #include <ecpps/Machine/Encoders/API/Platform.h>
 #include <ecpps/Machine/Encoders/API/SDK.h>
 #include <ecpps/Machine/Encoders/API/VirtualInstructionEncoder.h>
+#include <memory>
+#include <vector>
 
 namespace ecpps::abi::api
 {

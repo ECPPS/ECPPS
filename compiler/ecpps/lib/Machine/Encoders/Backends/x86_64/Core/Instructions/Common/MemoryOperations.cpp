@@ -1,15 +1,15 @@
 #include "Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
+#include <CodeGeneration/AbstractNodes.h>
+#include <Diagnostics/Diagnostics.h>
+#include <Machine/Encoders/API/Target.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <variant>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Machine/Encoders/API/Target.h>
 #include "Backends/x86_64/Core/encoder.h"
-#include <ecpps/utilitieslib/RuntimeAssert.h>
-#include <Diagnostics/Diagnostics.h>
 
 namespace ecpps::abi::encoders::x8664
 {

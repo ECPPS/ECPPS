@@ -1,5 +1,8 @@
 #pragma once
 
+#include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/Execution/MemoryAccess.h>
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -11,9 +14,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <ecpps/Execution/MemoryAccess.h>
-#include <ecpps/Diagnostics/Diagnostics.h>
-#include <ecpps/TypeSystem/TypeBase.h>
 
 namespace ecpps::ir::abstract
 {

@@ -1,9 +1,9 @@
 #include <cstddef>
 #include <utility>
 #include <vector>
-#include "Emitters/x86_64/x86_64.h"
-#include "Emitters/x86_64/Opcodes.h"
 #include "Backends/x86_64/Core/encoder.h"
+#include "Emitters/x86_64/Opcodes.h"
+#include "Emitters/x86_64/x86_64.h"
 
 using namespace ecpps::abi::encoders::x8664;
 using namespace ecpps::codegen::x86_64;

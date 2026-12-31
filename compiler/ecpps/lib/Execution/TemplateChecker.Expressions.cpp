@@ -1,11 +1,11 @@
-#include <Execution/TemplateChecker.h>
-#include <algorithm>
-#include <format>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
 #include <Execution/Expressions.h>
 #include <Execution/IR.h>
+#include <Execution/TemplateChecker.h>
 #include <TypeSystem/ArithmeticTypes.h>
+#include <algorithm>
+#include <format>
 
 namespace ecpps::ir
 {

@@ -1,10 +1,10 @@
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/IR.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTContext.h>
 #include <Parsing/Preprocessor.h>
 #include <Parsing/Tokeniser.h>
 #include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
 #include <SourceFileFixtures.h>
 #include <TestHelpers.h>
 #include <catch2/catch_all.hpp>

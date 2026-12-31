@@ -1,10 +1,10 @@
 #pragma once
+#include <ecpps/CodeGeneration/Nodes.h>
+#include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/Shared/Config.h>
 #include <functional>
 #include <string>
 #include <vector>
-#include <ecpps/CodeGeneration/Nodes.h>
-#include <ecpps/Shared/Config.h>
-#include <ecpps/Diagnostics/Diagnostics.h>
 
 namespace ecpps
 {

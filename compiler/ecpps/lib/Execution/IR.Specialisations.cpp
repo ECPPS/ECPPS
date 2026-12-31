@@ -1,15 +1,15 @@
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
 #include <Execution/IR.h>
+#include <Parsing/ASTs/Type.h>
 #include <algorithm>
 #include <format>
 #include <optional>
 #include <ranges>
-#include <Execution/Constexpr.h>
-#include <Execution/Diagnostics.h>
-#include <Execution/Context.h>
-#include <Execution/Expressions.h>
 #include "IR.Internal.h"
 #include <Execution/IR.Specialisations.h>
-#include <Parsing/ASTs/Type.h>
 
 namespace ecpps::ir
 {

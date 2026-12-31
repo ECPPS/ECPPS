@@ -1,9 +1,9 @@
 // NOLINTBEGIN
-#include <Parsing/Tokeniser.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <Parsing/ASTs/Type.h>
 #include <Parsing/Preprocessor.h>
+#include <Parsing/Tokeniser.h>
 #include <catch2/catch_all.hpp>
 #include <algorithm>
 

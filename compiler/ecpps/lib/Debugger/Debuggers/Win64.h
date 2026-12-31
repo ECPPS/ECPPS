@@ -1,6 +1,6 @@
 #pragma once
-#include <filesystem>
 #include <Debugger/Debugger.h>
+#include <filesystem>
 
 namespace ecpps::debugging
 {

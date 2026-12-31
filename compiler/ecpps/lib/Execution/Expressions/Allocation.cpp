@@ -1,9 +1,3 @@
-#include <TypeSystem/TypeBase.h>
-#include <algorithm>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 #include <Execution/Constexpr.h>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
@@ -16,6 +10,12 @@
 #include <Shared/BumpAllocator.h>
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassType.h>
+#include <TypeSystem/TypeBase.h>
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "IR.Internal.h"
 

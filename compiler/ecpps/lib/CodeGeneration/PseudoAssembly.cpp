@@ -1,22 +1,22 @@
+#include <CodeGeneration/AbstractNodes.h>
+#include <CodeGeneration/Nodes.h>
 #include <CodeGeneration/PseudoAssembly.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/IR.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Execution/Procedural.h>
+#include <Machine/ABI.h>
+#include <Machine/Encoders/API/Aggregate.h>
+#include <Optimiser/passes/deadCode.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <atomic>
 #include <format>
 #include <ranges>
 #include <utility>
 #include <variant>
-#include <Execution/IR.h>
-#include <Execution/Operations.h>
-#include <Execution/Procedural.h>
-#include <Machine/ABI.h>
-#include <Machine/Encoders/API/Aggregate.h>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Execution/NodeBase.h>
-#include <CodeGeneration/Nodes.h>
-#include <Optimiser/passes/deadCode.h>
-#include <Diagnostics/Error.h>
 
 using ecpps::codegen::Routine;
 

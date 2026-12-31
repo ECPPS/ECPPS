@@ -1,15 +1,15 @@
 #pragma once
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Machine/Machine.h>
+#include <ecpps/Machine/Mangling.h>
+#include <ecpps/TypeSystem/ClassInfo.h>
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <functional>
 #include <span>
 #include <string>
 #include <vector>
-#include <ecpps/TypeSystem/TypeBase.h>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/Machine/Machine.h>
-#include <ecpps/Machine/Mangling.h>
-#include <ecpps/TypeSystem/ClassInfo.h>
 
 /// <summary>
 /// The term "width" is always measured in bits, while "size" in bytes. ECPPS ABI defines one byte to be exactly eight

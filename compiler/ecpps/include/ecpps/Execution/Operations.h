@@ -1,14 +1,14 @@
 #pragma once
 
+#include <ecpps/Execution/Context.h>
+#include <ecpps/Execution/Expressions.h>
+#include <ecpps/Execution/MemoryAccess.h>
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Parsing/AST.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstdint>
 #include <exception>
 #include <optional>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/Execution/Context.h>
-#include <ecpps/Execution/MemoryAccess.h>
-#include <ecpps/Execution/Expressions.h>
-#include <ecpps/Execution/NodeBase.h>
 
 namespace ecpps::ir
 {

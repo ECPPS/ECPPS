@@ -1,4 +1,5 @@
 #include "Emitters/x86_64/Opcodes.h"
+#include <Shared/RangeCompat.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <cstdint>
@@ -6,7 +7,6 @@
 #include <ranges>
 #include <utility>
 #include <vector>
-#include <Shared/RangeCompat.h>
 
 // NOLINTBEGIN(readability-identifier-length)
 

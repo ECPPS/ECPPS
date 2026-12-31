@@ -1,10 +1,10 @@
+#include <Linker/PE.h>
 #include <Linker/WindowsLinker.h>
 #include <algorithm>
 #include <cstdint>
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <Linker/PE.h>
 
 constexpr std::string_view CodeSectionName = ".text";
 

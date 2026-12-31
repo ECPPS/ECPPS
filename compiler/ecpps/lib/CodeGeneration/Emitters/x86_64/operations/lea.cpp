@@ -1,13 +1,13 @@
+#include <Diagnostics/Diagnostics.h>
+#include <Parsing/Tokeniser.h>
 #include <cstddef>
 #include <format>
 #include <utility>
 #include <variant>
 #include <vector>
-#include "Emitters/x86_64/x86_64.h"
-#include "Emitters/x86_64/Opcodes.h"
 #include "Backends/x86_64/Core/encoder.h"
-#include <Parsing/Tokeniser.h>
-#include <Diagnostics/Diagnostics.h>
+#include "Emitters/x86_64/Opcodes.h"
+#include "Emitters/x86_64/x86_64.h"
 
 using namespace ecpps::abi::encoders::x8664;
 using namespace ecpps::codegen::x86_64;

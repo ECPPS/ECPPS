@@ -1,5 +1,10 @@
 #pragma once
 
+#include <ecpps/CodeGeneration/AbstractNodes.h>
+#include <ecpps/CodeGeneration/Nodes.h>
+#include <ecpps/CodeGeneration/PseudoAssembly.h>
+#include <ecpps/Machine/Machine.h>
+#include <ecpps/Parsing/SourceMap.h>
 #include <ecpps/utilitieslib/Numbers.h>
 #include <cstddef>
 #include <cstdint>
@@ -9,11 +14,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <ecpps/Machine/Machine.h>
-#include <ecpps/CodeGeneration/AbstractNodes.h>
-#include <ecpps/CodeGeneration/Nodes.h>
-#include <ecpps/Parsing/SourceMap.h>
-#include <ecpps/CodeGeneration/PseudoAssembly.h>
 
 define_number(ByteOffset, std::size_t);
 define_number(Address, std::size_t);

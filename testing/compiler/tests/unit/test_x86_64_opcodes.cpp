@@ -1,11 +1,11 @@
+#include <Backends/x86_64/Core/encoder.h>
+#include <Backends/x86_64/Platforms/Linux/Linux.h>
+#include <Backends/x86_64/Platforms/Windows/Windows.h>
 #include <CodeGeneration/AbstractNodes.h>
 #include <Emitters/x86_64/Opcodes.h>
 #include <Execution/Context.h>
 #include <Machine/Encoders/API/Aggregate.h>
 #include <Machine/Encoders/API/Target.h>
-#include <Backends/x86_64/Core/encoder.h>
-#include <Backends/x86_64/Platforms/Linux/Linux.h>
-#include <Backends/x86_64/Platforms/Windows/Windows.h>
 #include <Optimiser/passes/deadCode.h>
 #include <TestHelpers.h>
 #include <TypeSystem/ArithmeticTypes.h>

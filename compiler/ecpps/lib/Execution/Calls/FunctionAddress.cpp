@@ -1,11 +1,3 @@
-#include <TypeSystem/TypeBase.h>
-#include <algorithm>
-#include <memory>
-#include <ranges>
-#include <string>
-#include <utility>
-#include <variant>
-#include <vector>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
 #include <Execution/Expressions.h>
@@ -16,6 +8,14 @@
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/TypeBase.h>
+#include <algorithm>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 ecpps::Expression ecpps::ir::IR::ParseFunctionAddress(const ast::IdentifierNode& expression)
 {

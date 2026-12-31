@@ -1,6 +1,6 @@
-#include <Machine/Encoders/InstructionEncoder.h>
 #include <CodeGeneration/CodeEmitter.h>
 #include <Diagnostics/Diagnostics.h>
+#include <Machine/Encoders/InstructionEncoder.h>
 
 #ifdef ECPPS_TARGET_X86_64
 namespace ecpps::abi

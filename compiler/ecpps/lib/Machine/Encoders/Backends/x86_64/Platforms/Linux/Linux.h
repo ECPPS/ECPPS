@@ -1,14 +1,14 @@
 #pragma once
 
+#include <Diagnostics/Diagnostics.h>
+#include <Machine/Encoders/API/Platform.h>
+#include <Machine/Encoders/API/SDK.h>
 #include <array>
 #include <format>
 #include <string_view>
 #include <utility>
-#include <Machine/Encoders/API/Platform.h>
-#include <Machine/Encoders/API/SDK.h>
 #include "Backends/Shared/Linux.h"
 #include "Backends/x86_64/Core/encoder.h"
-#include <Diagnostics/Diagnostics.h>
 
 namespace ecpps::abi::encoders::x8664
 {

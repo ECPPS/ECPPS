@@ -1,9 +1,9 @@
-#include <TypeSystem/TypeBase.h>
-#include <memory>
-#include <ranges>
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassType.h>
 #include <TypeSystem/CompoundTypes.h>
+#include <TypeSystem/TypeBase.h>
+#include <memory>
+#include <ranges>
 
 std::vector<ecpps::typeSystem::QualificationDecomposition> ecpps::typeSystem::QualificationDecompositions(
      NonowningTypePointer type)

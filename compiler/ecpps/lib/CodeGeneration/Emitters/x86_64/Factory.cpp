@@ -6,4 +6,4 @@ namespace ecpps::codegen
      {
           return std::make_unique<emitters::X8664Emitter>();
      }
-}
+} // namespace ecpps::codegen

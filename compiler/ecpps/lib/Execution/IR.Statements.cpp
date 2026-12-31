@@ -1,6 +1,17 @@
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
+#include <Execution/HighLevel.h>
 #include <Execution/IR.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Parsing/AST.h>
+#include <Shared/BumpAllocator.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <deque>
 #include <format>
 #include <memory>
@@ -8,17 +19,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <Execution/Constexpr.h>
-#include <Execution/Context.h>
-#include <Execution/Diagnostics.h>
-#include <Execution/Expressions.h>
-#include <Execution/HighLevel.h>
-#include <Execution/NodeBase.h>
-#include <Execution/Operations.h>
-#include <Parsing/AST.h>
-#include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
 
 using IRNodePointer = ecpps::ir::NodePointer;
 using ASTNodePointer = ecpps::ast::NodePointer;

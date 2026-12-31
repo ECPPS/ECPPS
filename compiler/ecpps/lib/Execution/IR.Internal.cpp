@@ -1,4 +1,18 @@
 #include "IR.Internal.h"
+#include <Diagnostics/DamerauLevenshtein.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Context.h>
+#include <Execution/Expressions.h>
+#include <Execution/HighLevel.h>
+#include <Execution/MemoryAccess.h>
+#include <Machine/Mangling.h>
+#include <Parsing/AST.h>
+#include <Parsing/ASTs/General.h>
+#include <Parsing/ASTs/Type.h>
+#include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/ClassInfo.h>
+#include <TypeSystem/ClassType.h>
+#include <TypeSystem/TypeBase.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <cctype>
@@ -14,20 +28,6 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <Execution/Context.h>
-#include <Execution/MemoryAccess.h>
-#include <Execution/Expressions.h>
-#include <Execution/HighLevel.h>
-#include <Machine/Mangling.h>
-#include <Parsing/AST.h>
-#include <Parsing/ASTs/General.h>
-#include <Parsing/ASTs/Type.h>
-#include <Diagnostics/DamerauLevenshtein.h>
-#include <Diagnostics/Error.h>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <TypeSystem/ClassInfo.h>
-#include <TypeSystem/ClassType.h>
-#include <TypeSystem/TypeBase.h>
 
 namespace ecpps::ir::detail
 {

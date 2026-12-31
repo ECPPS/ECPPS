@@ -1,8 +1,8 @@
 #pragma once
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <memory>
 #include <utility>
-#include <ecpps/TypeSystem/TypeBase.h>
-#include <ecpps/Execution/NodeBase.h>
 
 namespace ecpps
 {

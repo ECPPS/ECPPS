@@ -1,8 +1,8 @@
 #pragma once
-#include <ecpps/TypeSystem/ClassInfo.h>
-#include <ecpps/utilitieslib/SBOVector.h>
 #include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/TypeSystem/ClassInfo.h>
 #include <ecpps/TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/SBOVector.h>
 
 namespace ecpps::typeSystem
 {

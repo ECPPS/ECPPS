@@ -1,18 +1,9 @@
-#include <Execution/IR.h>
-#include <TypeSystem/TypeBase.h>
-#include <cstdint>
-#include <format>
-#include <memory>
-#include <ranges>
-#include <string>
-#include <utility>
-#include <variant>
-#include <vector>
 #include <Execution/Constexpr.h>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
 #include <Execution/Expressions.h>
 #include <Execution/HighLevel.h>
+#include <Execution/IR.h>
 #include <Execution/NodeBase.h>
 #include <Execution/Operations.h>
 #include <Parsing/AST.h>
@@ -23,6 +14,15 @@
 #include <TypeSystem/ClassInfo.h>
 #include <TypeSystem/ClassType.h>
 #include <TypeSystem/CompoundTypes.h>
+#include <TypeSystem/TypeBase.h>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "IR.Internal.h"
 

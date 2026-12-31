@@ -1,15 +1,15 @@
 // NOLINT(readability-identifier-length)
 
 #include "Emitters/x86_64/x86_64.h"
+#include <CodeGeneration/PseudoAssembly.h>
+#include <Execution/Context.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <cstring>
 #include <limits>
 #include <string>
-#include "Emitters/x86_64/Opcodes.h"
-#include <CodeGeneration/PseudoAssembly.h>
-#include <Execution/Context.h>
 #include "Backends/x86_64/Core/encoder.h"
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include "Emitters/x86_64/Opcodes.h"
 
 namespace
 {

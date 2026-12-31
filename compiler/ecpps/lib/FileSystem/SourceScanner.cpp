@@ -1,6 +1,6 @@
+#include <Diagnostics/Diagnostics.h>
 #include <FileSystem/SourceScanner.h>
 #include <fstream>
-#include <Diagnostics/Diagnostics.h>
 
 const std::filesystem::path& ecpps::fs::SourceScanner::ResolveInclude(const std::filesystem::path& currentPath,
                                                                       const std::string& name, IncludeType type)

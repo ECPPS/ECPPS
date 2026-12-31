@@ -1,4 +1,19 @@
 #pragma once
+#include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Machine/ABI.h>
+#include <ecpps/Parsing/AST.h>
+#include <ecpps/Parsing/ASTs/General.h>
+#include <ecpps/Shared/BumpAllocator.h>
+#include <ecpps/Shared/Config.h>
+#include <ecpps/Shared/RangeCompat.h>
+#include <ecpps/TypeSystem/ArithmeticTypes.h>
+#include <ecpps/TypeSystem/ClassInfo.h>
+#include <ecpps/TypeSystem/ClassType.h>
+#include <ecpps/TypeSystem/CompoundTypes.h>
+#include <ecpps/TypeSystem/Entities.h>
+#include <ecpps/TypeSystem/TemplateInfo.h>
+#include <ecpps/TypeSystem/TypeBase.h>
 #include <ecpps/utilitieslib/Queue.h>
 #include <ecpps/utilitieslib/SBOVector.h>
 #include <algorithm>
@@ -17,21 +32,6 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <ecpps/Machine/ABI.h>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/Diagnostics/Diagnostics.h>
-#include <ecpps/TypeSystem/TypeBase.h>
-#include <ecpps/TypeSystem/Entities.h>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/Parsing/ASTs/General.h>
-#include <ecpps/Shared/BumpAllocator.h>
-#include <ecpps/Shared/Config.h>
-#include <ecpps/Shared/RangeCompat.h>
-#include <ecpps/TypeSystem/ArithmeticTypes.h>
-#include <ecpps/TypeSystem/ClassInfo.h>
-#include <ecpps/TypeSystem/ClassType.h>
-#include <ecpps/TypeSystem/CompoundTypes.h>
-#include <ecpps/TypeSystem/TemplateInfo.h>
 
 namespace ecpps::ir
 {

@@ -1,13 +1,13 @@
+#include <Diagnostics/Diagnostics.h>
 #include <Machine/Mangling.h>
+#include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/ClassType.h>
+#include <TypeSystem/CompoundTypes.h>
+#include <TypeSystem/TypeBase.h>
 #include <array>
 #include <ranges>
 #include <string>
 #include <utility>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <Diagnostics/Diagnostics.h>
-#include <TypeSystem/ClassType.h>
-#include <TypeSystem/CompoundTypes.h>
-#include <TypeSystem/TypeBase.h>
 
 // calling conventions
 constexpr std::string_view CallingConventionMsCall = "M";

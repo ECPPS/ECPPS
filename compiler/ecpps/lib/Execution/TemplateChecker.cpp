@@ -1,14 +1,14 @@
-#include <Execution/TemplateChecker.h>
-#include <algorithm>
-#include <format>
-#include <ranges>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
-#include "IR.Internal.h"
 #include <Execution/IR.h>
+#include <Execution/TemplateChecker.h>
 #include <Parsing/ASTs/General.h>
 #include <Parsing/ASTs/Type.h>
 #include <TypeSystem/ArithmeticTypes.h>
+#include <algorithm>
+#include <format>
+#include <ranges>
+#include "IR.Internal.h"
 
 namespace ecpps::ir
 {

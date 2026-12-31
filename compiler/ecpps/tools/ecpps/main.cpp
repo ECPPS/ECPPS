@@ -1,4 +1,3 @@
-#include <ecpps/platformlib/Console.h>
 #include <Execution/Context.h>
 #include <Machine/ABI.h>
 #include <Machine/Encoders/API/Target.h>
@@ -7,6 +6,7 @@
 #include <Optimiser/selector.h>
 #include <Shared/RangeCompat.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/platformlib/Console.h>
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +30,7 @@
 #include <CodeGeneration/CodeEmitter.h>
 #include <CodeGeneration/PseudoAssembly.h>
 #include <Debugger/Debugger.h>
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/IR.h>
 #include <FileSystem/IncludeDirectory.h>
 #include <FileSystem/SourceScanner.h>
@@ -40,7 +41,6 @@
 #include <Parsing/SourceMap.h>
 #include <Parsing/Tokeniser.h>
 #include <Shared/Config.h>
-#include <Diagnostics/Diagnostics.h>
 #include <ecpps/platformlib/Runtime.h>
 
 namespace ecpps::cli

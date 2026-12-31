@@ -1,7 +1,7 @@
+#include <Diagnostics/Diagnostics.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTContext.h>
 #include <Parsing/Tokeniser.h>
-#include <Diagnostics/Diagnostics.h>
 #include <TestHelpers.h>
 #include <catch2/catch_all.hpp>
 

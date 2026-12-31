@@ -1,4 +1,12 @@
 #pragma once
+#include <ecpps/CodeGeneration/AbstractNodes.h>
+#include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/Diagnostics/Error.h>
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Execution/Operations.h>
+#include <ecpps/Machine/Encoders/API/Target.h>
+#include <ecpps/Parsing/SourceMap.h>
+#include <ecpps/Shared/Config.h>
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -10,14 +18,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/Parsing/SourceMap.h>
-#include <ecpps/CodeGeneration/AbstractNodes.h>
-#include <ecpps/Execution/Operations.h>
-#include <ecpps/Machine/Encoders/API/Target.h>
-#include <ecpps/Shared/Config.h>
-#include <ecpps/Diagnostics/Diagnostics.h>
-#include <ecpps/Diagnostics/Error.h>
 
 #ifndef ECPPS_CODE_GENERATION_DATA
 #define ECPPS_CODE_GENERATION_DATA

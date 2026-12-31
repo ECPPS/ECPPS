@@ -1,6 +1,6 @@
-#include <Parsing/Preprocessor.h>
 #include <Diagnostics/Diagnostics.h>
 #include <Diagnostics/Error.h>
+#include <Parsing/Preprocessor.h>
 
 #include <catch2/catch_all.hpp>
 

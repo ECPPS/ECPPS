@@ -1,7 +1,7 @@
-#include <format>
-#include "Backends/x86_64/Core/encoder.h"
 #include <CodeGeneration/AbstractNodes.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <format>
+#include "Backends/x86_64/Core/encoder.h"
 
 template <>
 std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::

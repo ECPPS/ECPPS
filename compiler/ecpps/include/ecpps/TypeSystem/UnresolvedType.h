@@ -1,6 +1,6 @@
 #pragma once
-#include <utility>
 #include <ecpps/TypeSystem/TypeBase.h>
+#include <utility>
 
 namespace ecpps::typeSystem
 {

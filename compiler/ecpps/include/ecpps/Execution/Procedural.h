@@ -1,13 +1,12 @@
 #pragma once
-#include <string>
-#include <vector>
-#include <ecpps/Machine/ABI.h>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/TypeSystem/TypeBase.h>
-#include <ecpps/Execution/Context.h>
 #include <ecpps/Execution/Context.h>
 #include <ecpps/Execution/Expressions.h>
 #include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Machine/ABI.h>
+#include <ecpps/Parsing/AST.h>
+#include <ecpps/TypeSystem/TypeBase.h>
+#include <string>
+#include <vector>
 
 namespace ecpps::ir
 {

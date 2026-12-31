@@ -1,4 +1,12 @@
 #pragma once
+#include <Diagnostics/Error.h>
+#include <Execution/Context.h>
+#include <Execution/IR.h>
+#include <Execution/MemoryAccess.h>
+#include <Parsing/AST.h>
+#include <Parsing/ASTs/Type.h>
+#include <TypeSystem/ClassInfo.h>
+#include <TypeSystem/CompoundTypes.h>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -11,14 +19,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <Execution/Context.h>
-#include <Execution/MemoryAccess.h>
-#include <Execution/IR.h>
-#include <Parsing/AST.h>
-#include <Parsing/ASTs/Type.h>
-#include <Diagnostics/Error.h>
-#include <TypeSystem/ClassInfo.h>
-#include <TypeSystem/CompoundTypes.h>
 
 namespace ecpps::ir::detail
 {

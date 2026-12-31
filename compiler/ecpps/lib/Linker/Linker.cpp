@@ -1,12 +1,12 @@
-#include <Linker/Linker.h>
-#include <memory>
-#include <stdexcept>
-#include <utility>
 #include <CodeGeneration/PseudoAssembly.h>
 #include <Linker/CoffLinker.h>
 #include <Linker/ELFObjectLinker.h>
+#include <Linker/Linker.h>
 #include <Linker/WindowsLinker.h>
 #include <Linker/dllHelp.h>
+#include <memory>
+#include <stdexcept>
+#include <utility>
 
 std::unique_ptr<ecpps::linker::LinkerBase> ecpps::linker::Linker::CreateLinker(
      LinkerType type, std::unique_ptr<LinkerOptionsBase> options)

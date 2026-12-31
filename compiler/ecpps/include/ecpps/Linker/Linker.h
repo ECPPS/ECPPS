@@ -1,12 +1,12 @@
 #pragma once
+#include <ecpps/CodeGeneration/CodeEmitter.h>
+#include <ecpps/Shared/Config.h>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
-#include <ecpps/CodeGeneration/CodeEmitter.h>
-#include <ecpps/Shared/Config.h>
 
 namespace ecpps::linker
 {

@@ -1,4 +1,7 @@
 #pragma once
+#include <ecpps/Diagnostics/Error.h>
+#include <ecpps/Parsing/AST.h>
+#include <ecpps/Shared/BumpAllocator.h>
 #include <ecpps/TypeSystem/ArithmeticTypes.h>
 #include <cmath>
 #include <cstddef>
@@ -9,9 +12,6 @@
 #include <string>
 #include <utility>
 #include <version>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/Shared/BumpAllocator.h>
-#include <ecpps/Diagnostics/Error.h>
 
 namespace ecpps::ir
 {

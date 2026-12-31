@@ -1,3 +1,21 @@
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
+#include <Execution/HighLevel.h>
+#include <Execution/IR.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Execution/OverloadDiagnostics.h>
+#include <Execution/Procedural.h>
+#include <Parsing/AST.h>
+#include <Shared/BumpAllocator.h>
+#include <Shared/RangeCompat.h>
+#include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/ClassInfo.h>
+#include <TypeSystem/CompoundTypes.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <bit>
@@ -11,25 +29,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <TypeSystem/CompoundTypes.h>
-#include <Execution/Constexpr.h>
-#include <Execution/Context.h>
-#include <Execution/Diagnostics.h>
 #include "IR.Internal.h"
-#include <Execution/Expressions.h>
-#include <Execution/HighLevel.h>
-#include <Execution/IR.h>
-#include <Execution/NodeBase.h>
-#include <Execution/Operations.h>
-#include <Execution/OverloadDiagnostics.h>
-#include <Parsing/AST.h>
-#include <Execution/Procedural.h>
-#include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
-#include <Shared/RangeCompat.h>
-#include <TypeSystem/ClassInfo.h>
 
 using ecpps::Expression;
 using ClassProperty = ecpps::typeSystem::ClassInfo::Property;

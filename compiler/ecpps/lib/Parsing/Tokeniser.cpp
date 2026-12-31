@@ -1,9 +1,9 @@
+#include <Parsing/Preprocessor.h>
 #include <Parsing/Tokeniser.h>
 #include <algorithm>
 #include <print>
 #include <string>
 #include <unordered_set>
-#include <Parsing/Preprocessor.h>
 
 std::vector<ecpps::Token> ecpps::Tokeniser::Tokenise(const std::vector<PreprocessingToken>& ppTokens,
                                                      StringPool& stringPool)

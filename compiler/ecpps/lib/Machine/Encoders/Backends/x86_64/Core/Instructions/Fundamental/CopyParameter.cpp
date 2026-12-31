@@ -1,18 +1,18 @@
+#include <CodeGeneration/AbstractNodes.h>
+#include <Execution/Context.h>
+#include <Machine/Encoders/API/Aggregate.h>
+#include <Machine/Encoders/API/Platform.h>
+#include <Machine/Encoders/API/Target.h>
+#include <Shared/RangeCompat.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <cstddef>
 #include <format>
 #include <new>
 #include <span>
 #include <utility>
-#include "Backends/x86_64/Core/encoder.h"
-#include <CodeGeneration/AbstractNodes.h>
-#include <Execution/Context.h>
-#include <Machine/Encoders/API/Aggregate.h>
-#include <Machine/Encoders/API/Platform.h>
-#include <Machine/Encoders/API/Target.h>
 #include "Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
-#include <ecpps/utilitieslib/RuntimeAssert.h>
-#include <Shared/RangeCompat.h>
+#include "Backends/x86_64/Core/encoder.h"
 
 template <>
 std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder::

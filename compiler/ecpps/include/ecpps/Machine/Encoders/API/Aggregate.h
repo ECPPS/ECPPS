@@ -1,9 +1,9 @@
 #pragma once
 
-#include <algorithm>
 #include <ecpps/Machine/Encoders/API/Platform.h>
 #include <ecpps/TypeSystem/ClassType.h>
 #include <ecpps/TypeSystem/CompoundTypes.h>
+#include <algorithm>
 
 namespace ecpps::abi::api
 {

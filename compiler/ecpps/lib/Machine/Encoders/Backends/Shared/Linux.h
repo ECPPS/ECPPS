@@ -1,7 +1,7 @@
 #pragma once
+#include <Machine/Encoders/API/Platform.h>
 #include <array>
 #include <span>
-#include <Machine/Encoders/API/Platform.h>
 
 namespace ecpps::abi::encoders::shared
 {

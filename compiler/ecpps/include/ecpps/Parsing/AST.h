@@ -12,8 +12,8 @@
 
 #include <ecpps/Diagnostics/Diagnostics.h>
 #include <ecpps/Diagnostics/Error.h>
-#include <ecpps/Parsing/ASTContext.h>
 #include <ecpps/Machine/Mangling.h>
+#include <ecpps/Parsing/ASTContext.h>
 #include <ecpps/Parsing/Tokeniser.h>
 
 namespace ecpps::ast

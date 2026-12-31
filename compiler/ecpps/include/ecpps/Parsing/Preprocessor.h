@@ -1,4 +1,7 @@
 #pragma once
+#include <ecpps/Diagnostics/Error.h>
+#include <ecpps/Parsing/StringPool.h>
+#include <ecpps/Shared/MacroReplacement.h>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -7,9 +10,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
-#include <ecpps/Parsing/StringPool.h>
-#include <ecpps/Shared/MacroReplacement.h>
 
 namespace ecpps
 {

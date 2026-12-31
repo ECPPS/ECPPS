@@ -1,9 +1,9 @@
+#include <Machine/ABI.h>
 #include <Parsing/AST.h>
+#include <Parsing/StringPool.h>
 #include <format>
 #include <ranges>
 #include <string>
-#include <Machine/ABI.h>
-#include <Parsing/StringPool.h>
 
 namespace ecpps::ast
 {

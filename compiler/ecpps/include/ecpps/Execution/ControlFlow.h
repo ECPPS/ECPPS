@@ -1,8 +1,8 @@
 #pragma once
-#include <string>
-#include <ecpps/Parsing/AST.h>
 #include <ecpps/Execution/Expressions.h>
 #include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Parsing/AST.h>
+#include <string>
 
 namespace ecpps::ir
 {

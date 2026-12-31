@@ -1,5 +1,9 @@
 #pragma once
 
+#include <CodeGeneration/AbstractNodes.h>
+#include <Machine/Encoders/API/VirtualInstructionEncoder.h>
+#include <Machine/Machine.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,10 +18,6 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Machine/Encoders/API/VirtualInstructionEncoder.h>
-#include <Machine/Machine.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
 
 namespace ecpps::abi::encoders::x8664
 {

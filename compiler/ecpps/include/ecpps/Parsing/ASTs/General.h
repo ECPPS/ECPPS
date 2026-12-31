@@ -1,6 +1,6 @@
 #pragma once
-#include <string>
 #include <ecpps/Parsing/AST.h>
+#include <string>
 namespace ecpps::ast
 {
      class IdentifierNode final : public Node

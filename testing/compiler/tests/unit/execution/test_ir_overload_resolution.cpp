@@ -1,7 +1,7 @@
+#include <Backends/x86_64/Core/encoder.h>
 #include <Execution/OverloadDiagnostics.h>
 #include <IRTestHelpers.h>
 #include <Machine/Encoders/API/Target.h>
-#include <Backends/x86_64/Core/encoder.h>
 #include <Parsing/Preprocessor.h>
 #include <TypeSystem/UnresolvedType.h>
 #include <catch2/catch_all.hpp>

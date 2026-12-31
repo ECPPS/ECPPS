@@ -1,6 +1,19 @@
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
 #include <Execution/IR.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <Execution/NodeBase.h>
+#include <Execution/TemplateChecker.h>
+#include <Parsing/AST.h>
+#include <Parsing/ASTs/Type.h>
+#include <Parsing/Tokeniser.h>
+#include <Shared/RangeCompat.h>
+#include <TypeSystem/ClassType.h>
+#include <TypeSystem/CompoundTypes.h>
+#include <TypeSystem/TemplateInfo.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <format>
 #include <iterator>
 #include <ranges>
@@ -8,20 +21,7 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
-#include <Execution/Constexpr.h>
-#include <Execution/Diagnostics.h>
-#include <Execution/Context.h>
-#include <Execution/Expressions.h>
 #include <Execution/IR.Specialisations.h>
-#include <Execution/NodeBase.h>
-#include <Parsing/AST.h>
-#include <Parsing/ASTs/Type.h>
-#include <Parsing/Tokeniser.h>
-#include <Shared/RangeCompat.h>
-#include <Execution/TemplateChecker.h>
-#include <TypeSystem/ClassType.h>
-#include <TypeSystem/CompoundTypes.h>
-#include <TypeSystem/TemplateInfo.h>
 
 using IRNodePointer = ecpps::ir::NodePointer;
 using ASTNodePointer = ecpps::ast::NodePointer;

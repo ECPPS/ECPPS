@@ -1,10 +1,10 @@
 #pragma once
 
+#include <ecpps/Diagnostics/Error.h>
 #include <cstddef>
 #include <memory>
 #include <utility>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
 
 namespace ecpps::ir
 {

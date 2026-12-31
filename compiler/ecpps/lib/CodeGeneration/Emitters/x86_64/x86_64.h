@@ -1,12 +1,12 @@
 #pragma once
-#include <cstddef>
-#include <cstdint>
-#include <unordered_map>
-#include <vector>
 #include <CodeGeneration/CodeEmitter.h>
 #include <CodeGeneration/Nodes.h>
 #include <Machine/Storage.h>
 #include <TypeSystem/TypeBase.h>
+#include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 namespace ecpps::codegen::emitters
 {

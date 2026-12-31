@@ -1,10 +1,10 @@
-#include <TypeSystem/ClassInfo.h>
+#include <Backends/x86_64/Platforms/Linux/Linux.h>
 #include <CodeGeneration/PseudoAssembly.h>
 #include <IRTestHelpers.h>
-#include <Backends/x86_64/Platforms/Linux/Linux.h>
 #include <Machine/Mangling.h>
 #include <Parsing/ASTs/Type.h>
 #include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/ClassInfo.h>
 #include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <array>

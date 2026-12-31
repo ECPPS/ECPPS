@@ -1,12 +1,12 @@
 #pragma once
 
+#include <ecpps/Diagnostics/Error.h>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
 #include <variant>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
 
 namespace ecpps::ast
 {

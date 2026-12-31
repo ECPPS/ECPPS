@@ -1,7 +1,7 @@
 #pragma once
 
-#include <filesystem>
 #include <ecpps/Shared/Config.h>
+#include <filesystem>
 
 namespace ecpps::debugging
 {

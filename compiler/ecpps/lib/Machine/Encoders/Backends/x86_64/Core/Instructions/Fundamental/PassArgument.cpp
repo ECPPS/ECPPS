@@ -8,14 +8,14 @@
 #include <utility>
 #include <vector>
 
-#include "Backends/x86_64/Core/encoder.h"
 #include <CodeGeneration/AbstractNodes.h>
 #include <Execution/Context.h>
 #include <Machine/Encoders/API/Aggregate.h>
 #include <Machine/Encoders/API/Platform.h>
 #include <Machine/Encoders/API/Target.h>
-#include "Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include "Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
+#include "Backends/x86_64/Core/encoder.h"
 
 constexpr bool FitsImm32(const std::uint64_t value) noexcept
 {

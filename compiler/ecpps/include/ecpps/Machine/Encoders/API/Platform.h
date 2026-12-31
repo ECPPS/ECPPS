@@ -1,11 +1,11 @@
 #pragma once
 
+#include <ecpps/Machine/Encoders/API/SDK.h>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
-#include <ecpps/Machine/Encoders/API/SDK.h>
 
 namespace ecpps::abi::api
 {

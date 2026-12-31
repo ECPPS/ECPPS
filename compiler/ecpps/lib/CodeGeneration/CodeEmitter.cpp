@@ -1,8 +1,8 @@
 #include <CodeGeneration/CodeEmitter.h>
-#include <stdexcept>
+#include <CodeGeneration/Nodes.h>
 #include <Diagnostics/Diagnostics.h>
 #include <Shared/RangeCompat.h>
-#include <CodeGeneration/Nodes.h>
+#include <stdexcept>
 
 ecpps::codegen::CodeEmitter::~CodeEmitter(void) = default;
 

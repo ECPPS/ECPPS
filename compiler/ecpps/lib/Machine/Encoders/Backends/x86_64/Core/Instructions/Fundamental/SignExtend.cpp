@@ -1,3 +1,6 @@
+#include <CodeGeneration/AbstractNodes.h>
+#include <Shared/RangeCompat.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <format>
 #include <new>
@@ -5,11 +8,8 @@
 #include <span>
 #include <tuple>
 #include <utility>
-#include "Backends/x86_64/Core/encoder.h"
-#include <CodeGeneration/AbstractNodes.h>
 #include "Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
-#include <ecpps/utilitieslib/RuntimeAssert.h>
-#include <Shared/RangeCompat.h>
+#include "Backends/x86_64/Core/encoder.h"
 
 constexpr std::int64_t SignExtendImmediate(const std::uint64_t value, const unsigned sourceBits) noexcept
 {

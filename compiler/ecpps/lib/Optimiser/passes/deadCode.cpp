@@ -1,12 +1,12 @@
+#include <CodeGeneration/AbstractNodes.h>
+#include <Execution/Operations.h>
+#include <Execution/Procedural.h>
 #include <Optimiser/passes/deadCode.h>
 #include <cstddef>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Execution/Operations.h>
-#include <Execution/Procedural.h>
 
 namespace
 {

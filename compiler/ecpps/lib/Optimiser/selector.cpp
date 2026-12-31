@@ -1,7 +1,7 @@
 
-#include <Optimiser/selector.h>
 #include <Optimiser/passes/deadCode.h>
 #include <Optimiser/passes/inline.h>
+#include <Optimiser/selector.h>
 #include <Shared/Config.h>
 
 std::vector<ecpps::optimisations::Pass> ecpps::optimisations::SelectPasses(ecpps::OptimisationFeatureSets features,

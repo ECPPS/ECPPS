@@ -1,12 +1,12 @@
+#include <ecpps/Diagnostics/Diagnostics.h>
+#include <ecpps/Execution/Expressions.h>
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Shared/RangeCompat.h>
+#include <ecpps/TypeSystem/CompoundTypes.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <stdexcept>
 #include <string_view>
 #include <variant>
-#include <ecpps/Execution/Expressions.h>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/Diagnostics/Diagnostics.h>
-#include <ecpps/Shared/RangeCompat.h>
-#include <ecpps/TypeSystem/CompoundTypes.h>
 
 namespace ecpps::ir
 {

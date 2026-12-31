@@ -1,4 +1,12 @@
+#include <Diagnostics/DamerauLevenshtein.h>
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Machine/ABI.h>
 #include <Parsing/AST.h>
+#include <Parsing/ASTContext.h>
+#include <Parsing/ASTs/General.h>
+#include <Parsing/ASTs/Type.h>
+#include <Parsing/Tokeniser.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <array>
@@ -12,14 +20,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <Parsing/ASTs/General.h>
-#include <Parsing/ASTs/Type.h>
-#include <Machine/ABI.h>
-#include <Parsing/ASTContext.h>
-#include <Parsing/Tokeniser.h>
-#include <Diagnostics/DamerauLevenshtein.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
 
 ecpps::ast::Node::~Node(void) = default;
 

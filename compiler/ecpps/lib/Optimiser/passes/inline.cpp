@@ -1,10 +1,10 @@
+#include <Execution/Operations.h>
+#include <Execution/Procedural.h>
 #include <Optimiser/passes/inline.h>
+#include <Shared/BumpAllocator.h>
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
-#include <Execution/Operations.h>
-#include <Execution/Procedural.h>
-#include <Shared/BumpAllocator.h>
 
 namespace
 {

@@ -1,12 +1,12 @@
 #pragma once
 
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstdint>
 #include <numeric>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
 namespace ecpps::ir
 {
      enum struct StorageDuration : std::uint8_t

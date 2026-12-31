@@ -1,13 +1,13 @@
 #pragma once
 
+#include <ecpps/Execution/NodeBase.h>
+#include <ecpps/Shared/Config.h>
 #include <concepts>
 #include <cstdint>
 #include <functional>
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include <ecpps/Execution/NodeBase.h>
-#include <ecpps/Shared/Config.h>
 
 namespace ecpps::optimisations
 {

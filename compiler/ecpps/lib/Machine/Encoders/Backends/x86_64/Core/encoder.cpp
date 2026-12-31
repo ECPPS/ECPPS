@@ -1,4 +1,11 @@
 #include "Backends/x86_64/Core/encoder.h"
+#include <CodeGeneration/AbstractNodes.h>
+#include <Diagnostics/Diagnostics.h>
+#include <Execution/Context.h>
+#include <Execution/Operations.h>
+#include <Machine/Encoders/API/Target.h>
+#include <Parsing/Tokeniser.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -11,15 +18,8 @@
 #include <span>
 #include <tuple>
 #include <utility>
-#include <CodeGeneration/AbstractNodes.h>
-#include <Execution/Context.h>
-#include <Execution/Operations.h>
-#include <Machine/Encoders/API/Target.h>
 #include "Backends/x86_64/Core/Instructions/Common/CommonOperations.h"
 #include "Backends/x86_64/Core/Instructions/Common/MemoryOperations.h"
-#include <Parsing/Tokeniser.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
-#include <Diagnostics/Diagnostics.h>
 
 [[nodiscard]] static std::string FormatRegister(ecpps::abi::encoders::x8664::RegisterIndex index);
 

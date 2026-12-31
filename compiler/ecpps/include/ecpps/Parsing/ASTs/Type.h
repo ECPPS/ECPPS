@@ -1,9 +1,9 @@
 #pragma once
+#include <ecpps/Parsing/AST.h>
+#include <ecpps/Parsing/ASTs/General.h>
 #include <memory>
 #include <string>
 #include <vector>
-#include <ecpps/Parsing/AST.h>
-#include <ecpps/Parsing/ASTs/General.h>
 
 namespace ecpps::ast
 {

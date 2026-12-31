@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ecpps/Diagnostics/Error.h>
 #include <ecpps/platformlib/StackTrace.h>
 #include <ecpps/platformlib/platformlib.h>
 #include <concepts>
@@ -8,7 +9,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <ecpps/Diagnostics/Error.h>
 
 namespace ecpps
 {

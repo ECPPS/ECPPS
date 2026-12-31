@@ -1,6 +1,21 @@
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
 #include <Execution/IR.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Parsing/AST.h>
+#include <Parsing/ASTs/Type.h>
+#include <Shared/BumpAllocator.h>
+#include <TypeSystem/ArithmeticTypes.h>
+#include <TypeSystem/ClassType.h>
+#include <TypeSystem/CompoundTypes.h>
+#include <TypeSystem/Entities.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -12,22 +27,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <TypeSystem/CompoundTypes.h>
-#include <Execution/Constexpr.h>
-#include <Execution/Context.h>
-#include <Execution/Diagnostics.h>
-#include <TypeSystem/Entities.h>
 #include "IR.Internal.h"
-#include <Execution/Expressions.h>
-#include <Execution/NodeBase.h>
-#include <Execution/Operations.h>
-#include <Parsing/AST.h>
-#include <Parsing/ASTs/Type.h>
-#include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
-#include <TypeSystem/ClassType.h>
 
 namespace
 {

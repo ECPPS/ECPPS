@@ -1,7 +1,25 @@
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
+#include <Execution/Constexpr.h>
+#include <Execution/Context.h>
+#include <Execution/Diagnostics.h>
+#include <Execution/Expressions.h>
+#include <Execution/HighLevel.h>
 #include <Execution/IR.h>
-#include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <Execution/NodeBase.h>
+#include <Execution/Operations.h>
+#include <Execution/Procedural.h>
+#include <Machine/Mangling.h>
+#include <Parsing/AST.h>
+#include <Parsing/ASTs/General.h>
+#include <Parsing/ASTs/Type.h>
+#include <Parsing/Tokeniser.h>
+#include <Shared/BumpAllocator.h>
+#include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassType.h>
+#include <TypeSystem/Entities.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <cstdint>
 #include <deque>
@@ -18,25 +36,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <Parsing/ASTs/General.h>
-#include <Parsing/ASTs/Type.h>
-#include <TypeSystem/ArithmeticTypes.h>
-#include <Execution/Constexpr.h>
-#include <Execution/Context.h>
-#include <Execution/Diagnostics.h>
-#include <TypeSystem/Entities.h>
-#include <Execution/Expressions.h>
-#include <Execution/HighLevel.h>
 #include "IR.Internal.h"
-#include <Machine/Mangling.h>
-#include <Execution/NodeBase.h>
-#include <Execution/Operations.h>
-#include <Parsing/AST.h>
-#include <Parsing/Tokeniser.h>
-#include <Execution/Procedural.h>
-#include <Shared/BumpAllocator.h>
-#include <Diagnostics/Diagnostics.h>
-#include <Diagnostics/Error.h>
 
 using IRNodePointer = ecpps::ir::NodePointer;
 using ASTNodePointer = ecpps::ast::NodePointer;

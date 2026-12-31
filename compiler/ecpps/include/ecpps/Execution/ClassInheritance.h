@@ -1,9 +1,9 @@
 #pragma once
 
+#include <ecpps/TypeSystem/ClassInfo.h>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <ecpps/TypeSystem/ClassInfo.h>
 
 namespace ecpps::ir::detail
 {

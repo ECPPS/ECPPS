@@ -1,5 +1,7 @@
-#include <Parsing/Preprocessor.h>
+#include <Diagnostics/Error.h>
 #include <FileSystem/SourceScanner.h>
+#include <Parsing/Preprocessor.h>
+#include <Shared/RangeCompat.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <algorithm>
 #include <cctype>
@@ -8,8 +10,6 @@
 #include <print>
 #include <unordered_map>
 #include <unordered_set>
-#include <Diagnostics/Error.h>
-#include <Shared/RangeCompat.h>
 
 static std::string ReadEscapedLiteral(std::string::const_iterator& it, const std::string::const_iterator& end,
                                       char delimiter)

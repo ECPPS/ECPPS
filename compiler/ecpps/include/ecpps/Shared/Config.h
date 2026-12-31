@@ -1,4 +1,6 @@
 #pragma once
+#include <ecpps/Machine/Encoders/Context.h>
+#include <ecpps/Shared/MacroReplacement.h>
 #include <bitset>
 #include <cstdint>
 #include <cstdio>
@@ -7,8 +9,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <ecpps/Machine/Encoders/Context.h>
-#include <ecpps/Shared/MacroReplacement.h>
 
 #ifndef ECPPS_SHARED_DATA
 #define ECPPS_SHARED_DATA

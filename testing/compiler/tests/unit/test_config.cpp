@@ -1,6 +1,6 @@
-#include <Shared/Config.h>
-#include <Machine/Encoders/InstructionEncoder.h>
 #include <Diagnostics/Diagnostics.h>
+#include <Machine/Encoders/InstructionEncoder.h>
+#include <Shared/Config.h>
 
 #include <catch2/catch_all.hpp>
 

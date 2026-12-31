@@ -1,5 +1,5 @@
-#include <Parsing/SourceMap.h>
 #include <FileSystem/SourceScanner.h>
+#include <Parsing/SourceMap.h>
 #include <fstream>
 #include <print>
 

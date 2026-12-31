@@ -1,6 +1,6 @@
+#include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
 #include <format>
-#include <Execution/Context.h>
 
 void ecpps::ir::DiagnosticSink::Report(Context& context, diagnostics::DiagnosticsMessage diagnostic)
 {
