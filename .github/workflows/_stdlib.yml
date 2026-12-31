@@ -33,8 +33,11 @@ jobs:
       - name: Restore ECPPS executable
         if: matrix.compiler == 'ECPPS'
         run: |
-          compiler=compiler/ecpps/Debug/ecpps
-          binary=$(find "$RUNNER_TEMP/compiler-artifact" -type f -path "*/$compiler")
+          binary=$(find "$RUNNER_TEMP/compiler-artifact" -type f -path '*/install/Linux-Clang/bin/ecpps' -print -quit)
+          if [[ -z "$binary" ]]; then
+            echo "Linux Clang build artifact is missing install/Linux-Clang/bin/ecpps." >&2
+            exit 1
+          fi
           install -m755 "$binary" "$RUNNER_TEMP/ecpps"
 
       - name: Run standard library tests with Clang
