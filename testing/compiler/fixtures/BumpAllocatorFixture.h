@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Shared/BumpAllocator.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <memory>
 
 namespace testHelpers

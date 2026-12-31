@@ -1,7 +1,6 @@
-#define CATCH_CONFIG_MAIN
 #include <FileSystem/IncludeDirectory.h>
 
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -53,6 +52,21 @@ namespace
           REQUIRE(file.is_open());
      }
 } // namespace
+
+TEST_CASE("Compiler standard headers take precedence over the public API", "[unit][filesystem]")
+{
+     TemporaryDirectory temporary;
+     const auto executable = temporary.path / "bin" / "ecpps";
+     const auto standardHeaders = temporary.path / "lib" / "ecpps" / "include";
+     MakeFile(executable);
+     std::filesystem::create_directories(temporary.path / "include" / "ecpps");
+     std::filesystem::create_directories(standardHeaders);
+
+     const TestPathProvider provider{{.path = executable}};
+     const auto result = ecpps::fs::DetectIncludeDirectory(provider);
+     REQUIRE(result);
+     CHECK(result.path == std::filesystem::canonical(standardHeaders));
+}
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialisation)
 TEST_CASE("Include directory resolves ../include from the executable", "[unit][filesystem]")

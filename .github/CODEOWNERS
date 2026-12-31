@@ -1,14 +1,21 @@
 # Compiler
-/compiler/ecpps/src/CodeGeneration/*      @ECPPS/compiler @ECPPS/backend
-/compiler/ecpps/src/Linker/*      @ECPPS/compiler @ECPPS/backend
-/compiler/ecpps/src/Machine/*      @ECPPS/compiler @ECPPS/backend
-
-/compiler/ecpps/src/Execution/*      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
-/compiler/ecpps/src/Shared/*      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
-/compiler/ecpps/src/TypeSystem/*      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
-
-/compiler/ecpps/src/Parsing/*      @ECPPS/compiler @ECPPS/frontend
-/compiler/*          @ECPPS/compiler
+/compiler/    @ECPPS/compiler
+/compiler/ecpps/lib/CodeGeneration/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/include/ecpps/CodeGeneration/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/lib/Linker/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/include/ecpps/Linker/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/lib/Machine/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/include/ecpps/Machine/      @ECPPS/compiler @ECPPS/backend
+/compiler/ecpps/lib/Execution/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/include/ecpps/Execution/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/lib/Shared/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/lib/Diagnostics/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/include/ecpps/Shared/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/include/ecpps/Diagnostics/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/lib/TypeSystem/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/include/ecpps/TypeSystem/      @ECPPS/compiler @ECPPS/backend @ECPPS/frontend
+/compiler/ecpps/lib/Parsing/      @ECPPS/compiler @ECPPS/frontend
+/compiler/ecpps/include/ecpps/Parsing/      @ECPPS/compiler @ECPPS/frontend
 
 # Library
 /stdlib/*            @ECPPS/library

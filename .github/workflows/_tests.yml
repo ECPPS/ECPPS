@@ -20,12 +20,17 @@ jobs:
       - name: Setup MSVC Developer Environment
         uses: ./.github/actions/setup-msvc
 
-      - name: Configure with BUILD_TESTING=ON
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
+      - name: Configure with ECPPS_BUILD_TESTING=ON
         shell: pwsh
         run: |
           cmake --preset Win64-MSVC `
-            -DBUILD_TESTING=ON `
-            -DENABLE_CCACHE=OFF
+            -DECPPS_BUILD_TESTING=ON `
+            -DECPPS_ENABLE_CCACHE=OFF
 
       - name: Build tests
         shell: pwsh
@@ -72,8 +77,13 @@ jobs:
           echo "$llvm_bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=/usr/lib/llvm-${llvm_major}/lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Configure coverage build
-        run: cmake --preset Linux-Clang-Coverage -DENABLE_CCACHE=OFF
+        run: cmake --preset Linux-Clang-Coverage -DECPPS_ENABLE_CCACHE=OFF
 
       - name: Build unit tests
         run: cmake --build --preset Linux-Clang-Coverage-Debug --parallel

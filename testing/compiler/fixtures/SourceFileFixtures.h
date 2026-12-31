@@ -1,6 +1,6 @@
 #pragma once
 
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <string_view>
 
 /// Pre-defined source code snippets for testing

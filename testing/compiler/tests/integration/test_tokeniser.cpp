@@ -1,7 +1,6 @@
 // NOLINTBEGIN(bugprone-chained-comparison)
-#define CATCH_CONFIG_MAIN
 #include <Parsing/Tokeniser.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <ranges>
 #include <string>

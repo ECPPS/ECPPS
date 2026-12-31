@@ -1,8 +1,8 @@
-#define CATCH_CONFIG_MAIN
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
 #include <Parsing/Preprocessor.h>
-#include <Shared/Error.h>
 
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -493,4 +493,14 @@ TEST_CASE("Diagnostics read source locations from included files", "[unit][diagn
      CHECK((output.contains("1| utility header source")));
      CHECK((output.contains(mainSource.Path().string() + ":1:1 note: required from main")));
      CHECK((output.contains("1| main source")));
+}
+
+TEST_CASE("Traced exceptions preserve the original stack and cause")
+{
+     const ecpps::TracedException original{std::runtime_error{"original failure"}};
+     const auto copy = original; // NOLINT(performance-unnecessary-copy-initialization)
+     REQUIRE_FALSE(original.Trace().empty());
+     REQUIRE(copy.Trace().size() == original.Trace().size());
+     REQUIRE(copy.Trace().front().instruction == original.Trace().front().instruction);
+     REQUIRE_THROWS_AS(std::rethrow_exception(copy.Inner()), std::runtime_error);
 }

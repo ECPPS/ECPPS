@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/Context.h>
 #include <Execution/IR.h>
 #include <Execution/Operations.h>
@@ -7,7 +8,6 @@
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <Shared/BumpAllocator.h>
-#include <Shared/Diagnostics.h>
 #include <algorithm>
 #include <concepts>
 #include <string>

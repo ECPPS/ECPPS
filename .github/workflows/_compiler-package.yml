@@ -67,13 +67,18 @@ jobs:
 
           echo $llvmBin >> $env:GITHUB_PATH
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Configure Release build
         shell: pwsh
         run: |
           cmake --preset Win64-Clang `
-            -DBUILD_TESTING=OFF `
-            -DENABLE_CCACHE=OFF `
-            -DENABLE_LTO=ON
+            -DECPPS_BUILD_TESTING=OFF `
+            -DECPPS_ENABLE_CCACHE=OFF `
+            -DECPPS_ENABLE_LTO=ON
 
       - name: Build compiler
         shell: pwsh
@@ -94,7 +99,7 @@ jobs:
           if (-not (Test-Path $executable)) {
             throw "CMake install did not produce bin\ecpps.exe"
           }
-          if (-not (Test-Path (Join-Path $stage "include\cstdio"))) {
+          if (-not (Test-Path (Join-Path $stage "lib\ecpps\include\cstdio"))) {
             throw "CMake install did not produce stdlib include headers"
           }
 
@@ -112,7 +117,7 @@ jobs:
           Commit: $env:SOURCE_SHA
           Built (UTC): $builtAt
           Compiler: $clangVersion
-          Contents: LICENSE.MD, bin\ecpps.exe, include\
+          Contents: LICENSE.MD, bin\ecpps.exe, lib\ecpps\include\
           Runtime dependencies: runtime-dependencies.txt
           "@
           $readme | Set-Content -Path (Join-Path $stage "README.txt") -Encoding utf8
@@ -145,7 +150,7 @@ jobs:
           if (-not (Test-Path (Join-Path $smoke "LICENSE.MD"))) {
             throw "The extracted compiler package is missing LICENSE.MD."
           }
-          if (-not (Test-Path (Join-Path $smoke "include\cstdio"))) {
+          if (-not (Test-Path (Join-Path $smoke "lib\ecpps\include\cstdio"))) {
             throw "The extracted compiler package is missing stdlib headers."
           }
           & (Join-Path $smoke "bin\ecpps.exe") /version
@@ -211,6 +216,11 @@ jobs:
           echo "$llvm_bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$llvm_bin/../lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Verify C++ runtime
         shell: bash
         run: |
@@ -239,9 +249,9 @@ jobs:
         shell: bash
         run: |
           cmake --preset Linux-Clang \
-            -DBUILD_TESTING=OFF \
-            -DENABLE_CCACHE=OFF \
-            -DENABLE_LTO=ON
+            -DECPPS_BUILD_TESTING=OFF \
+            -DECPPS_ENABLE_CCACHE=OFF \
+            -DECPPS_ENABLE_LTO=ON
 
       - name: Build compiler
         shell: bash
@@ -261,7 +271,7 @@ jobs:
 
           executable="$stage/bin/ecpps"
           test -x "$executable"
-          test -f "$stage/include/cstdio"
+          test -f "$stage/lib/ecpps/include/cstdio"
           ldd "$executable" | tee "$stage/runtime-dependencies.txt"
           if grep -q "not found" "$stage/runtime-dependencies.txt"; then
             echo "The installed compiler has unresolved runtime dependencies." >&2
@@ -305,7 +315,7 @@ jobs:
           Runner image: {manifest["runner_image"]}
           Compiler: {manifest["compiler"]}
           glibc: {manifest["glibc"]}
-          Contents: LICENSE.MD, bin/ecpps, include/
+          Contents: LICENSE.MD, bin/ecpps, lib/ecpps/include/
           Runtime dependencies: runtime-dependencies.txt
           """,
               encoding="utf-8",
@@ -327,7 +337,7 @@ jobs:
           mkdir -p "$smoke"
           unzip -q "$ARCHIVE" -d "$smoke"
           test -f "$smoke/LICENSE.MD"
-          test -f "$smoke/include/cstdio"
+          test -f "$smoke/lib/ecpps/include/cstdio"
           "$smoke/bin/ecpps" /version
 
       - name: Upload Linux compiler package

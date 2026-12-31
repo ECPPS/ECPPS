@@ -1,10 +1,10 @@
 #pragma once
 
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/NodeBase.h>
 #include <Parsing/AST.h>
 #include <Shared/BumpAllocator.h>
-#include <Shared/Diagnostics.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <filesystem>
 #include <fstream>
 #include <memory>

@@ -1,11 +1,10 @@
-#define CATCH_CONFIG_MAIN
-#include <catch_amalgamated.hpp>
+#include <Execution/NodeBase.h>
+#include <Shared/RangeCompat.h>
+#include <catch2/catch_all.hpp>
 #include <memory>
 #include <ranges>
 #include <utility>
 #include <vector>
-#include "Execution/NodeBase.h"
-#include "Shared/RangeCompat.h"
 
 TEST_CASE("AppendRange appends lvalue and temporary ranges")
 {

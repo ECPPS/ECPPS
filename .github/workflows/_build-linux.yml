@@ -13,7 +13,7 @@ on:
         type: boolean
         default: true
       enable-lto:
-        description: "Enable Link-Time Optimization in Release builds"
+        description: "Enable Link-Time Optimisation in Release builds"
         required: false
         type: boolean
         default: true
@@ -93,6 +93,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
 
       - name: Install system dependencies
         run: |
@@ -187,24 +192,21 @@ jobs:
             echo "[WARN] ccache not found - proceeding without cache"
           fi
 
-      - name: Cache FetchContent dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: out/build/${{ matrix.preset_configure }}/_deps
-          key: fetchcontent-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('cmake/meta-targets/mimalloc.cmake', 'cmake/meta-targets/catch2.cmake') }}
-
       - name: Configure
         run: |
           cmake --preset "${{ matrix.preset_configure }}" \
-            -DBUILD_TESTING=OFF \
-            -DENABLE_CCACHE=${{ inputs.enable-ccache && 'ON' || 'OFF' }} \
-            -DENABLE_LTO=${{ inputs.enable-lto && 'ON' || 'OFF' }}
+            -DECPPS_BUILD_TESTING=OFF \
+            -DECPPS_ENABLE_CCACHE=${{ inputs.enable-ccache && 'ON' || 'OFF' }} \
+            -DECPPS_ENABLE_LTO=${{ inputs.enable-lto && 'ON' || 'OFF' }}
 
       - name: Build
         run: |
           cmake --build \
             --preset "${{ matrix.preset_build }}" \
             --parallel
+
+      - name: Install build
+        run: cmake --install "out/build/${{ matrix.preset_configure }}" --config "${{ matrix.build_type }}"
 
       - name: Print ccache statistics
         if: inputs.enable-ccache

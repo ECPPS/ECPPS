@@ -1,12 +1,11 @@
-#include "TypeSystem/ClassInfo.h"
-#define CATCH_CONFIG_MAIN
+#include <Backends/x86_64/Platforms/Linux/Linux.h>
 #include <CodeGeneration/PseudoAssembly.h>
 #include <IRTestHelpers.h>
-#include <Machine/Encoders/Backends/x86_64/Platforms/Linux/Linux.h>
 #include <Machine/Mangling.h>
 #include <Parsing/ASTs/Type.h>
 #include <TypeSystem/ArithmeticTypes.h>
-#include <catch_amalgamated.hpp>
+#include <TypeSystem/ClassInfo.h>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <array>
 #include <cstdint>
