@@ -7,3 +7,7 @@ ecppsComponent(Machine
 )
 ecppsHeaders(ecppsMachine Machine TypeSystem Execution Parsing Shared Diagnostics CodeGeneration)
 target_link_libraries(ecppsMachine PUBLIC ECPPS::Shared ECPPS::Diagnostics)
+
+if(NOT BUILD_SHARED_LIBS)
+    target_link_libraries(ecppsMachine PRIVATE ECPPS::TypeSystem)
+endif()
