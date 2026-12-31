@@ -203,6 +203,11 @@ jobs:
         if: matrix.needs_msvc_env
         uses: ./.github/actions/setup-msvc
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Set ccache directory
         if: inputs.enable-ccache && matrix.compiler == 'GCC'
         shell: pwsh

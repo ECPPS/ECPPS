@@ -23,6 +23,11 @@ jobs:
       - name: Setup MSVC Developer Environment
         uses: ./.github/actions/setup-msvc
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Configure (ASan)
         shell: pwsh
         run: |
@@ -86,6 +91,11 @@ jobs:
           echo "/usr/lib/llvm-${llvm_major}/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=/usr/lib/llvm-${llvm_major}/lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
 
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
+
       - name: Verify GCC 14 toolchain
         run: |
           version="$(g++-14 -dumpfullversion -dumpversion)"
@@ -144,6 +154,11 @@ jobs:
           fi
           echo "CC=gcc-14" >> $GITHUB_ENV
           echo "CXX=g++-14" >> $GITHUB_ENV
+
+      - name: Setup CMake 4.5+
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944 # v4.5.2
+        with:
+          cmakeVersion: ">=4.5.0"
 
       - name: Restore ccache
         if: inputs.enable-ccache
