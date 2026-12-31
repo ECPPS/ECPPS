@@ -13,6 +13,10 @@
 #include <utility>
 #include <version>
 
+#ifndef ECPPS_EXECUTION_DATA
+#define ECPPS_EXECUTION_DATA
+#endif
+
 namespace ecpps::ir
 {
      enum struct NodeKind : std::uint_fast8_t
@@ -344,7 +348,7 @@ namespace ecpps::ir
           std::size_t _alignmentRequirement;
           std::size_t _storageSize;
 
-          static bool _usageIsDecrement;
+          static ECPPS_EXECUTION_DATA bool _usageIsDecrement;
      };
      using SSAPointer = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>;
 } // namespace ecpps::ir
