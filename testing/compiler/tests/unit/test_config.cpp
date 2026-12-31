@@ -1,6 +1,8 @@
 #include <Shared/Config.h>
+#include <Machine/Encoders/InstructionEncoder.h>
+#include <Diagnostics/Diagnostics.h>
 
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 
 #include <initializer_list>
 #include <string>
@@ -42,4 +44,28 @@ TEST_CASE("Compiler config selects IR optimisation passes", "[unit][config]")
 
      const auto individual = MakeConfig({"ecpps", "/O:dce", "source.cpp"});
      CHECK((individual.optimisations.IsEnabled(ecpps::Optimisation::DeadCodeElimination)));
+}
+
+TEST_CASE("Backend registry creates only requested target combinations", "[unit][targets]")
+{
+     using ecpps::abi::BackendRegistry;
+     ecpps::abi::encoding::CompilationContext context{};
+     context.isa = ecpps::abi::ISA::x86_64;
+     context.platform = ecpps::abi::encoding::Platform::Linux;
+     context.sdk = ecpps::abi::encoding::SDK::LinuxKernel7x;
+
+     REQUIRE_THROWS_AS(BackendRegistry::Get(context.MakeId()), std::out_of_range);
+     auto& target = BackendRegistry::Get(context);
+     REQUIRE(target.encoder);
+     REQUIRE(target.platform);
+     REQUIRE(target.sdk);
+     REQUIRE(target.registerMap);
+     CHECK(&BackendRegistry::Get(context) == &target);
+     CHECK(&BackendRegistry::Get(context.MakeId()) == &target);
+
+     context.cpu = ecpps::abi::encoding::MicroArch::Skylake;
+     CHECK_THROWS_AS(BackendRegistry::Get(context.MakeId()), std::out_of_range);
+     CHECK(&BackendRegistry::Get(context) != &target);
+     context.isa = ecpps::abi::ISA::ARM64;
+     CHECK_THROWS_AS(BackendRegistry::Get(context), ecpps::TracedException);
 }

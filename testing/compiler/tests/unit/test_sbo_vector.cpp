@@ -1,4 +1,4 @@
-#include <SBOVector.h>
+#include <ecpps/utilitieslib/SBOVector.h>
 #include <cassert>
 
 int main()

@@ -1,9 +1,12 @@
 add_library(platformlib)
+add_library(ECPPS::Platform ALIAS platformlib)
 
-target_sources(platformlib PUBLIC src/identify.cpp src/platformlib.cpp)
+target_sources(platformlib PRIVATE src/identify.cpp src/platformlib.cpp)
 
-target_include_directories(platformlib PUBLIC include)
-target_link_libraries(platformlib PRIVATE utilitieslib)
+target_include_directories(platformlib PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(platformlib PRIVATE ECPPS::Utilities)
 
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("

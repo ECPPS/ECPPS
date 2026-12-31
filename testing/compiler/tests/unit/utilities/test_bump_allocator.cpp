@@ -1,8 +1,7 @@
-#define CATCH_CONFIG_MAIN
 #include <BumpAllocatorFixture.h>
 #include <Shared/BumpAllocator.h>
 #include <TestHelpers.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <vector>

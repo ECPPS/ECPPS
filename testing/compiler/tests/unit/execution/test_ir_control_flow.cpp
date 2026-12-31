@@ -1,8 +1,7 @@
-#define CATCH_CONFIG_MAIN
 #include <IRTestHelpers.h>
 #include <Optimiser/passes/deadCode.h>
 #include <Optimiser/passes/inline.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 
 using namespace irTestHelpers;

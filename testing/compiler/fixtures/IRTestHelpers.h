@@ -7,7 +7,7 @@
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <Shared/BumpAllocator.h>
-#include <Shared/Diagnostics.h>
+#include <Diagnostics/Diagnostics.h>
 #include <algorithm>
 #include <concepts>
 #include <string>

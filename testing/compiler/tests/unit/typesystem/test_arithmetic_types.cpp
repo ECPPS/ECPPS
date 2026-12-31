@@ -2,9 +2,8 @@
 #include <TestHelpers.h>
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/CompoundTypes.h>
-#include "Machine/ABI.h"
-#define CATCH_CONFIG_MAIN
-#include <catch_amalgamated.hpp>
+#include <Machine/ABI.h>
+#include <catch2/catch_all.hpp>
 
 using namespace testHelpers;
 using ecpps::typeSystem::Qualifiers;

@@ -1,14 +1,13 @@
-#define CATCH_CONFIG_MAIN
 #include <Execution/IR.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTContext.h>
 #include <Parsing/Preprocessor.h>
 #include <Parsing/Tokeniser.h>
 #include <Shared/BumpAllocator.h>
-#include <Shared/Diagnostics.h>
+#include <Diagnostics/Diagnostics.h>
 #include <SourceFileFixtures.h>
 #include <TestHelpers.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 
 using namespace testHelpers;
 using namespace ecpps;

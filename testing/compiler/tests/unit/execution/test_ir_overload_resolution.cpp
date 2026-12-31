@@ -1,11 +1,10 @@
-#define CATCH_CONFIG_MAIN
 #include <Execution/OverloadDiagnostics.h>
 #include <IRTestHelpers.h>
 #include <Machine/Encoders/API/Target.h>
-#include <Machine/Encoders/Backends/x86_64/Core/encoder.h>
+#include <Backends/x86_64/Core/encoder.h>
 #include <Parsing/Preprocessor.h>
 #include <TypeSystem/UnresolvedType.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -15,7 +14,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <Execution/IR.Internal.h>
+#include <IR.Internal.h>
 
 using namespace irTestHelpers;
 

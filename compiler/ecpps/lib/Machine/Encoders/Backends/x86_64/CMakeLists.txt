@@ -1,0 +1,47 @@
+ecppsComponent(Encoder::x86_64
+    Core/Instructions/Arithmetic/Add.cpp
+    Core/Instructions/Arithmetic/ArithmeticNegation.cpp
+    Core/Instructions/Arithmetic/BinaryAnd.cpp
+    Core/Instructions/Arithmetic/BinaryComplement.cpp
+    Core/Instructions/Arithmetic/BinaryOr.cpp
+    Core/Instructions/Arithmetic/BinaryXor.cpp
+    Core/Instructions/Arithmetic/Divide.cpp
+    Core/Instructions/Arithmetic/Multiply.cpp
+    Core/Instructions/Arithmetic/Shifts.cpp
+    Core/Instructions/Arithmetic/Sub.cpp
+    Core/Instructions/Common/CommonOperations.cpp
+    Core/Instructions/Common/MemoryOperations.cpp
+    Core/Instructions/ControlFlow/Call.cpp
+    Core/Instructions/ControlFlow/CallPlus.cpp
+    Core/Instructions/ControlFlow/Jcc.cpp
+    Core/Instructions/ControlFlow/Jump.cpp
+    Core/Instructions/ControlFlow/Label.cpp
+    Core/Instructions/ControlFlow/Return.cpp
+    Core/Instructions/Fundamental/AddressOf.cpp
+    Core/Instructions/Fundamental/Copy.cpp
+    Core/Instructions/Fundamental/CopyInteger.cpp
+    Core/Instructions/Fundamental/CopyParameter.cpp
+    Core/Instructions/Fundamental/Indirect.cpp
+    Core/Instructions/Fundamental/LoadFunctionAddress.cpp
+    Core/Instructions/Fundamental/LoadStringAddress.cpp
+    Core/Instructions/Fundamental/PassArgument.cpp
+    Core/Instructions/Fundamental/SignExtend.cpp
+    Core/Instructions/Fundamental/Zero.cpp
+    Core/Instructions/Fundamental/ZeroExtend.cpp
+    Core/encoder.cpp
+    Target.cpp
+)
+ecppsHeaders(ecppsEncoderx86_64 Machine Execution CodeGeneration TypeSystem Parsing Shared Diagnostics)
+target_link_libraries(ecppsEncoderx86_64 PUBLIC ECPPS::Execution)
+ecppsPrivateHeaders(ecppsEncoderx86_64 "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    Backends/Shared/Linux.h
+    Backends/Shared/Windows.h
+    Backends/x86_64/Core/encoder.h
+    Backends/x86_64/Core/Instructions/Common/CommonOperations.h
+    Backends/x86_64/Core/Instructions/Common/MemoryOperations.h
+    Backends/x86_64/Platforms/Linux/Linux.h
+    Backends/x86_64/Platforms/Linux/SDK/7/SDK7.0.14.h
+    Backends/x86_64/Platforms/Linux/SDK/7/SDK7x.h
+    Backends/x86_64/Platforms/Windows/SDK/10/SDK10.h
+    Backends/x86_64/Platforms/Windows/Windows.h
+)

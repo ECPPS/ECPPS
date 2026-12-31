@@ -1,9 +1,8 @@
-#define CATCH_CONFIG_MAIN
 #include <Parsing/Preprocessor.h>
-#include <Shared/Diagnostics.h>
-#include <Shared/Error.h>
+#include <Diagnostics/Diagnostics.h>
+#include <Diagnostics/Error.h>
 
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 
 #include <atomic>
 #include <chrono>

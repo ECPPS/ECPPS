@@ -1,7 +1,7 @@
 // NOLINTBEGIN
 
 #include <Linker/ELFObjectLinker.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <string>

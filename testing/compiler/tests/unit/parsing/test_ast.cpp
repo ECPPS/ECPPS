@@ -1,11 +1,10 @@
 // NOLINTBEGIN
-#include "Parsing/Tokeniser.h"
-#define CATCH_CONFIG_MAIN
+#include <Parsing/Tokeniser.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTs/General.h>
 #include <Parsing/ASTs/Type.h>
 #include <Parsing/Preprocessor.h>
-#include <catch_amalgamated.hpp>
+#include <catch2/catch_all.hpp>
 #include <algorithm>
 
 namespace

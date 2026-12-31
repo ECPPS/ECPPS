@@ -1,4 +1,4 @@
-#include <platformlib/Console.h>
+#include <ecpps/platformlib/Console.h>
 
 #ifdef _WIN32
 #include <io.h>
@@ -27,6 +27,15 @@ namespace ecpps::platformlib
           DWORD mode{};
           return ::GetConsoleMode(::GetStdHandle(STD_ERROR_HANDLE), &mode) &&
                  (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+#else
+          return ::isatty(STDERR_FILENO) == 1;
+#endif
+     }
+
+     bool StandardErrorSupportsUnicode(void) noexcept
+     {
+#ifdef _WIN32
+          return ::GetConsoleOutputCP() == CP_UTF8;
 #else
           return ::isatty(STDERR_FILENO) == 1;
 #endif
