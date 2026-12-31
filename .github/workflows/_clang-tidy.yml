@@ -64,22 +64,20 @@ jobs:
       - name: Setup MSVC Developer Environment
         uses: ./.github/actions/setup-msvc
 
-      - name: Restore checksum verified Catch2 sources
+      - name: Cache Catch2 FetchContent sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            out/build/Win64-Clang/_deps/catch2/catch_amalgamated.cpp
-            out/build/Win64-Clang/_deps/catch2/catch_amalgamated.hpp
-          key: clang-tidy-catch2-${{ hashFiles('cmake/meta-targets/catch2.cmake') }}
+          path: out/build/Win64-Clang/_deps/catch2-src
+          key: fetchcontent-catch2-${{ hashFiles('testing/compiler/CMakeLists.txt') }}
 
       - name: Configure compilation database
         shell: pwsh
         run: |
           cmake --preset Win64-Clang `
-            -DBUILD_TESTING=ON `
+            -DECPPS_BUILD_TESTING=ON `
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
             -DCMAKE_CONFIGURATION_TYPES=Release `
-            -DENABLE_CCACHE=OFF
+            -DECPPS_ENABLE_CCACHE=OFF
 
       - name: Run clang-tidy
         env:

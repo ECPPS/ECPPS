@@ -5,8 +5,27 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(ECPPS_BUILD_TESTING "Build the testing suite" OFF) #FIXME, updated name
-option(ECPPS_USE_MIMALLOC "Use mimalloc allocator" ON) #FIXME, updated name
+option(ECPPS_BUILD_TESTING "Build the testing suite" OFF)
+option(ECPPS_USE_MIMALLOC "Use mimalloc allocator" ON)
+option(ECPPS_ENABLE_CCACHE "Use ccache when available" ON)
+option(ECPPS_ENABLE_LTO "Enable link-time optimisation in Release builds" OFF)
+option(ECPPS_ENABLE_COVERAGE "Enable source-based coverage instrumentation" OFF)
+
+if(ECPPS_ENABLE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(CCACHE_PROGRAM ccache)
+    if(CCACHE_PROGRAM)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    endif()
+endif()
+
+if(ECPPS_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT ipoSupported OUTPUT ipoError)
+    if(NOT ipoSupported)
+        message(FATAL_ERROR "LTO is not supported by this toolchain: ${ipoError}")
+    endif()
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+endif()
 
 add_subdirectory(compiler)
 add_subdirectory(stdlib)

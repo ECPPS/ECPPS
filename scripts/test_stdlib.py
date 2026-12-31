@@ -26,7 +26,7 @@ def main() -> int:
     args = parser.parse_args()
 
     preset = "Win64-MSVC" if os.name == "nt" else "Linux-Clang"
-    subprocess.run(["cmake", "--preset", preset, "-DBUILD_TESTING=ON"], cwd=ROOT, check=True)
+    subprocess.run(["cmake", "--preset", preset, "-DECPPS_BUILD_TESTING=ON"], cwd=ROOT, check=True)
     manifest = ROOT / "out" / "build" / preset / "testing" / "stdlib" / "tests.txt"
     tests: list[tuple[str, Path]] = []
     for line in manifest.read_text(encoding="utf-8").splitlines():

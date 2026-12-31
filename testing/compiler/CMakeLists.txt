@@ -14,11 +14,15 @@ function(addCompilerTest target source label)
     target_precompile_headers(${target} PRIVATE "${compilerRoot}/Shared/pch.h")
     add_test(NAME ${target} COMMAND ${target})
     set_tests_properties(${target} PROPERTIES LABELS ${label})
-    if(ENABLE_COVERAGE)
+    if(ECPPS_ENABLE_COVERAGE)
         set_tests_properties(${target} PROPERTIES
             ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
     endif()
 endfunction()
+
+if(ECPPS_ENABLE_COVERAGE)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/profiles")
+endif()
 
 addCompilerTest(test_bump_allocator                tests/unit/utilities/test_bump_allocator.cpp    unit)
 addCompilerTest(test_include_directory             tests/unit/test_include_directory.cpp            unit)
