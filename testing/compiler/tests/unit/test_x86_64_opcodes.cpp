@@ -1,24 +1,25 @@
 #include "CodeGeneration/AbstractNodes.h"
 #define CATCH_CONFIG_MAIN
 #include <CodeGeneration/Emitters/x86_64/Opcodes.h>
+#include <CodeGeneration/Nodes.h>
 #include <Execution/Context.h>
 #include <Machine/Encoders/API/Aggregate.h>
 #include <Machine/Encoders/API/Target.h>
 #include <Machine/Encoders/Backends/x86_64/Core/encoder.h>
 #include <Machine/Encoders/Backends/x86_64/Platforms/Linux/Linux.h>
 #include <Machine/Encoders/Backends/x86_64/Platforms/Windows/Windows.h>
+#include <Optimiser/TargetPipeline.h>
 #include <Optimiser/passes/deadCode.h>
 #include <TestHelpers.h>
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassType.h>
 #include <catch_amalgamated.hpp>
 #include <algorithm>
+#include <concepts>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
-
-using namespace testHelpers;
 
 static bool AreEqual(const std::vector<std::byte>& a, const std::vector<std::byte>& b) noexcept
 {
@@ -26,10 +27,74 @@ static bool AreEqual(const std::vector<std::byte>& a, const std::vector<std::byt
      return std::memcmp(a.data(), b.data(), a.size()) == 0;
 }
 
-namespace x8664 = ecpps::codegen::x86_64;
+template <typename PlatformType>
+     requires std::derived_from<PlatformType, ecpps::abi::api::PlatformBase>
+static void VerifyReturnABI(const std::vector<ecpps::ir::abstract::VirtualInstruction>& returnedChain,
+                            std::unique_ptr<PlatformType> platform)
+{
+     ecpps::abi::api::Target target{};
+     target.platform = std::move(platform);
+     target.EnsureVRM();
+     target.registerMap->Describe(ecpps::ir::abstract::VirtualRegister{0}, 32,
+                                  ecpps::ir::abstract::AllocationClass::Temporary);
+     ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder encoder{target};
+     auto encoded = encoder.Encode(returnedChain);
+     encoder.Finalise(encoded);
+
+     const auto returnRegister =
+          static_cast<ecpps::abi::encoders::x8664::RegisterIndex>(target.platform->IntegerReturnRegisterIndex());
+     const bool materialisesReturnValue = std::ranges::any_of(
+          encoded,
+          [returnRegister](const ecpps::ir::abstract::Instruction& instruction)
+          {
+               if (instruction.opcode != ecpps::abi::encoders::x8664::X8664InstructionName::Mov) return false;
+               const auto* move = std::launder(reinterpret_cast<const ecpps::abi::encoders::x8664::MovInstruction*>(
+                    instruction.description.data()));
+               const auto* destination = std::get_if<ecpps::abi::encoders::x8664::RegisterOperand>(&move->destination);
+               const auto* immediate = std::get_if<ecpps::abi::encoders::x8664::IntegerOperand>(&move->source);
+               return destination != nullptr && immediate != nullptr && destination->index == returnRegister &&
+                      immediate->value == 42;
+          });
+     CHECK(materialisesReturnValue);
+     CHECK(std::ranges::any_of(encoded,
+                               [](const ecpps::ir::abstract::Instruction& instruction)
+                               {
+                                    return instruction.opcode == ecpps::abi::encoders::x8664::X8664InstructionName::Ret;
+                               }));
+}
+
+[[nodiscard]] static ecpps::ir::abstract::VirtualInstruction StoreInteger(
+     const ecpps::ir::MemoryAccess& access, const ecpps::ir::abstract::VirtualRegister storage, const std::size_t value)
+{
+     return {
+          .type = ecpps::ir::abstract::VirtualInstructionType::CopyInteger,
+          .operands = {storage, ecpps::ir::abstract::VirtualRegister{value}},
+          .memoryEffect = ecpps::ir::abstract::MemoryEffect{.access = access, .isWrite = true},
+     };
+}
+
+[[nodiscard]] static ecpps::ir::abstract::VirtualInstruction LoadInteger(
+     const ecpps::ir::MemoryAccess& access, const ecpps::ir::abstract::VirtualRegister loaded,
+     const ecpps::ir::abstract::VirtualRegister storage)
+{
+     return {
+          .type = ecpps::ir::abstract::VirtualInstructionType::Copy,
+          .operands = {loaded, storage},
+          .memoryEffect =
+               ecpps::ir::abstract::MemoryEffect{
+                    .access = access,
+               },
+     };
+}
+
+[[nodiscard]] static bool WritesMemory(const ecpps::ir::abstract::Instruction& instruction)
+{
+     return instruction.memoryEffect && instruction.memoryEffect->isWrite;
+}
 
 TEST_CASE("x86-64 encoder exposes platform and ABI predefined macros", "[codegen][x86_64][abi]")
 {
+     using namespace testHelpers;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::WindowsPlatform;
      using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
@@ -55,9 +120,10 @@ TEST_CASE("x86-64 encoder exposes platform and ABI predefined macros", "[codegen
 
 TEST_CASE("x86-64 Opcodes - Signed multiplication", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("imul r32, [mem]")
      {
-          auto result = x8664::GenerateSignedMulMemToReg32(0, 0, 0);
+          auto result = ecpps::codegen::x86_64::GenerateSignedMulMemToReg32(0, 0, 0);
           std::vector<std::byte> expected{0x0f_b, 0xaf_b, 0x00_b};
 
           REQUIRE(AreEqual(result, expected));
@@ -67,6 +133,7 @@ TEST_CASE("x86-64 Opcodes - Signed multiplication", "[codegen][x86_64][opcodes]"
 
 TEST_CASE("x86-64 passes and returns a small integer aggregate in registers", "[codegen][x86_64][abi]")
 {
+     using namespace testHelpers;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
      using ecpps::ir::abstract::AllocationClass;
@@ -149,14 +216,14 @@ TEST_CASE("x86-64 passes and returns a small integer aggregate in registers", "[
 
      const bool storesIncomingIntegerArgument =
           std::ranges::any_of(encoded,
-                              [&encoder](const auto& instruction)
+                              [&encoder](const ecpps::ir::abstract::Instruction& instruction)
                               {
                                    const auto text = encoder.Stringify(instruction);
                                    return text.starts_with("MOV.64 [rbp - ") && text.ends_with(", rdi");
                               });
      const bool loadsAggregateReturnValue =
           std::ranges::any_of(encoded,
-                              [&encoder](const auto& instruction)
+                              [&encoder](const ecpps::ir::abstract::Instruction& instruction)
                               {
                                    return encoder.Stringify(instruction).starts_with("MOV.64 rax, [");
                               });
@@ -168,6 +235,7 @@ TEST_CASE("x86-64 passes and returns a small integer aggregate in registers", "[
 
 TEST_CASE("Generic virtual register cleanup preserves ABI return values", "[codegen][x86_64][abi][optimiser]")
 {
+     using namespace testHelpers;
      using ecpps::abi::api::Target;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::WindowsPlatform;
@@ -235,54 +303,20 @@ TEST_CASE("Generic virtual register cleanup preserves ABI return values", "[code
      REQUIRE((returnedChain[1].operands.size() == 1));
      CHECK((returnedChain[1].operands[0] == value));
 
-     const auto verifyReturnABI = [&returnedChain](auto platform)
-     {
-          Target target{};
-          target.platform = std::move(platform);
-          target.EnsureVRM();
-          target.registerMap->Describe(VirtualRegister{0}, 32, AllocationClass::Temporary);
-          X8664VirtualInstructionEncoder encoder{target};
-          auto encoded = encoder.Encode(returnedChain);
-          encoder.Finalise(encoded);
-
-          const auto returnRegister =
-               static_cast<ecpps::abi::encoders::x8664::RegisterIndex>(target.platform->IntegerReturnRegisterIndex());
-          const bool materialisesReturnValue = std::ranges::any_of(
-               encoded,
-               [returnRegister](const auto& instruction)
-               {
-                    if (instruction.opcode != ecpps::abi::encoders::x8664::X8664InstructionName::Mov) return false;
-                    const auto* move =
-                         std::launder(reinterpret_cast<const ecpps::abi::encoders::x8664::MovInstruction*>(
-                              instruction.description.data()));
-                    const auto* destination =
-                         std::get_if<ecpps::abi::encoders::x8664::RegisterOperand>(&move->destination);
-                    const auto* immediate = std::get_if<ecpps::abi::encoders::x8664::IntegerOperand>(&move->source);
-                    return destination != nullptr && immediate != nullptr && destination->index == returnRegister &&
-                           immediate->value == 42;
-               });
-          CHECK(materialisesReturnValue);
-          CHECK(std::ranges::any_of(encoded,
-                                    [](const auto& instruction)
-                                    {
-                                         return instruction.opcode ==
-                                                ecpps::abi::encoders::x8664::X8664InstructionName::Ret;
-                                    }));
-     };
-
      SECTION("System V")
      {
-          verifyReturnABI(std::make_unique<LinuxPlatform>(nullptr));
+          VerifyReturnABI(returnedChain, std::make_unique<LinuxPlatform>(nullptr));
      }
      SECTION("Windows")
      {
-          verifyReturnABI(std::make_unique<WindowsPlatform>(nullptr));
+          VerifyReturnABI(returnedChain, std::make_unique<WindowsPlatform>(nullptr));
      }
 }
 
 TEST_CASE("Virtual register DCE removes dead scalar stores and preserves volatile accesses",
           "[codegen][optimiser][dce]")
 {
+     using namespace testHelpers;
      using ecpps::ir::MemoryAccess;
      using ecpps::ir::abstract::AllocationClass;
      using ecpps::ir::abstract::VirtualInstruction;
@@ -351,8 +385,309 @@ TEST_CASE("Virtual register DCE removes dead scalar stores and preserves volatil
      CHECK((volatileAccesses[1].memoryEffect->access.isVolatile));
 }
 
+TEST_CASE("Virtual DSE follows CFG joins and loops", "[codegen][optimiser][dse]")
+{
+     using namespace testHelpers;
+     using ecpps::ir::MemoryAccess;
+     using ecpps::ir::abstract::AllocationClass;
+     using ecpps::ir::abstract::VirtualInstruction;
+     using ecpps::ir::abstract::VirtualInstructionType;
+     using ecpps::ir::abstract::VirtualRegister;
+
+     constexpr VirtualRegister storage{0};
+     constexpr VirtualRegister condition{1};
+     constexpr VirtualRegister loaded{2};
+     ecpps::ir::abstract::VirtualRegisterMap registers{};
+     registers.Describe(storage, 32, AllocationClass::Allocation);
+     registers.Describe(condition, 32, AllocationClass::Temporary);
+     registers.Describe(loaded, 32, AllocationClass::Temporary);
+
+     const MemoryAccess access{.alignment = 4};
+
+     std::vector<VirtualInstruction> bothBranchesOverwrite{
+          StoreInteger(access, storage, 1),
+          {
+               .type = VirtualInstructionType::CompareAndJump,
+               .operands =
+                    {
+                         condition,
+                         condition,
+                         condition,
+                         VirtualRegister{10},
+                    },
+          },
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{20}}},
+          StoreInteger(access, storage, 2),
+          {.type = VirtualInstructionType::UnconditionalJump, .operands = {VirtualRegister{30}}},
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{10}}},
+          StoreInteger(access, storage, 3),
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{30}}},
+          LoadInteger(access, loaded, storage),
+          {
+               .type = VirtualInstructionType::Return,
+               .operands =
+                    {
+                         loaded,
+                    },
+          },
+     };
+     ecpps::optimisations::OptimiseVirtualInstructions(bothBranchesOverwrite, registers, false, true);
+     CHECK(std::ranges::count_if(bothBranchesOverwrite,
+                                 [](const VirtualInstruction& instruction)
+                                 {
+                                      return instruction.memoryEffect.has_value() && instruction.memoryEffect->isWrite;
+                                 }) == 2);
+
+     std::vector<VirtualInstruction> oneBranchLeavesOldValue{
+          StoreInteger(access, storage, 1),
+          {
+               .type = VirtualInstructionType::CompareAndJump,
+               .operands =
+                    {
+                         condition,
+                         condition,
+                         condition,
+                         VirtualRegister{10},
+                    },
+          },
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{20}}},
+          {.type = VirtualInstructionType::UnconditionalJump, .operands = {VirtualRegister{30}}},
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{10}}},
+          StoreInteger(access, storage, 3),
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{30}}},
+          LoadInteger(access, loaded, storage),
+          {
+               .type = VirtualInstructionType::Return,
+               .operands =
+                    {
+                         loaded,
+                    },
+          },
+     };
+     ecpps::optimisations::OptimiseVirtualInstructions(oneBranchLeavesOldValue, registers, false, true);
+     CHECK(std::ranges::count_if(oneBranchLeavesOldValue,
+                                 [](const VirtualInstruction& instruction)
+                                 {
+                                      return instruction.memoryEffect.has_value() && instruction.memoryEffect->isWrite;
+                                 }) == 2);
+
+     std::vector<VirtualInstruction> loopOverwritesBeforeExit{
+          StoreInteger(access, storage, 1),
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{40}}},
+          StoreInteger(access, storage, 2),
+          {
+               .type = VirtualInstructionType::CompareAndJump,
+               .operands =
+                    {
+                         condition,
+                         condition,
+                         condition,
+                         VirtualRegister{50},
+                    },
+          },
+          {.type = VirtualInstructionType::UnconditionalJump, .operands = {VirtualRegister{40}}},
+          {.type = VirtualInstructionType::Label, .operands = {VirtualRegister{50}}},
+          LoadInteger(access, loaded, storage),
+          {
+               .type = VirtualInstructionType::Return,
+               .operands =
+                    {
+                         loaded,
+                    },
+          },
+     };
+     ecpps::optimisations::OptimiseVirtualInstructions(loopOverwritesBeforeExit, registers, false, true);
+     CHECK(std::ranges::count_if(loopOverwritesBeforeExit,
+                                 [](const VirtualInstruction& instruction)
+                                 {
+                                      return instruction.memoryEffect.has_value() && instruction.memoryEffect->isWrite;
+                                 }) == 1);
+
+     std::vector<VirtualInstruction> barrier{
+          StoreInteger(access, storage, 1),
+          {.type = VirtualInstructionType::Call, .operands = {{0}}},
+          StoreInteger(access, storage, 2),
+          LoadInteger(access, loaded, storage),
+          {
+               .type = VirtualInstructionType::Return,
+               .operands =
+                    {
+                         loaded,
+                    },
+          },
+     };
+     ecpps::optimisations::OptimiseVirtualInstructions(barrier, registers, false, true);
+     REQUIRE(barrier.size() == 5);
+     CHECK(barrier.front().operands.back().index == 1);
+
+     auto atomic = StoreInteger(access, storage, 1);
+     atomic.memoryEffect->access.atomicOrdering = ecpps::ir::MemoryOrdering::Relaxed;
+     std::vector<VirtualInstruction> ordered{
+          atomic,
+          StoreInteger(access, storage, 2),
+          LoadInteger(access, loaded, storage),
+          {.type = VirtualInstructionType::Return, .operands = {loaded}},
+     };
+     ecpps::optimisations::OptimiseVirtualInstructions(ordered, registers, false, true);
+     REQUIRE(ordered.size() == 4);
+     CHECK(ordered.front().memoryEffect->access.atomicOrdering.has_value());
+}
+
+TEST_CASE("x86-64 post-encoding pipeline removes an overwritten local store", "[codegen][x86_64][optimiser][dse]")
+{
+     using namespace testHelpers;
+     using ecpps::abi::api::Target;
+     using ecpps::abi::encoders::x8664::LinuxPlatform;
+     using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
+     using ecpps::ir::abstract::AllocationClass;
+     using ecpps::ir::abstract::VirtualInstruction;
+     using ecpps::ir::abstract::VirtualInstructionType;
+     using ecpps::ir::abstract::VirtualRegister;
+
+     constexpr VirtualRegister storage{0};
+     constexpr VirtualRegister loaded{1};
+     Target target{};
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+     target.EnsureVRM();
+     target.registerMap->Describe(storage, 32, AllocationClass::Allocation);
+     target.registerMap->SetStorageSize(storage, 4);
+     target.registerMap->SetAlignment(storage, 4);
+     target.registerMap->Describe(loaded, 32, AllocationClass::Temporary);
+     X8664VirtualInstructionEncoder encoder{target, ecpps::abi::encoders::x8664::EncodingSpillage::None};
+
+     const ecpps::ir::MemoryAccess access{.alignment = 4};
+     std::vector<VirtualInstruction> virtualInstructions{
+          {
+               .type = VirtualInstructionType::CopyInteger,
+               .operands = {storage, VirtualRegister{0x1000}},
+               .memoryEffect =
+                    ecpps::ir::abstract::MemoryEffect{
+                         .access = access,
+                         .isWrite = true,
+                    },
+          },
+          {
+               .type = VirtualInstructionType::CopyInteger,
+               .operands = {storage, VirtualRegister{0x2000}},
+               .memoryEffect =
+                    ecpps::ir::abstract::MemoryEffect{
+                         .access = access,
+                         .isWrite = true,
+                    },
+          },
+          {
+               .type = VirtualInstructionType::Copy,
+               .operands = {loaded, storage},
+               .memoryEffect =
+                    ecpps::ir::abstract::MemoryEffect{
+                         .access = access,
+                    },
+          },
+          {
+               .type = VirtualInstructionType::Return,
+               .operands =
+                    {
+                         loaded,
+                    },
+          },
+     };
+
+     SECTION("volatile writes remain observable")
+     {
+          virtualInstructions.front().memoryEffect->access.isVolatile = true;
+     }
+     SECTION("ordinary writes can be removed")
+     {
+     }
+     auto encoded = encoder.Encode(virtualInstructions);
+     encoder.Finalise(encoded);
+     ecpps::OptimisationFeatureSets features{};
+     REQUIRE(std::ranges::count_if(encoded, WritesMemory) == 2);
+     features.Enable(ecpps::Optimisation::DeadCodeElimination);
+     ecpps::optimisations::PostEncodingPassPipeline{encoder, features}.Execute(encoded);
+
+     CHECK(std::ranges::count_if(encoded, WritesMemory) ==
+           (virtualInstructions.front().memoryEffect->access.isVolatile ? 2 : 1));
+}
+
+TEST_CASE("Encoded control flow cleanup respects pass selection", "[codegen][optimiser]")
+{
+     using namespace testHelpers;
+     using namespace ecpps::abi::encoders::x8664;
+     using namespace ecpps::ir::abstract;
+     using enum VirtualInstructionType;
+     ecpps::abi::api::Target target{};
+     target.platform = std::make_unique<LinuxPlatform>(nullptr);
+     target.EnsureVRM();
+     X8664VirtualInstructionEncoder encoder{target};
+     auto instructions = encoder.Encode({
+          {.type = UnconditionalJump, .operands = {{1}}},
+          {.type = Unreachable},
+          {.type = Label, .operands = {{1}}},
+          {
+               .type = Return,
+          },
+     });
+     encoder.Finalise(instructions);
+     ecpps::OptimisationFeatureSets features{};
+     ecpps::optimisations::PostEncodingPassPipeline{encoder, features}.Execute(instructions);
+     REQUIRE(std::ranges::count(instructions, X8664InstructionName::UD2, &Instruction::opcode) == 1);
+     features.Enable(ecpps::Optimisation::DeadCodeElimination);
+     ecpps::optimisations::PostEncodingPassPipeline{encoder, features}.Execute(instructions);
+     CHECK(std::ranges::count(instructions, X8664InstructionName::UD2, &Instruction::opcode) == 0);
+     REQUIRE(std::ranges::count(instructions, X8664InstructionName::Jmp, &Instruction::opcode) == 1);
+     features.Enable(ecpps::Optimisation::OptimiseDeadJumps);
+     ecpps::optimisations::PostEncodingPassPipeline{encoder, features}.Execute(instructions);
+     CHECK(std::ranges::count(instructions, X8664InstructionName::Jmp, &Instruction::opcode) == 0);
+     CHECK(std::ranges::count(instructions, X8664InstructionName::Ret, &Instruction::opcode) == 1);
+}
+
+TEST_CASE("Routine pipeline budgets growth before register allocation", "[codegen][optimiser][inline]")
+{
+     using namespace testHelpers;
+     using namespace ecpps::abi::encoders::x8664;
+     using namespace ecpps::ir::abstract;
+     using enum VirtualInstructionType;
+     ecpps::ir::FunctionScope leaf{};
+     ecpps::ir::FunctionScope caller{};
+     std::vector<ecpps::codegen::Routine> routines(2);
+     routines[0].currentScope = &leaf;
+     routines[0].registerState.Describe(0uz, 32, AllocationClass::Temporary);
+     routines[0].virtualInstructions = {
+          {.type = CopyInteger, .operands = {{0}, {42}}},
+          {.type = Return, .operands = {{0}}},
+     };
+     routines[1].currentScope = &caller;
+     routines[1].copyOfUsageTable = {&leaf};
+     routines[1].registerState.Describe(0uz, 32, AllocationClass::Temporary);
+     routines[1].virtualInstructions = {
+          {.type = CallWithResult, .operands = {{0}, {0}}},
+          {.type = Return, .operands = {{0}}},
+     };
+     ecpps::abi::api::Target target{};
+     target.encoder = std::make_unique<X8664VirtualInstructionEncoder>(target);
+     ecpps::OptimisationFeatureSets features{};
+     features.Enable(ecpps::Optimisation::InlineRegularFunctions);
+     // Supply enough module headroom for a four-byte expansion.
+     routines[1].virtualInstructions.insert(routines[1].virtualInstructions.begin(),
+                                            {.type = Label, .operands = {{1}}});
+     routines[1].virtualInstructions.insert(routines[1].virtualInstructions.begin(),
+                                            {.type = CopyInteger, .operands = {{1}, {9}}});
+     routines[1].registerState.Describe(1uz, 32, AllocationClass::Temporary);
+     ecpps::optimisations::RunRoutineOptimisationPipeline(routines, target, features, 8);
+     CHECK(std::ranges::count(routines[1].virtualInstructions, CallWithResult, &VirtualInstruction::type) == 1);
+     features.inlinePolicy = ecpps::InlinePolicy::Size;
+     ecpps::optimisations::RunRoutineOptimisationPipeline(routines, target, features, std::nullopt);
+     CHECK(std::ranges::count(routines[1].virtualInstructions, CallWithResult, &VirtualInstruction::type) == 1);
+     features.inlinePolicy = ecpps::InlinePolicy::Speed;
+     ecpps::optimisations::RunRoutineOptimisationPipeline(routines, target, features, std::nullopt);
+     CHECK(std::ranges::count(routines[1].virtualInstructions, CallWithResult, &VirtualInstruction::type) == 0);
+     CHECK(routines[1].virtualInstructions.back().operands.front().index == 0);
+}
+
 TEST_CASE("x86-64 register allocation - immediate shifts stay immediate", "[codegen][x86_64][regalloc]")
 {
+     using namespace testHelpers;
      using ecpps::abi::api::Target;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::X8664InstructionName;
@@ -391,16 +726,17 @@ TEST_CASE("x86-64 register allocation - immediate shifts stay immediate", "[code
 
                const auto encoded = encoder.Encode(input);
                CHECK(std::ranges::none_of(encoded,
-                                          [](const auto& instruction)
+                                          [](const ecpps::ir::abstract::Instruction& instruction)
                                           {
                                                return instruction.opcode == X8664InstructionName::Xchg;
                                           }));
 
-               const auto shift = std::ranges::find_if(encoded,
-                                                       [expectedShiftOpcode](const auto& instruction)
-                                                       {
-                                                            return instruction.opcode == expectedShiftOpcode;
-                                                       });
+               const auto shift =
+                    std::ranges::find_if(encoded,
+                                         [expectedShiftOpcode](const ecpps::ir::abstract::Instruction& instruction)
+                                         {
+                                              return instruction.opcode == expectedShiftOpcode;
+                                         });
                REQUIRE((shift != encoded.end()));
                const auto& shiftInstruction = *std::launder(
                     reinterpret_cast<const ecpps::abi::encoders::x8664::ShiftInstruction*>(shift->description.data()));
@@ -414,6 +750,7 @@ TEST_CASE("x86-64 register allocation - immediate shifts stay immediate", "[code
 
 TEST_CASE("x86-64 indirect call materialises a function address", "[codegen][x86_64][function-pointer]")
 {
+     using namespace testHelpers;
      using ecpps::abi::api::Target;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::X8664InstructionName;
@@ -453,13 +790,13 @@ TEST_CASE("x86-64 indirect call materialises a function address", "[codegen][x86
 
      const auto encoded = encoder.Encode(input);
      const auto address = std::ranges::find_if(encoded,
-                                               [](const auto& instruction)
+                                               [](const ecpps::ir::abstract::Instruction& instruction)
                                                {
                                                     return instruction.opcode == X8664InstructionName::FunctionAddress;
                                                });
      REQUIRE(address != encoded.end());
      const auto call = std::ranges::find_if(encoded,
-                                            [](const auto& instruction)
+                                            [](const ecpps::ir::abstract::Instruction& instruction)
                                             {
                                                  return instruction.opcode == X8664InstructionName::Call;
                                             });
@@ -471,23 +808,27 @@ TEST_CASE("x86-64 indirect call materialises a function address", "[codegen][x86
 
 TEST_CASE("x86-64 Opcodes - MOV instructions", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("mov reg64, reg64")
      {
-          auto result = x8664::GenerateMovRegToReg64(x8664::Rax, x8664::Rbx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MOV RAX, RBX encoding");
      }
 
      SECTION("mov reg32, reg32")
      {
-          auto result = x8664::GenerateMovRegToReg32(x8664::Rcx, x8664::Rdx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg32(ecpps::codegen::x86_64::Rcx, ecpps::codegen::x86_64::Rdx);
           REQUIRE(!result.empty());
           INFO("MOV ECX, EDX encoding");
      }
 
      SECTION("mov reg64, imm")
      {
-          auto result = x8664::GenerateMovImmToReg64(x8664::Rax, 0x1234567890ABCDEFull);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovImmToReg64(ecpps::codegen::x86_64::Rax, 0x1234567890ABCDEFull);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 10)); // REX + opcode + 8-byte immediate
           INFO("MOV RAX, immediate64 encoding");
@@ -495,7 +836,7 @@ TEST_CASE("x86-64 Opcodes - MOV instructions", "[codegen][x86_64][opcodes]")
 
      SECTION("mov reg32, imm")
      {
-          auto result = x8664::GenerateMovImmToReg32(x8664::Rcx, 0x12345678u);
+          auto result = ecpps::codegen::x86_64::GenerateMovImmToReg32(ecpps::codegen::x86_64::Rcx, 0x12345678u);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 5)); // Opcode + 4-byte immediate
           INFO("MOV ECX, immediate32 encoding");
@@ -503,28 +844,32 @@ TEST_CASE("x86-64 Opcodes - MOV instructions", "[codegen][x86_64][opcodes]")
 
      SECTION("mov reg64, [mem]")
      {
-          auto result = x8664::GenerateMovMemToReg64(x8664::Rax, 0, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateMovMemToReg64(ecpps::codegen::x86_64::Rax, 0,
+                                                                      ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MOV RAX, [RBX] encoding");
      }
 
      SECTION("mov [mem], reg64")
      {
-          auto result = x8664::GenerateMovRegToMem64(x8664::Rax, 0, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateMovRegToMem64(ecpps::codegen::x86_64::Rax, 0,
+                                                                      ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MOV [RAX], RBX encoding");
      }
 
      SECTION("movzx - zero extend 8-bit to 64-bit")
      {
-          auto result = x8664::GenerateMovZeroExtendReg8ToReg64(x8664::Rax, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateMovZeroExtendReg8ToReg64(ecpps::codegen::x86_64::Rax,
+                                                                                 ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MOVZX RAX, BL encoding");
      }
 
      SECTION("movzx - zero extend 32-bit to 64-bit")
      {
-          auto result = x8664::GenerateMovZeroExtendReg32ToReg64(x8664::Rax, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateMovZeroExtendReg32ToReg64(ecpps::codegen::x86_64::Rax,
+                                                                                  ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MOV EAX, EBX (zero-extends to RAX)");
      }
@@ -532,93 +877,103 @@ TEST_CASE("x86-64 Opcodes - MOV instructions", "[codegen][x86_64][opcodes]")
 
 TEST_CASE("x86-64 Opcodes - Arithmetic instructions", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("ADD reg64, reg64")
      {
-          auto result = x8664::GenerateAddRegToReg64(x8664::Rax, x8664::Rbx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateAddRegToReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("ADD RAX, RBX encoding");
      }
 
      SECTION("ADD reg32, reg32")
      {
-          auto result = x8664::GenerateAddRegToReg32(x8664::Rcx, x8664::Rdx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateAddRegToReg32(ecpps::codegen::x86_64::Rcx, ecpps::codegen::x86_64::Rdx);
           REQUIRE(!result.empty());
           INFO("ADD ECX, EDX encoding");
      }
 
      SECTION("ADD reg64, imm")
      {
-          auto result = x8664::GenerateAddImmToReg64(x8664::Rax, 0x1234);
+          auto result = ecpps::codegen::x86_64::GenerateAddImmToReg64(ecpps::codegen::x86_64::Rax, 0x1234);
           REQUIRE(!result.empty());
           INFO("ADD RAX, immediate encoding");
      }
 
      SECTION("SUB reg64, reg64")
      {
-          auto result = x8664::GenerateSubRegToReg64(x8664::Rax, x8664::Rbx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateSubRegToReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("SUB RAX, RBX encoding");
      }
 
      SECTION("SUB reg32, reg32")
      {
-          auto result = x8664::GenerateSubRegToReg32(x8664::Rcx, x8664::Rdx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateSubRegToReg32(ecpps::codegen::x86_64::Rcx, ecpps::codegen::x86_64::Rdx);
           REQUIRE(!result.empty());
           INFO("SUB ECX, EDX encoding");
      }
 
      SECTION("SUB reg64, imm")
      {
-          auto result = x8664::GenerateSubImmToReg64(x8664::Rsp, 0x20);
+          auto result = ecpps::codegen::x86_64::GenerateSubImmToReg64(ecpps::codegen::x86_64::Rsp, 0x20);
           REQUIRE(!result.empty());
           INFO("SUB RSP, 0x20 (stack frame allocation)");
      }
 
      SECTION("IMUL reg64, reg64")
      {
-          auto result = x8664::GenerateSignedMulRegToReg64(x8664::Rax, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateSignedMulRegToReg64(ecpps::codegen::x86_64::Rax,
+                                                                            ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("IMUL RAX, RBX encoding");
      }
 
      SECTION("IMUL reg32, reg32")
      {
-          auto result = x8664::GenerateSignedMulRegToReg32(x8664::Rcx, x8664::Rdx);
+          auto result = ecpps::codegen::x86_64::GenerateSignedMulRegToReg32(ecpps::codegen::x86_64::Rcx,
+                                                                            ecpps::codegen::x86_64::Rdx);
           REQUIRE(!result.empty());
           INFO("IMUL ECX, EDX encoding");
      }
 
      SECTION("MUL (unsigned) reg32")
      {
-          auto result = x8664::GenerateUnsignedMulRegToReg32(x8664::Rax, x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateUnsignedMulRegToReg32(ecpps::codegen::x86_64::Rax,
+                                                                              ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("MUL EBX (unsigned, result in EDX:EAX)");
      }
 
      SECTION("DIV (unsigned) reg64")
      {
-          auto result = x8664::GenerateUnsignedDiv64(x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GenerateUnsignedDiv64(ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           INFO("DIV RBX (unsigned, RDX:RAX / RBX)");
      }
 
      SECTION("IDIV (signed) reg32")
      {
-          auto result = x8664::GenerateSignedDiv32(x8664::Rcx);
+          auto result = ecpps::codegen::x86_64::GenerateSignedDiv32(ecpps::codegen::x86_64::Rcx);
           REQUIRE(!result.empty());
           INFO("IDIV ECX (signed division)");
      }
 
      SECTION("XOR reg64, reg64 (zeroing idiom)")
      {
-          auto result = x8664::GenerateXorReg64(x8664::Rax, x8664::Rax);
+          auto result =
+               ecpps::codegen::x86_64::GenerateXorReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           INFO("XOR RAX, RAX (common zeroing pattern)");
      }
 
      SECTION("XOR reg32, reg32")
      {
-          auto result = x8664::GenerateXorReg32(x8664::Rcx, x8664::Rdx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateXorReg32(ecpps::codegen::x86_64::Rcx, ecpps::codegen::x86_64::Rdx);
           REQUIRE(!result.empty());
           INFO("XOR ECX, EDX encoding");
      }
@@ -626,6 +981,7 @@ TEST_CASE("x86-64 Opcodes - Arithmetic instructions", "[codegen][x86_64][opcodes
 
 TEST_CASE("x86-64 register allocation preserves values used after an indirect store", "[codegen][x86_64][regalloc]")
 {
+     using namespace testHelpers;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
      using ecpps::ir::abstract::AllocationClass;
@@ -664,6 +1020,7 @@ TEST_CASE("x86-64 register allocation preserves values used after an indirect st
 
 TEST_CASE("x86-64 indirect stores preserve reused and aliased operands", "[codegen][x86_64][regalloc]")
 {
+     using namespace testHelpers;
      using ecpps::abi::encoders::x8664::LinuxPlatform;
      using ecpps::abi::encoders::x8664::X8664VirtualInstructionEncoder;
      using ecpps::ir::abstract::AllocationClass;
@@ -717,9 +1074,11 @@ TEST_CASE("x86-64 indirect stores preserve reused and aliased operands", "[codeg
 
 TEST_CASE("x86-64 Opcodes - REX prefix", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("REX.W for 64-bit operands")
      {
-          auto result = x8664::GenerateMovRegToReg64(x8664::Rax, x8664::Rbx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 3));
           // REX.W prefix should be 0x48 for simple reg-to-reg 64-bit operations
@@ -729,7 +1088,8 @@ TEST_CASE("x86-64 Opcodes - REX prefix", "[codegen][x86_64][opcodes]")
 
      SECTION("REX for extended registers (R8)")
      {
-          auto result = x8664::GenerateMovRegToReg64(x8664::Rax, x8664::R8);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg64(ecpps::codegen::x86_64::Rax, ecpps::codegen::x86_64::R8);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 3));
           // When using R8-R15, REX.B bit should be set
@@ -739,7 +1099,8 @@ TEST_CASE("x86-64 Opcodes - REX prefix", "[codegen][x86_64][opcodes]")
 
      SECTION("REX for R15 (highest extended register)")
      {
-          auto result = x8664::GenerateMovRegToReg64(x8664::R15, x8664::Rax);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg64(ecpps::codegen::x86_64::R15, ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 3));
           // R15 requires REX prefix
@@ -749,7 +1110,8 @@ TEST_CASE("x86-64 Opcodes - REX prefix", "[codegen][x86_64][opcodes]")
 
      SECTION("32-bit operations on extended registers")
      {
-          auto result = x8664::GenerateMovRegToReg32(x8664::R8, x8664::R9);
+          auto result =
+               ecpps::codegen::x86_64::GenerateMovRegToReg32(ecpps::codegen::x86_64::R8, ecpps::codegen::x86_64::R9);
           REQUIRE(!result.empty());
           // 32-bit operations with extended registers still need REX
           REQUIRE((result.size() >= 3));
@@ -759,9 +1121,10 @@ TEST_CASE("x86-64 Opcodes - REX prefix", "[codegen][x86_64][opcodes]")
 
 TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("PUSH RAX")
      {
-          auto result = x8664::GeneratePushReg64(x8664::Rax);
+          auto result = ecpps::codegen::x86_64::GeneratePushReg64(ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0x50}));
@@ -770,7 +1133,7 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
      SECTION("PUSH RBX")
      {
-          auto result = x8664::GeneratePushReg64(x8664::Rbx);
+          auto result = ecpps::codegen::x86_64::GeneratePushReg64(ecpps::codegen::x86_64::Rbx);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0x53}));
@@ -779,7 +1142,7 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
      SECTION("PUSH R8 (extended register)")
      {
-          auto result = x8664::GeneratePushReg64(x8664::R8);
+          auto result = ecpps::codegen::x86_64::GeneratePushReg64(ecpps::codegen::x86_64::R8);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 2)); // REX prefix + opcode
           INFO("PUSH R8 requires REX prefix");
@@ -787,7 +1150,7 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
      SECTION("POP RAX")
      {
-          auto result = x8664::GeneratePopReg64(x8664::Rax);
+          auto result = ecpps::codegen::x86_64::GeneratePopReg64(ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0x58}));
@@ -796,7 +1159,7 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
      SECTION("POP RCX")
      {
-          auto result = x8664::GeneratePopReg64(x8664::Rcx);
+          auto result = ecpps::codegen::x86_64::GeneratePopReg64(ecpps::codegen::x86_64::Rcx);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0x59}));
@@ -805,7 +1168,7 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
      SECTION("POP R15 (extended register)")
      {
-          auto result = x8664::GeneratePopReg64(x8664::R15);
+          auto result = ecpps::codegen::x86_64::GeneratePopReg64(ecpps::codegen::x86_64::R15);
           REQUIRE(!result.empty());
           REQUIRE((result.size() == 2)); // REX prefix + opcode
           INFO("POP R15 requires REX prefix");
@@ -814,9 +1177,10 @@ TEST_CASE("x86-64 Opcodes - Stack operations", "[codegen][x86_64][opcodes]")
 
 TEST_CASE("x86-64 Opcodes - Control flow", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("RET instruction")
      {
-          auto result = x8664::GenerateRet();
+          auto result = ecpps::codegen::x86_64::GenerateRet();
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0xC3}));
           INFO("RET = 0xC3 (near return)");
@@ -824,14 +1188,14 @@ TEST_CASE("x86-64 Opcodes - Control flow", "[codegen][x86_64][opcodes]")
 
      SECTION("CALL indirect via displacement")
      {
-          auto result = x8664::GenerateIndirectCall(0x1000);
+          auto result = ecpps::codegen::x86_64::GenerateIndirectCall(0x1000);
           REQUIRE(!result.empty());
           INFO("CALL [RIP + displacement] encoding");
      }
 
      SECTION("CALL register indirect")
      {
-          auto result = x8664::GenerateRegisterCall(x8664::Rax);
+          auto result = ecpps::codegen::x86_64::GenerateRegisterCall(ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           REQUIRE((result.size() >= 2));
           INFO("CALL RAX (register indirect call)");
@@ -839,14 +1203,14 @@ TEST_CASE("x86-64 Opcodes - Control flow", "[codegen][x86_64][opcodes]")
 
      SECTION("CALL via R11")
      {
-          auto result = x8664::GenerateRegisterCall(x8664::R11);
+          auto result = ecpps::codegen::x86_64::GenerateRegisterCall(ecpps::codegen::x86_64::R11);
           REQUIRE(!result.empty());
           INFO("CALL R11 (extended register indirect call)");
      }
 
      SECTION("NOP instruction")
      {
-          auto result = x8664::GenerateNop();
+          auto result = ecpps::codegen::x86_64::GenerateNop();
           REQUIRE((result.size() == 1));
           REQUIRE((result[0] == std::byte{0x90}));
           INFO("NOP = 0x90 (no operation)");
@@ -854,7 +1218,7 @@ TEST_CASE("x86-64 Opcodes - Control flow", "[codegen][x86_64][opcodes]")
 
      SECTION("UD2 instruction (undefined opcode)")
      {
-          auto result = x8664::GenerateUD2();
+          auto result = ecpps::codegen::x86_64::GenerateUD2();
           REQUIRE(!result.empty());
           INFO("UD2 (generates #UD exception for unreachable code)");
      }
@@ -862,44 +1226,51 @@ TEST_CASE("x86-64 Opcodes - Control flow", "[codegen][x86_64][opcodes]")
 
 TEST_CASE("x86-64 Opcodes - LEA instruction", "[codegen][x86_64][opcodes]")
 {
+     using namespace testHelpers;
      SECTION("LEA RAX, [RBX + 0]")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::Rbx, 0, x8664::Rax);
+          auto result =
+               ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::Rbx, 0, ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           INFO("LEA RAX, [RBX] - load effective address");
      }
 
      SECTION("LEA RCX, [RDX + 0x10]")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::Rdx, 0x10, x8664::Rcx);
+          auto result =
+               ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::Rdx, 0x10, ecpps::codegen::x86_64::Rcx);
           REQUIRE(!result.empty());
           INFO("LEA RCX, [RDX + 0x10] - effective address calculation");
      }
 
      SECTION("LEA with large displacement")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::Rsp, 0x1000, x8664::Rax);
+          auto result = ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::Rsp, 0x1000,
+                                                                 ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           INFO("LEA RAX, [RSP + 0x1000] - large displacement");
      }
 
      SECTION("LEA with extended register source")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::R10, 0x20, x8664::Rax);
+          auto result =
+               ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::R10, 0x20, ecpps::codegen::x86_64::Rax);
           REQUIRE(!result.empty());
           INFO("LEA RAX, [R10 + 0x20] - extended register addressing");
      }
 
      SECTION("LEA with extended register destination")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::Rbx, 0x8, x8664::R12);
+          auto result =
+               ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::Rbx, 0x8, ecpps::codegen::x86_64::R12);
           REQUIRE(!result.empty());
           INFO("LEA R12, [RBX + 0x8] - extended register as destination");
      }
 
      SECTION("LEA for address arithmetic (no memory access)")
      {
-          auto result = x8664::GenerateLeaToReg(x8664::Rdi, 0, x8664::Rsi);
+          auto result =
+               ecpps::codegen::x86_64::GenerateLeaToReg(ecpps::codegen::x86_64::Rdi, 0, ecpps::codegen::x86_64::Rsi);
           REQUIRE(!result.empty());
           INFO("LEA RSI, [RDI] - copy address without dereferencing");
      }
@@ -907,9 +1278,10 @@ TEST_CASE("x86-64 Opcodes - LEA instruction", "[codegen][x86_64][opcodes]")
 
 TEST_CASE("x86-64 positive high-bit immediates retain a zero upper word", "[codegen][spill]")
 {
+     using namespace testHelpers;
      CHECK(AreEqual(
-          x8664::GenerateMovImmToMem64(0, 0, 0xffffffffULL),
+          ecpps::codegen::x86_64::GenerateMovImmToMem64(0, 0, 0xffffffffULL),
           {0xc7_b, 0x00_b, 0xff_b, 0xff_b, 0xff_b, 0xff_b, 0xc7_b, 0x40_b, 0x04_b, 0x00_b, 0x00_b, 0x00_b, 0x00_b}));
-     CHECK(AreEqual(x8664::GenerateMovImmToMem64(0, 0, 0xffffffffffffffffULL),
+     CHECK(AreEqual(ecpps::codegen::x86_64::GenerateMovImmToMem64(0, 0, 0xffffffffffffffffULL),
                     {0x48_b, 0xc7_b, 0x00_b, 0xff_b, 0xff_b, 0xff_b, 0xff_b}));
 }

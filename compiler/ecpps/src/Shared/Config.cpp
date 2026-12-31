@@ -16,6 +16,7 @@ ecpps::CompilerStrategy ecpps::g_compilerStrategy{};
 
 namespace
 {
+     using ecpps::InlinePolicy;
      using ecpps::Optimisation;
      using ecpps::VerboseFeature;
      using ecpps::VerboseFeatures;
@@ -226,12 +227,15 @@ namespace
 
           if (EqualsInsensitive(preset, "s"))
           {
+               optimisations.inlinePolicy = InlinePolicy::Size;
                optimisations.Enable(Optimisation::ConstantFoldArithmetic);
                optimisations.Enable(Optimisation::ConstantFoldArrayIndirections);
                optimisations.Enable(Optimisation::RemoveRedundantMovs);
                optimisations.Enable(Optimisation::XorToZero);
                optimisations.Enable(Optimisation::TailJmp);
                optimisations.Enable(Optimisation::OptimiseDeadJumps);
+               optimisations.Enable(Optimisation::InlineRegularFunctions);
+               optimisations.Enable(Optimisation::DeadCodeElimination);
                return;
           }
 
@@ -1134,6 +1138,30 @@ ecpps::CompilerConfig::CompilerConfig(
                continue;
           }
 
+          if (EqualsInsensitive(option.name, "inline-policy"))
+          {
+               RequireValue(option);
+               if (EqualsInsensitive(option.value, "size")) optimisations.inlinePolicy = InlinePolicy::Size;
+               else if (EqualsInsensitive(option.value, "speed"))
+                    optimisations.inlinePolicy = InlinePolicy::Speed;
+               else
+                    CommandLineError(
+                         option.index, option.original,
+                         std::format("unknown inline policy '{}'; expected 'size' or 'speed'", option.value));
+               continue;
+          }
+
+          if (EqualsInsensitive(option.name, "icache-size"))
+          {
+               RequireValue(option);
+               std::uint32_t bytes{};
+               if (!ParseUnsigned(option.value, bytes) || bytes == 0)
+                    CommandLineError(option.index, option.original,
+                                     std::format("invalid L1 instruction-cache size '{}'", option.value));
+               l1InstructionCacheBytes = bytes;
+               continue;
+          }
+
           sourceFiles.emplace_back(argument);
      }
 
@@ -1405,6 +1433,12 @@ void ecpps::CompilerConfig::PrintHelpAndExit(void)
      std::println();
      std::println("  /Oconst-depth:<depth>");
      std::println("      Set the maximum constant-evaluation depth.");
+     std::println();
+     std::println("  /inline-policy:<size|speed>");
+     std::println("      Select the inlining policy.");
+     std::println();
+     std::println("  /icache-size:<bytes>");
+     std::println("      Speed inlining allows L1I/8 bytes of growth per caller (4096 max, 512 if unspecified).");
 
      std::println();
      std::println("Examples:");

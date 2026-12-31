@@ -1,5 +1,6 @@
 #include "Optimiser/passes/inline.h"
 #include <algorithm>
+#include <ranges>
 #include <unordered_map>
 #include <unordered_set>
 #include "Execution/Operations.h"
@@ -388,36 +389,40 @@ namespace
      {
           const auto analysis = AnalyzeCalls(input);
           std::vector<Candidate> candidates{};
-          for (auto& node : input)
-          {
-               auto* caller = dynamic_cast<ProcedureNode*>(node.get());
-               if (caller == nullptr || caller->Scope() == nullptr) continue;
-               for (const auto& bodyNode : caller->MutableBody())
-               {
-                    auto* call = dynamic_cast<SSACallNode*>(bodyNode.get());
-                    if (call == nullptr) continue;
-                    const auto found = analysis.procedures.find(&call->Function());
-                    if (found == analysis.procedures.end()) continue;
-                    auto* callee = found->second;
-                    const auto* calleeScope = callee->Scope();
-                    if (!CanInline(*caller, *callee, *call) || IsRecursive(calleeScope, analysis.graph) ||
-                        Reaches(calleeScope, caller->Scope(), analysis.graph))
-                         continue;
+          std::ranges::for_each(input,
+                                [&](ecpps::ir::NodePointer& node)
+                                {
+                                     auto* caller = dynamic_cast<ProcedureNode*>(node.get());
+                                     if (caller == nullptr || caller->Scope() == nullptr) return;
+                                     std::ranges::for_each(
+                                          caller->MutableBody(),
+                                          [&](const ecpps::ir::NodePointer& bodyNode)
+                                          {
+                                               auto* call = dynamic_cast<SSACallNode*>(bodyNode.get());
+                                               if (call == nullptr) return;
+                                               const auto found = analysis.procedures.find(&call->Function());
+                                               if (found == analysis.procedures.end()) return;
+                                               auto* callee = found->second;
+                                               const auto* calleeScope = callee->Scope();
+                                               if (!CanInline(*caller, *callee, *call) ||
+                                                   IsRecursive(calleeScope, analysis.graph) ||
+                                                   Reaches(calleeScope, caller->Scope(), analysis.graph))
+                                                    return;
 
-                    const auto usage = analysis.counts.find(calleeScope);
-                    const auto growth = EstimatedGrowth(*callee, *call);
-                    if (growth > growthLimit) continue;
-                    candidates.push_back({
-                         .caller = caller,
-                         .callee = callee,
-                         .call = call,
-                         .growth = growth,
-                         .savedCallOverhead =
-                              call->Arguments().size() + 1uz + static_cast<std::size_t>(call->HasResult()),
-                         .singleCall = usage != analysis.counts.end() && usage->second == 1,
-                    });
-               }
-          }
+                                               const auto usage = analysis.counts.find(calleeScope);
+                                               const auto growth = EstimatedGrowth(*callee, *call);
+                                               if (growth > growthLimit) return;
+                                               candidates.push_back({
+                                                    .caller = caller,
+                                                    .callee = callee,
+                                                    .call = call,
+                                                    .growth = growth,
+                                                    .savedCallOverhead = call->Arguments().size() + 1uz +
+                                                                         static_cast<std::size_t>(call->HasResult()),
+                                                    .singleCall = usage != analysis.counts.end() && usage->second == 1,
+                                               });
+                                          });
+                                });
           return candidates;
      }
 
@@ -672,27 +677,32 @@ ecpps::optimisations::PassInput ecpps::optimisations::InlinePass::Execute(PassIn
      if (this->_allocator == nullptr) return input;
 
      const auto moduleSize = ModuleSize(input);
-     // Limit growth to about 20% of the original module, with a small-module allowance.
-     const auto growthLimit = std::max<std::size_t>(8, (moduleSize + 4) / 5);
-     std::size_t growth{};
-     while (growth < growthLimit)
-     {
-          auto candidates = FindCandidates(input, growthLimit - growth);
-          bool inlined{};
-          while (!candidates.empty())
-          {
-               const auto selected = std::ranges::min_element(candidates, CandidateBefore);
-               const auto candidate = *selected;
-               if (!InlineCall(candidate, *this->_allocator))
-               {
-                    candidates.erase(selected);
-                    continue;
-               }
-               growth += candidate.growth;
-               inlined = true;
-               break;
-          }
-          if (!inlined) break;
-     }
+     const auto policy = this->_policy;
+     // Speed mode preserves the existing 20% module budget with a small-module allowance.
+     const auto growthLimit = policy == InlinePolicy::Size ? 0uz : std::max<std::size_t>(8, (moduleSize + 4) / 5);
+     auto remaining = growthLimit;
+     bool changed = true;
+     std::ranges::for_each(std::views::iota(0uz) | std::views::take_while(
+                                                        [&](const std::size_t)
+                                                        {
+                                                             return changed;
+                                                        }),
+                           [&](const std::size_t)
+                           {
+                                auto candidates = FindCandidates(input, remaining);
+                                std::ranges::stable_sort(candidates, CandidateBefore);
+                                changed = false;
+                                std::ranges::for_each(candidates | std::views::take_while(
+                                                                        [&](const Candidate&)
+                                                                        {
+                                                                             return !changed;
+                                                                        }),
+                                                      [&](const Candidate& candidate)
+                                                      {
+                                                           if (!InlineCall(candidate, *this->_allocator)) return;
+                                                           remaining -= candidate.growth;
+                                                           changed = true;
+                                                      });
+                           });
      return input;
 }

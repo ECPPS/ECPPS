@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -60,11 +62,18 @@ namespace ecpps::ir::abstract
      using DynamicBytecode = std::vector<std::byte>;
      using EncodedOpcode = std::uint64_t;
 
+     struct MemoryEffect
+     {
+          MemoryAccess access{};
+          bool isWrite{};
+     };
+
      struct Instruction
      {
           EncodedOpcode opcode{};
           DynamicBytecode description{};
           bool isLabelled{};
+          std::optional<MemoryEffect> memoryEffect{};
      };
      enum struct ConditionCode : std::uint8_t
      {
@@ -198,11 +207,6 @@ namespace ecpps::ir::abstract
                return other.index == this->index;
           }
      };
-     struct MemoryEffect
-     {
-          MemoryAccess access{};
-          bool isWrite{};
-     };
      struct VirtualInstruction
      {
           VirtualInstructionType type{};
@@ -210,23 +214,41 @@ namespace ecpps::ir::abstract
           std::optional<MemoryEffect> memoryEffect{};
      };
 
-     constexpr void ForEachSourceOperand(auto& instruction, auto&& callback)
+     template <typename TInstruction>
+     concept VirtualInstructionLike = requires(TInstruction& instruction) {
+          instruction.type;
+          instruction.operands.size();
+     };
+
+     template <typename TCallback>
+     concept SourceOperandVisitor =
+          std::invocable<TCallback, VirtualRegister&> || std::invocable<TCallback, const VirtualRegister&>;
+
+     constexpr void EmitSourceOperand(VirtualInstructionLike auto& instruction, SourceOperandVisitor auto&& callback,
+                                      const std::size_t index)
+     {
+          if (index < instruction.operands.size()) callback(instruction.operands[index]);
+     }
+
+     constexpr void EmitSourceOperandRange(VirtualInstructionLike auto& instruction,
+                                           SourceOperandVisitor auto&& callback, const std::size_t first)
+     {
+          std::ranges::for_each(
+               std::views::iota(first, instruction.operands.size()),
+               [instructionPointer = &instruction, callbackPointer = &callback](const std::size_t index)
+               {
+                    EmitSourceOperand(*instructionPointer, *callbackPointer, index);
+               });
+     }
+
+     constexpr void ForEachSourceOperand(VirtualInstructionLike auto& instruction, SourceOperandVisitor auto&& callback)
      {
           using Type = VirtualInstructionType;
-          const auto emit = [&](const std::size_t index)
-          {
-               if (index < instruction.operands.size()) callback(instruction.operands[index]);
-          };
-          const auto emitRange = [&](const std::size_t first)
-          {
-               for (std::size_t index = first; index < instruction.operands.size(); index++) emit(index);
-          };
-
           switch (instruction.type)
           {
           case Type::CompareValue:
-               emit(1);
-               emit(2);
+               EmitSourceOperand(instruction, callback, 1);
+               EmitSourceOperand(instruction, callback, 2);
                return;
           case Type::CopyTrue:
           case Type::CopyFalse:
@@ -240,24 +262,24 @@ namespace ecpps::ir::abstract
           case Type::ZeroMemory:
           case Type::CopyFromData: return;
           case Type::IndirectStore:
-          case Type::Return: emitRange(0); return;
-          case Type::ReturnAggregate: emit(0); return;
-          case Type::PassArgument: emit(1); return;
+          case Type::Return: EmitSourceOperandRange(instruction, callback, 0); return;
+          case Type::ReturnAggregate: EmitSourceOperand(instruction, callback, 0); return;
+          case Type::PassArgument: EmitSourceOperand(instruction, callback, 1); return;
           case Type::Call:
-               if (instruction.operands.size() > 1) emit(1);
+               if (instruction.operands.size() > 1) EmitSourceOperand(instruction, callback, 1);
                return;
           case Type::CallWithResult:
-               if (instruction.operands.size() > 2) emit(2);
+               if (instruction.operands.size() > 2) EmitSourceOperand(instruction, callback, 2);
                return;
           case Type::CallWithAggregateResult:
-               emit(1);
-               if (instruction.operands.size() > 2) emit(2);
+               EmitSourceOperand(instruction, callback, 1);
+               if (instruction.operands.size() > 2) EmitSourceOperand(instruction, callback, 2);
                return;
           case Type::CompareAndJump:
-               emit(0);
-               emit(1);
+               EmitSourceOperand(instruction, callback, 0);
+               EmitSourceOperand(instruction, callback, 1);
                return;
-          default: emitRange(1); return;
+          default: EmitSourceOperandRange(instruction, callback, 1); return;
           }
      }
 

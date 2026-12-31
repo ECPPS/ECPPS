@@ -116,9 +116,16 @@ namespace ecpps
           Count,
      };
 
+     enum struct InlinePolicy : bool
+     {
+          Size,
+          Speed,
+     };
+
      struct OptimisationFeatureSets
      {
           std::uint32_t maxConstantEvaluationDepth = 0x1000;
+          InlinePolicy inlinePolicy = InlinePolicy::Speed;
 
           [[nodiscard]]
           constexpr bool IsEnabled(Optimisation optimisation) const noexcept
@@ -139,6 +146,7 @@ namespace ecpps
           constexpr void Reset(void) noexcept
           {
                features.reset();
+               inlinePolicy = InlinePolicy::Speed;
           }
 
           std::bitset<std::to_underlying(Optimisation::Count)> features{};
@@ -157,43 +165,36 @@ namespace ecpps
           explicit CompilerConfig(int argc,
                                   char* argv[]); // NOLINT(cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays)
 
+          abi::encoding::CompilationId currentTarget{};
+
           std::vector<std::string> sourceFiles{};
           std::vector<std::string> includeDirectories{};
+          std::vector<std::string> importedLibraries{};
+          std::vector<char8_t> stringArray{};
+          std::vector<MacroReplacement> predefinedMacros{};
 
           std::unordered_map<DiagnosticType, DiagnosticState> diagnostics{};
-
-          bool warningsAreErrors = false;
-
           std::string outputImage{};
-
-          LinkerUsed linker = DefaultLinker;
-
-          VerboseFeatures verboseFeatures = 0;
-
-          std::optional<VerboseFeature> firstVerboseFeature{};
-
-          bool dumpToFile = false;
-          VerboseFeature dumpFeature = VerboseFeature::Preprocessor;
-          std::FILE* dumpFile = nullptr;
-
-          std::vector<std::string> importedLibraries{};
-
-          bool useDebugger = false;
-
-          StringPooling stringPooling = StringPooling::Exact;
-
-          std::vector<char8_t> stringArray{};
-
           OptimisationFeatureSets optimisations{};
-
+          std::optional<std::size_t> l1InstructionCacheBytes{};
           abi::encoding::CompilationContext target{};
-          abi::encoding::CompilationId currentTarget{};
+          std::FILE* dumpFile = nullptr;
+          LinkerUsed linker = DefaultLinker;
 
           Size sizeSize{};
           Size ptrdiffSize{};
           Size boolSize{};
           Size intptrSize{};
-          std::vector<MacroReplacement> predefinedMacros{};
+
+          std::optional<VerboseFeature> firstVerboseFeature{};
+          VerboseFeatures verboseFeatures = 0;
+
+          VerboseFeature dumpFeature = VerboseFeature::Preprocessor;
+          StringPooling stringPooling = StringPooling::Exact;
+
+          bool warningsAreErrors = false;
+          bool dumpToFile = false;
+          bool useDebugger = false;
 
           [[nodiscard]] bool IsVerbose(VerboseFeature feature) const noexcept
           {

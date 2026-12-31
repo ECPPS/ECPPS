@@ -928,6 +928,37 @@ TEST_CASE("Inlining replaces a direct call to a local function", "[unit][optimiz
      CHECK((CountNodes<ecpps::ir::SSAModNode>(caller->Body()) == 1));
 }
 
+TEST_CASE("Size inline policy keeps calls with positive estimated growth", "[unit][optimizer][inline]")
+{
+     Fixture fixture{};
+     auto calleeBody = ecpps::SBOVector<ecpps::ast::NodePointer>{};
+     auto modulo = MakeASTNode<ecpps::ast::BinaryOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("value"),
+                                                               ecpps::ast::Operator::Percent,
+                                                               fixture.MakeIntegerLiteral(4), Source);
+     calleeBody.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, std::move(modulo), Source));
+
+     auto callArguments = ecpps::SBOVector<ecpps::ast::NodePointer>{};
+     callArguments.Push(fixture.MakeIntegerLiteral(7));
+     auto call = MakeASTNode<ecpps::ast::CallOperatorNode>(fixture.astAllocator, fixture.MakeIdentifier("callee"),
+                                                           std::move(callArguments), Source);
+     auto callerBody = ecpps::SBOVector<ecpps::ast::NodePointer>{};
+     callerBody.Push(MakeASTNode<ecpps::ast::ReturnNode>(fixture.astAllocator, std::move(call), Source));
+
+     std::vector<ecpps::ast::NodePointer> ast{};
+     ast.push_back(fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("int", "callee", {{"int", "value"}}),
+                                                  std::move(calleeBody)));
+     ast.push_back(
+          fixture.MakeFunctionDefinition(fixture.MakeFunctionSignature("int", "caller", {}), std::move(callerBody)));
+     auto nodes = fixture.Parse(ast);
+
+     REQUIRE(fixture.diagnostics.diagnosticsList.empty());
+     nodes = ecpps::optimisations::InlinePass{fixture.irAllocator, ecpps::InlinePolicy::Size}.Execute(std::move(nodes));
+
+     const auto* caller = FindProcedure(nodes, "caller");
+     REQUIRE((caller != nullptr));
+     CHECK((FindCall(*caller) != nullptr));
+}
+
 TEST_CASE("Inlining preserves volatile integer stores", "[unit][optimizer][inline][dce]")
 {
      Fixture fixture{};
