@@ -24,8 +24,27 @@ namespace ecpps
           for (std::string_view argument : std::span(argv, static_cast<std::size_t>(argc)))
           {
                if (!commandLine.empty()) commandLine += ' ';
-               if (argument.empty() || argument.find_first_of(" \t\n\"") != std::string_view::npos)
+               if (argument.empty() || argument.find_first_of(" \t\n\r\"") != std::string_view::npos)
+#if defined(__cpp_lib_format) && __cpp_lib_format >= 202207L
                     commandLine += std::format("{:?}", argument);
+#else
+               {
+                    commandLine += '"';
+                    for (const char character : argument)
+                    {
+                         switch (character)
+                         {
+                         case '\\': commandLine += "\\\\"; break;
+                         case '"': commandLine += "\\\""; break;
+                         case '\n': commandLine += "\\n"; break;
+                         case '\r': commandLine += "\\r"; break;
+                         case '\t': commandLine += "\\t"; break;
+                         default: commandLine += character; break;
+                         }
+                    }
+                    commandLine += '"';
+               }
+#endif
                else
                     commandLine += argument;
           }

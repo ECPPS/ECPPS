@@ -67,7 +67,11 @@
 		},
 		{
 			"name": "gcc",
-			"hidden": true
+			"hidden": true,
+			"cacheVariables": {
+				"CMAKE_CXX_COMPILER": "g++",
+				"CMAKE_CXX_STANDARD_LIBRARIES": "-lstdc++exp"
+			}
 		},
 		{
 			"name": "asan-windows-msvc",
