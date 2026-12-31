@@ -80,7 +80,12 @@ def textual_pch(arguments: list[str], directory: Path) -> list[str]:
     while index < len(arguments):
         arg = arguments[index]
         tail = arguments[index:]
-        if tail[:3] == ["-Xclang", "-include-pch", "-Xclang"] and len(tail) >= 4:
+        if arg.startswith("@") and arg.endswith(".modmap"):
+            module_map = directory / arg[1:]
+            if module_map.is_file():
+                result.append(f"@{module_map}")
+            index += 1
+        elif tail[:3] == ["-Xclang", "-include-pch", "-Xclang"] and len(tail) >= 4:
             gnu_headers.append((len(result), tail[3]))
             index += 4
         elif arg == "-include-pch" and len(tail) >= 2:
@@ -173,6 +178,12 @@ def discover(
         }
 
     missing = tracked - commands.keys()
+    platform = root / "compiler/platformlib/src"
+    for active, inactive in (("Windows", "Linux"), ("Linux", "Windows")):
+        alternate = platform / f"StackTrace{inactive}.cpp"
+        if platform / f"StackTrace{active}.cpp" in commands and alternate in missing:
+            missing.remove(alternate)
+            skipped.add(f"{alternate.relative_to(root).as_posix()} ({inactive} only)")
     for source in sorted(missing):
         name = source.relative_to(root).as_posix()
         if name in STANDALONE_INPUTS:
@@ -239,7 +250,10 @@ def worker_count() -> int:
 
 
 def analyse(source: Path, tidy_dir: Path, profile: Path | None) -> tuple[float, int, str]:
-    command = ["clang-tidy", "-p", str(tidy_dir), str(source), "--warnings-as-errors=*"]
+    command = [
+        "clang-tidy", "-p", str(tidy_dir), str(source), "--warnings-as-errors=*",
+        r"--exclude-header-filter=[/\\]_deps[/\\]",
+    ]
     if profile is not None:
         profile_key = hashlib.sha256(os.fsencode(source)).hexdigest()[:16]
         command.extend(["--enable-check-profile", f"--store-check-profile={profile / profile_key}"])

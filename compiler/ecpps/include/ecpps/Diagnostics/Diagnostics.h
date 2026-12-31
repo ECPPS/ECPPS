@@ -5,6 +5,7 @@
 #include <ecpps/platformlib/platformlib.h>
 #include <concepts>
 #include <exception>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -31,13 +32,13 @@ namespace ecpps
      };
 
      [[nodiscard]] ICEContext& CurrentICEContext(void);
-     void SetICECommandLine(int argc, char* argv[]);
+     void SetICECommandLine(std::span<const char* const> arguments);
 
      class TracedException final : public std::exception
      {
      public:
           explicit TracedException(std::string message);
-          explicit TracedException(std::string message, std::exception_ptr inner);
+          explicit TracedException(std::string message, const std::exception_ptr& inner);
           template <std::derived_from<std::exception> Exception>
           explicit TracedException(const Exception& exception)
               : _message(exception.what()), _inner(std::make_exception_ptr(exception))

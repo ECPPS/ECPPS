@@ -18,10 +18,10 @@ namespace ecpps
 
      static std::string commandLine;
 
-     void SetICECommandLine(int argc, char* argv[])
+     void SetICECommandLine(std::span<const char* const> arguments)
      {
           commandLine.clear();
-          for (std::string_view argument : std::span(argv, static_cast<std::size_t>(argc)))
+          for (std::string_view argument : arguments)
           {
                if (!commandLine.empty()) commandLine += ' ';
                if (argument.empty() || argument.find_first_of(" \t\n\r\"") != std::string_view::npos)
@@ -53,15 +53,15 @@ namespace ecpps
      TracedException::TracedException(std::string message) : _message(std::move(message))
      {
      }
-     TracedException::TracedException(std::string message, std::exception_ptr inner)
-         : _message(std::move(message)), _inner(std::move(inner))
+     TracedException::TracedException(std::string message, const std::exception_ptr& inner)
+         : _message(std::move(message)), _inner(inner)
      {
      }
 
      static std::exception_ptr Cause(const std::exception& exception)
      {
-          if (auto* traced = dynamic_cast<const TracedException*>(&exception)) return traced->Inner();
-          if (auto* nested = dynamic_cast<const std::nested_exception*>(&exception)) return nested->nested_ptr();
+          if (const auto* traced = dynamic_cast<const TracedException*>(&exception)) return traced->Inner();
+          if (const auto* nested = dynamic_cast<const std::nested_exception*>(&exception)) return nested->nested_ptr();
           return {};
      }
 
@@ -76,13 +76,15 @@ namespace ecpps
           std::string_view reset{};
      };
 
-     static constexpr ICEColours TerminalColours{.heading = "\x1b[1;97;41m",
-                                                 .label = "\x1b[1;36m",
-                                                 .warning = "\x1b[33m",
-                                                 .symbol = "\x1b[1m",
-                                                 .detail = "\x1b[90m",
-                                                 .link = "\x1b[4;36m",
-                                                 .reset = "\x1b[0m"};
+     static constexpr ICEColours TerminalColours{
+          .heading = "\x1b[1;97;41m",
+          .label = "\x1b[1;36m",
+          .warning = "\x1b[33m",
+          .symbol = "\x1b[1m",
+          .detail = "\x1b[90m",
+          .link = "\x1b[4;36m",
+          .reset = "\x1b[0m",
+     };
 
      static void PrintCauses(std::exception_ptr cause, std::string_view outer, const ICEColours& colours)
      {
@@ -136,7 +138,7 @@ namespace ecpps
 
      // TODO: Allow saving the report to a file.
      [[noreturn]] static void ReportICE(std::string_view message, const NativeStackTrace& trace,
-                                        std::exception_ptr cause = {}) noexcept
+                                        const std::exception_ptr& cause = {}) noexcept
      {
           static std::atomic_flag reporting;
           if (reporting.test_and_set()) std::_Exit(EXIT_FAILURE);
@@ -179,7 +181,7 @@ namespace ecpps
 
      [[noreturn]] void IssueICE(const std::exception& exception)
      {
-          if (auto* traced = dynamic_cast<const TracedException*>(&exception)) IssueICE(*traced);
+          if (const auto* traced = dynamic_cast<const TracedException*>(&exception)) IssueICE(*traced);
           ReportICE(exception.what(), platformlib::CaptureStack(), Cause(exception));
      }
 

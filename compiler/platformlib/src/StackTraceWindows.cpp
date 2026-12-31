@@ -169,9 +169,9 @@ namespace ecpps::platformlib
                ::CaptureStackBackTrace(2, static_cast<ULONG>(addresses.size()), addresses.data(), nullptr);
           NativeStackTrace trace;
           trace.reserve(count);
-          const std::lock_guard lock(symbolMutex);
+          const std::scoped_lock lock(symbolMutex);
           const bool symbols = InitialiseSymbols();
-          for (auto address : addresses | std::views::take(count))
+          for (auto* address : addresses | std::views::take(count))
           {
                const auto pc = reinterpret_cast<std::uintptr_t>(address);
                if (symbols) trace.emplace_back(ResolveSymbol(GetCurrentProcessHandle(), pc));
@@ -202,6 +202,7 @@ namespace ecpps::platformlib
           }
           catch (...)
           {
+               return EXCEPTION_CONTINUE_SEARCH;
           }
           return EXCEPTION_CONTINUE_SEARCH;
      }

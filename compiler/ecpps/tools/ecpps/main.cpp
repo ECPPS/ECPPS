@@ -303,7 +303,7 @@ namespace ecpps::cli
           std::vector<std::pair<std::string, std::size_t>>& functions, codegen::CodeEmitter& emitter,
           std::size_t& mainOffset, abi::api::Target& target, DiagnosticOutputState& outputState)
      {
-          CurrentICEContext() = {source.name, "Preprocessing"};
+          CurrentICEContext() = {.source = source.name, .stage = "Preprocessing"};
 
           try
           {
@@ -498,6 +498,7 @@ namespace ecpps::cli
                }
                catch (...)
                {
+                    std::fputs("ecpps: failed to print diagnostics\n", stderr);
                }
                throw;
           }
@@ -570,7 +571,7 @@ namespace ecpps::cli
           return 0;
      }
 
-     static int RunCompiler(int argc, char* argv[])
+     static int RunCompiler(std::span<char*> arguments)
      {
           platformlib::EnableTerminalColours();
           RegisterErrorCallbacks();
@@ -578,10 +579,10 @@ namespace ecpps::cli
           try
           {
                CurrentICEContext().stage = "Initialisation";
-               SetICECommandLine(argc, argv);
+               SetICECommandLine(arguments);
                const auto startTime = std::chrono::steady_clock::now();
 
-               CompilerConfig config{argc, argv};
+               CompilerConfig config{static_cast<int>(arguments.size()), arguments.data()};
 
                const auto includeDirectory = fs::DetectIncludeDirectory();
                if (includeDirectory) config.includeDirectories.emplace_back(includeDirectory.path.string());
@@ -789,5 +790,5 @@ namespace ecpps::cli
 
 int main(int argc, char* argv[])
 {
-     return ecpps::cli::RunCompiler(argc, argv);
+     return ecpps::cli::RunCompiler({argv, static_cast<std::size_t>(argc)});
 }

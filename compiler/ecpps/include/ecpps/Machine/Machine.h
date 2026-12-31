@@ -8,7 +8,7 @@ namespace ecpps::abi
      {
           x86,
           ARM,
-          WASM
+          WASM,
      };
 
      enum struct ISA : std::uint16_t // NOLINT(performance-enum-size)

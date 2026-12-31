@@ -14,7 +14,7 @@ namespace ecpps::platformlib
 #ifdef _WIN32
           for (const auto stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE})
           {
-               const auto handle = ::GetStdHandle(stream);
+               auto* const handle = ::GetStdHandle(stream);
                DWORD mode{};
                if (::GetConsoleMode(handle, &mode)) ::SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
           }
@@ -56,10 +56,9 @@ namespace ecpps::platformlib
 #endif
 
      public:
-          explicit StandardOutputRedirect(std::FILE* destination)
+          explicit StandardOutputRedirect(std::FILE* destination) : _saved(Duplicate(Descriptor(stdout)))
           {
                std::fflush(stdout);
-               _saved = Duplicate(Descriptor(stdout));
                if (_saved >= 0) Replace(Descriptor(destination), Descriptor(stdout));
           }
 
@@ -75,7 +74,7 @@ namespace ecpps::platformlib
           }
 
      private:
-          int _saved = -1;
+          int _saved;
      };
 
      std::unique_ptr<OutputRedirect> RedirectStandardOutput(std::FILE* destination)

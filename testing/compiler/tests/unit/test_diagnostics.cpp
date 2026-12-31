@@ -498,7 +498,7 @@ TEST_CASE("Diagnostics read source locations from included files", "[unit][diagn
 TEST_CASE("Traced exceptions preserve the original stack and cause")
 {
      const ecpps::TracedException original{std::runtime_error{"original failure"}};
-     const auto copy = original;
+     const auto copy = original; // NOLINT(performance-unnecessary-copy-initialization)
      REQUIRE_FALSE(original.Trace().empty());
      REQUIRE(copy.Trace().size() == original.Trace().size());
      REQUIRE(copy.Trace().front().instruction == original.Trace().front().instruction);

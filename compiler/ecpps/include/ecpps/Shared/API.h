@@ -1,8 +1,8 @@
 #pragma once
 
-#if !defined(ECPPS_SHARED_LIBS)
+#ifndef ECPPS_SHARED_LIBS
 #define ECPPS_API(component)
-#elif defined(_WIN32)
+#elifdef _WIN32
 #define ECPPS_DETAIL_OWNER_1 ,
 #define ECPPS_DETAIL_OWNER(value) ECPPS_DETAIL_OWNER_##value
 #define ECPPS_DETAIL_SELECT_API(first, second, third, ...) third
