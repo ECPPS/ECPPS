@@ -2,7 +2,6 @@
 #include <ecpps/Diagnostics/Error.h>
 #include <ecpps/Parsing/StringPool.h>
 #include <ecpps/Shared/MacroReplacement.h>
-#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -64,15 +63,15 @@ namespace ecpps
 
           static bool IsDigit(const char ch)
           {
-               return std::isdigit(static_cast<unsigned char>(ch)) != 0;
+               return ch >= '0' && ch <= '9';
           }
           static bool IsCharacterBeginning(const char ch)
           {
-               return std::isalpha(static_cast<unsigned char>(ch)) != 0 || ch == '_';
+               return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
           }
           static bool IsCharacterContinuation(const char ch)
           {
-               return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_';
+               return IsCharacterBeginning(ch) || IsDigit(ch);
           }
           static bool IsOperatorOrPunctuator(const std::string& string);
           static bool IsOperatorOrPunctuatorBeginning(char ch);

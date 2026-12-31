@@ -619,13 +619,12 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                }
 
                auto suffixIt = std::next(sourceIterator);
-               if (suffixIt != source.end() &&
-                   ((std::isalpha(static_cast<unsigned char>(*suffixIt)) != 0) || *suffixIt == '_'))
+               if (suffixIt != source.end() && IsCharacterBeginning(*suffixIt))
                {
                     std::string suffix;
                     auto it = suffixIt;
 
-                    while (it != source.end() && ((std::isalnum(static_cast<unsigned char>(*it)) != 0) || *it == '_'))
+                    while (it != source.end() && IsCharacterContinuation(*it))
                     {
                          suffix += *it;
                          ++it;
