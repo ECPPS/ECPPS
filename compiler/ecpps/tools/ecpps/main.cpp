@@ -392,7 +392,7 @@ namespace ecpps::cli
 
                     for (const auto& node : ir) std::println("{}", node->ToString(0));
                }
-               CurrentICEContext().stage = "Optimization";
+               CurrentICEContext().stage = "Optimisation";
                const auto selectedPasses = optimisations::SelectPasses(config.optimisations, irAllocator);
                for (const auto& pass : selectedPasses) ir = pass.Run(std::move(ir));
                if (config.IsVerbose(VerboseFeature::OptimisedIR))

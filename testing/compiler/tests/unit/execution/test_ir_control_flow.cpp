@@ -763,7 +763,7 @@ TEST_CASE("IR - Continue jumps to the loop continuation", "[unit][ir][control-fl
      REQUIRE(fixture.diagnostics.diagnosticsList.empty());
 }
 
-TEST_CASE("DCE removes unused pure register chains", "[unit][optimizer][dce]")
+TEST_CASE("DCE removes unused pure register chains", "[unit][optimiser][dce]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope scope{};
@@ -790,7 +790,7 @@ TEST_CASE("DCE removes unused pure register chains", "[unit][optimizer][dce]")
      CHECK((procedure->Body().empty()));
 }
 
-TEST_CASE("DCE removes unused parameter storage after its last load", "[unit][optimizer][dce]")
+TEST_CASE("DCE removes unused parameter storage after its last load", "[unit][optimiser][dce]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope scope{};
@@ -818,7 +818,7 @@ TEST_CASE("DCE removes unused parameter storage after its last load", "[unit][op
      CHECK((procedure->Body().empty()));
 }
 
-TEST_CASE("DCE removes unused plain loads and retains volatile and atomic loads", "[unit][optimizer][dce]")
+TEST_CASE("DCE removes unused plain loads and retains volatile and atomic loads", "[unit][optimiser][dce]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope scope{};
@@ -869,7 +869,7 @@ TEST_CASE("DCE removes unused plain loads and retains volatile and atomic loads"
                                 })));
 }
 
-TEST_CASE("DCE keeps an unused effectful call but discards its result register", "[unit][optimizer][dce]")
+TEST_CASE("DCE keeps an unused effectful call but discards its result register", "[unit][optimiser][dce]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope caller{};
@@ -890,7 +890,7 @@ TEST_CASE("DCE keeps an unused effectful call but discards its result register",
      CHECK_FALSE(call->HasResult());
 }
 
-TEST_CASE("Inlining replaces a direct call to a local function", "[unit][optimizer][inline]")
+TEST_CASE("Inlining replaces a direct call to a local function", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      auto calleeBody = ecpps::SBOVector<ecpps::ast::NodePointer>{};
@@ -927,7 +927,7 @@ TEST_CASE("Inlining replaces a direct call to a local function", "[unit][optimiz
      CHECK((CountNodes<ecpps::ir::SSAModNode>(caller->Body()) == 1));
 }
 
-TEST_CASE("Inlining preserves volatile integer stores", "[unit][optimizer][inline][dce]")
+TEST_CASE("Inlining preserves volatile integer stores", "[unit][optimiser][inline][dce]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope callerScope{};
@@ -959,7 +959,7 @@ TEST_CASE("Inlining preserves volatile integer stores", "[unit][optimizer][inlin
      CHECK((store->Access().isVolatile));
 }
 
-TEST_CASE("Inlining routes multiple returns to the call continuation", "[unit][optimizer][inline]")
+TEST_CASE("Inlining routes multiple returns to the call continuation", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope callerScope{};
@@ -1030,7 +1030,7 @@ TEST_CASE("Inlining routes multiple returns to the call continuation", "[unit][o
                                 })));
 }
 
-TEST_CASE("Inlining remaps registers inside array decay nodes", "[unit][optimizer][inline]")
+TEST_CASE("Inlining remaps registers inside array decay nodes", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope callerScope{};
@@ -1082,7 +1082,7 @@ TEST_CASE("Inlining remaps registers inside array decay nodes", "[unit][optimize
      CHECK((loadDecay->GetAllocReg() != arrayRegister));
 }
 
-TEST_CASE("Inlining clones integer array stores and temporary decay", "[unit][optimizer][inline]")
+TEST_CASE("Inlining clones integer array stores and temporary decay", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope callerScope{};
@@ -1143,7 +1143,7 @@ TEST_CASE("Inlining clones integer array stores and temporary decay", "[unit][op
      CHECK((decay->GetOperand()->Value().get() != temporaryArrayPointer));
 }
 
-TEST_CASE("Inlining supports a member function's implicit object argument", "[unit][optimizer][inline]")
+TEST_CASE("Inlining supports a member function's implicit object argument", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      ecpps::typeSystem::ClassInfo classInfo{};
@@ -1192,7 +1192,7 @@ TEST_CASE("Inlining supports a member function's implicit object argument", "[un
      CHECK((&store->Src() == thisArgumentRegister));
 }
 
-TEST_CASE("Inlining ranks saved call overhead against IR growth", "[unit][optimizer][inline]")
+TEST_CASE("Inlining ranks saved call overhead against IR growth", "[unit][optimiser][inline]")
 {
      Fixture fixture{};
      ecpps::ir::FunctionScope callerScope{};

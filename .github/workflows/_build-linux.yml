@@ -13,7 +13,7 @@ on:
         type: boolean
         default: true
       enable-lto:
-        description: "Enable Link-Time Optimization in Release builds"
+        description: "Enable Link-Time Optimisation in Release builds"
         required: false
         type: boolean
         default: true
