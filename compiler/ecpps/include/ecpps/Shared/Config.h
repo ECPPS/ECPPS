@@ -1,5 +1,6 @@
 #pragma once
 #include <ecpps/Machine/Encoders/Context.h>
+#include <ecpps/Shared/API.h>
 #include <ecpps/Shared/MacroReplacement.h>
 #include <bitset>
 #include <cstdint>
@@ -10,10 +11,6 @@
 #include <utility>
 #include <vector>
 
-#ifndef ECPPS_SHARED_DATA
-#define ECPPS_SHARED_DATA
-#endif
-
 namespace ecpps
 {
      enum struct CompilerStrategy : std::uint8_t
@@ -23,7 +20,7 @@ namespace ecpps
           LowMemory = 2,
      };
 
-     extern ECPPS_SHARED_DATA CompilerStrategy g_compilerStrategy;
+     extern ECPPS_API(Shared) CompilerStrategy g_compilerStrategy;
 
      enum struct LinkerUsed : std::uint_fast8_t
      {

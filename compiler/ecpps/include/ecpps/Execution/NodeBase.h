@@ -1,6 +1,7 @@
 #pragma once
 #include <ecpps/Diagnostics/Error.h>
 #include <ecpps/Parsing/AST.h>
+#include <ecpps/Shared/API.h>
 #include <ecpps/Shared/BumpAllocator.h>
 #include <ecpps/TypeSystem/ArithmeticTypes.h>
 #include <cmath>
@@ -12,10 +13,6 @@
 #include <string>
 #include <utility>
 #include <version>
-
-#ifndef ECPPS_EXECUTION_DATA
-#define ECPPS_EXECUTION_DATA
-#endif
 
 namespace ecpps::ir
 {
@@ -348,7 +345,7 @@ namespace ecpps::ir
           std::size_t _alignmentRequirement;
           std::size_t _storageSize;
 
-          static ECPPS_EXECUTION_DATA bool _usageIsDecrement;
+          static ECPPS_API(Execution) bool _usageIsDecrement;
      };
      using SSAPointer = std::unique_ptr<SingleAssignRegisterNode, IRDeleter>;
 } // namespace ecpps::ir

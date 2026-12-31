@@ -6,6 +6,7 @@
 #include <ecpps/Execution/Operations.h>
 #include <ecpps/Machine/Encoders/API/Target.h>
 #include <ecpps/Parsing/SourceMap.h>
+#include <ecpps/Shared/API.h>
 #include <ecpps/Shared/Config.h>
 #include <algorithm>
 #include <format>
@@ -18,10 +19,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#ifndef ECPPS_CODE_GENERATION_DATA
-#define ECPPS_CODE_GENERATION_DATA
-#endif
 
 namespace ecpps::codegen
 {
@@ -57,7 +54,7 @@ namespace ecpps::ir
 
 namespace ecpps::codegen
 {
-     extern ECPPS_CODE_GENERATION_DATA std::unordered_map<std::string, std::string> g_functionImports;
+     extern ECPPS_API(CodeGeneration) std::unordered_map<std::string, std::string> g_functionImports;
      enum struct ValueProperty : std::uint8_t
      {
           None = 0,

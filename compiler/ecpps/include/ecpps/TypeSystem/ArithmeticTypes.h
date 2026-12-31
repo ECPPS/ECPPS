@@ -1,12 +1,9 @@
 #pragma once
+#include <ecpps/Shared/API.h>
 #include <ecpps/TypeSystem/TypeBase.h>
 #include <limits>
 #include <memory>
 #include <vector>
-
-#ifndef ECPPS_TYPE_SYSTEM_DATA
-#define ECPPS_TYPE_SYSTEM_DATA
-#endif
 
 namespace ecpps::typeSystem
 {
@@ -354,19 +351,19 @@ namespace ecpps::typeSystem
      const IntegralType* PromoteInteger(const IntegralType* integer);
 
      // predefined builtin types
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<VoidType> g_void;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<CharacterType> g_char;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<CharacterType> g_signedChar;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<CharacterType> g_unsignedChar;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_short;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_unsignedShort;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_int;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_unsignedInt;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_long;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_unsignedLong;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_longLong;
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<IntegralType> g_unsignedLongLong;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<VoidType> g_void;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<CharacterType> g_char;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<CharacterType> g_signedChar;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<CharacterType> g_unsignedChar;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_short;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_unsignedShort;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_int;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_unsignedInt;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_long;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_unsignedLong;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_longLong;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<IntegralType> g_unsignedLongLong;
 
      // commonly used types
-     extern ECPPS_TYPE_SYSTEM_DATA std::unique_ptr<CharacterType> g_constChar;
+     extern ECPPS_API(TypeSystem) std::unique_ptr<CharacterType> g_constChar;
 } // namespace ecpps::typeSystem
