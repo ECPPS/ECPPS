@@ -1,33 +1,30 @@
 add_executable(ecpps src/cli/main.cpp)
 
 # Libraries
-add_library(parserlib)
-add_library(typesystemlib)
-add_library(backendlib)
-add_library(libecpps)
+add_library(ecppsParser)
+add_library(ecppsTypesystem)
+add_library(ecppsBackend)
+add_library(ecppsCore)
+add_library(ECPPS::Parser ALIAS ecppsParser)
+add_library(ECPPS::TypeSystem ALIAS ecppsTypesystem)
+add_library(ECPPS::Backend ALIAS ecppsBackend)
+add_library(ECPPS::ECPPS ALIAS ecppsCore)
 
 # Dependencies
-target_link_libraries(parserlib PRIVATE platformlib utilitieslib)
-target_link_libraries(typesystemlib PRIVATE platformlib utilitieslib backendlib)
-target_link_libraries(backendlib PRIVATE platformlib utilitieslib typesystemlib)
-target_link_libraries(libecpps PRIVATE platformlib utilitieslib)
+target_link_libraries(ECPPS::Parser PRIVATE platformlib utilitieslib)
+target_link_libraries(ECPPS::TypeSystem PRIVATE platformlib utilitieslib ECPPS::Backend)
+target_link_libraries(ECPPS::Backend PRIVATE platformlib utilitieslib ECPPS::TypeSystem)
+target_link_libraries(ECPPS::ECPPS PRIVATE platformlib utilitieslib)
 
-target_link_libraries(libecpps PUBLIC platformlib utilitieslib parserlib
-		typesystemlib backendlib)
+target_link_libraries(ECPPS::ECPPS PUBLIC platformlib utilitieslib ECPPS::Parser ECPPS::TypeSystem ECPPS::Backend)
 
-target_include_directories(parserlib PUBLIC src) # what?
-target_include_directories(typesystemlib PUBLIC src)
-target_include_directories(backendlib PUBLIC src)
-
-target_include_directories(libecpps
-		PUBLIC
-		src
-		../platformlib/include # this is dangerous af
-		../utilitieslib/include/utilitieslib
-)
+target_include_directories(ECPPS::Parser PUBLIC src) # what?
+target_include_directories(ECPPS::TypeSystem PUBLIC src)
+target_include_directories(ECPPS::Backend PUBLIC src)
+target_include_directories(ECPPS::ECPPS PUBLIC src)
 
 # Sources
-target_sources(parserlib PRIVATE
+target_sources(ECPPS::Parser PRIVATE
 		src/Parsing/AST.cpp
 		src/Parsing/AST.String.cpp
 		src/Parsing/ASTContext.cpp
@@ -36,7 +33,7 @@ target_sources(parserlib PRIVATE
 		src/Parsing/Tokeniser.cpp
 )
 
-target_sources(backendlib PRIVATE
+target_sources(ECPPS::Backend PRIVATE
 		src/CodeGeneration/Emitters/x86_64/operations/copy.cpp
 		src/CodeGeneration/Emitters/x86_64/operations/arithmetics.cpp
 		src/CodeGeneration/Emitters/x86_64/operations/controlFlow.cpp
@@ -75,6 +72,11 @@ target_sources(backendlib PRIVATE
 		src/Linker/WindowsLinker.cpp
 		src/Execution/IR.cpp
 		src/Execution/IR.Expressions.cpp
+        src/Execution/Calls/Direct.cpp
+        src/Execution/Calls/FunctionAddress.cpp
+        src/Execution/Calls/Members.cpp
+        src/Execution/Expressions/Allocation.cpp
+        src/Execution/Expressions/Operators.cpp
 		src/Execution/Diagnostics.cpp
 		src/Execution/OverloadDiagnostics.cpp
 		src/Execution/IR.Initialisation.cpp
@@ -84,6 +86,8 @@ target_sources(backendlib PRIVATE
 		src/Execution/IR.Lowering.cpp
 		src/Execution/IR.Internal.cpp
 		src/Execution/IR.Templates.cpp
+        src/Execution/TemplateChecker.cpp
+        src/Execution/TemplateChecker.Expressions.cpp
 		src/Execution/IR.Specialisations.cpp
 		src/Execution/ClassInitialisation.cpp
 		src/Execution/NodeBase.cpp
@@ -126,13 +130,13 @@ target_sources(backendlib PRIVATE
 		src/Machine/Encoders/Backends/x86_64/Core/Instructions/ControlFlow/Jcc.cpp
 )
 
-target_sources(typesystemlib PRIVATE
+target_sources(ECPPS::TypeSystem PRIVATE
 		src/TypeSystem/ArithmeticTypes.cpp
 		src/TypeSystem/CompoundTypes.cpp
 		src/TypeSystem/TypeBase.cpp
 )
 
-target_sources(libecpps PUBLIC
+target_sources(ECPPS::ECPPS PUBLIC
 		src/Shared/BumpAllocator.cpp
 		src/Shared/Config.cpp
 		src/Shared/Diagnostics.cpp
@@ -144,7 +148,7 @@ target_sources(libecpps PUBLIC
 		src/FileSystem/SourceScanner.cpp
 )
 
-target_link_libraries(ecpps PRIVATE libecpps) # no, we don't name libraries that way
+target_link_libraries(ecpps PRIVATE ECPPS::ECPPS)
 
 # FIXME: this seems wrong
 install(TARGETS ecpps RUNTIME DESTINATION bin COMPONENT compiler)

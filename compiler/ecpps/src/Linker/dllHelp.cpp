@@ -10,7 +10,6 @@
 
 #include <DbgHelp.h>
 
-
 #include <vector>
 
 #pragma comment(lib, "dbghelp.lib")
@@ -53,7 +52,8 @@ std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls(con
 
 #else
 
-std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls([[maybe_unused]] const std::vector<std::string>& dlls)
+std::unordered_map<std::string, std::vector<std::string>> GetExportsFromDlls(
+     [[maybe_unused]] const std::vector<std::string>& dlls)
 {
      return {};
 }

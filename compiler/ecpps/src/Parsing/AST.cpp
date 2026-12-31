@@ -1459,7 +1459,7 @@ std::tuple<NodePointer, ecpps::ast::InitialisationType> ecpps::ast::AST::ParseIn
           if (!Match(TokenType::RightParenthesis))
           {
                ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
-                                 ExpectedTokenMessage("')' after the initializer", Peek()), Peek().location);
+                                 ExpectedTokenMessage("')' after the initialiser", Peek()), Peek().location);
           }
      }
      else if (Peek().type == TokenType::LeftBrace) // braced-init-list
@@ -1476,7 +1476,7 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
      if (!Match(TokenType::LeftBrace))
      {
           ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
-                            ExpectedTokenMessage("'{' to start the initializer list", Peek()), Peek().location);
+                            ExpectedTokenMessage("'{' to start the initialiser list", Peek()), Peek().location);
           return nullptr;
      }
 
@@ -1529,7 +1529,7 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
      if (!Match(TokenType::RightBrace))
      {
           ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
-                            ExpectedTokenMessage("'}' to close the initializer list", Peek()), Peek().location);
+                            ExpectedTokenMessage("'}' to close the initialiser list", Peek()), Peek().location);
           return nullptr;
      }
      return std::unique_ptr<InitialiserListNode, ecpps::ast::ASTDeleter>(

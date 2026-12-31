@@ -1,306 +1,183 @@
 #include "Diagnostics.h"
-#include <array>
-#include <print>
-//#include <stacktrace>
-
-std::unordered_map<std::string, ecpps::Diagnostics*>
-     ecpps::g_diagnosticsReferences{}; // NOLINT(bugprone-throwing-static-initialization)
-
-#ifdef _WIN32
-#include <windows.h>
-
-#include <dbghelp.h>
-
-#pragma comment(lib, "dbghelp.lib")
-
-#elifdef __linux__
-#include <execinfo.h>
-#include <unistd.h>
-#include <csignal>
+#include <platformlib/Console.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <cstdlib>
-#include <utility>
+#include <format>
+#include <print>
+#include <span>
+
+namespace ecpps
+{
+     thread_local ICEContext iceContext;
+     static std::string commandLine;
+
+     void SetICECommandLine(int argc, char* argv[])
+     {
+          commandLine.clear();
+          for (std::string_view argument : std::span(argv, static_cast<std::size_t>(argc)))
+          {
+               if (!commandLine.empty()) commandLine += ' ';
+               if (argument.empty() || argument.find_first_of(" \t\n\"") != std::string_view::npos)
+                    commandLine += std::format("{:?}", argument);
+               else
+                    commandLine += argument;
+          }
+     }
+
+     TracedException::TracedException(std::string message) : _message(std::move(message))
+     {
+     }
+     TracedException::TracedException(std::string message, std::exception_ptr inner)
+         : _message(std::move(message)), _inner(std::move(inner))
+     {
+     }
+
+     static std::exception_ptr Cause(const std::exception& exception)
+     {
+          if (auto* traced = dynamic_cast<const TracedException*>(&exception)) return traced->Inner();
+          if (auto* nested = dynamic_cast<const std::nested_exception*>(&exception)) return nested->nested_ptr();
+          return {};
+     }
+
+     struct ICEColours
+     {
+          std::string_view heading{};
+          std::string_view label{};
+          std::string_view warning{};
+          std::string_view symbol{};
+          std::string_view detail{};
+          std::string_view link{};
+          std::string_view reset{};
+     };
+
+     static constexpr ICEColours TerminalColours{.heading = "\x1b[1;97;41m",
+                                                 .label = "\x1b[1;36m",
+                                                 .warning = "\x1b[33m",
+                                                 .symbol = "\x1b[1m",
+                                                 .detail = "\x1b[90m",
+                                                 .link = "\x1b[4;36m",
+                                                 .reset = "\x1b[0m"};
+
+     static void PrintCauses(std::exception_ptr cause, std::string_view outer, const ICEColours& colours)
+     {
+          std::vector<std::exception_ptr> seen;
+          while (cause)
+          {
+               if (std::ranges::find(seen, cause) != seen.end()) break;
+               seen.emplace_back(cause);
+               try
+               {
+                    std::rethrow_exception(cause);
+               }
+               catch (const std::exception& inner)
+               {
+                    if (outer != inner.what())
+                         std::println(stderr, "  {}Caused by:{} {}", colours.warning, colours.reset, inner.what());
+                    outer = inner.what();
+                    cause = Cause(inner);
+               }
+               catch (...)
+               {
+                    std::println(stderr, "  {}Caused by:{} unknown exception", colours.warning, colours.reset);
+                    break;
+               }
+          }
+     }
+
+     static void PrintStack(const NativeStackTrace& trace, const ICEColours& colours)
+     {
+          std::println(stderr, "\n{}Stack trace:{}", colours.label, colours.reset);
+          if (trace.empty()) std::println(stderr, "  {}Stack trace unavailable{}", colours.warning, colours.reset);
+          std::size_t index = 0;
+          for (const auto& frame : trace)
+          {
+               std::print(stderr, "  {}#{}{}  ", colours.detail, index++, colours.reset);
+               if (!frame.function.empty()) std::print(stderr, "{}{}{}", colours.symbol, frame.function, colours.reset);
+               else if (frame.instruction)
+                    std::print(stderr, "{}{:#x}{}", colours.warning, frame.instruction, colours.reset);
+               else
+                    std::print(stderr, "<unknown>");
+               if (!frame.sourceFile.empty())
+               {
+                    std::print(stderr, "  {}{}", colours.label, frame.sourceFile);
+                    if (frame.sourceLine) std::print(stderr, ":{}", frame.sourceLine);
+                    std::print(stderr, "{}", colours.reset);
+               }
+               if (!frame.module.empty()) std::print(stderr, "  {}[{}]{}", colours.detail, frame.module, colours.reset);
+               std::println(stderr, "");
+          }
+     }
+
+     // TODO: Allow saving the report to a file.
+     [[noreturn]] static void ReportICE(std::string_view message, const NativeStackTrace& trace,
+                                        std::exception_ptr cause = {}) noexcept
+     {
+          static std::atomic_flag reporting;
+          if (reporting.test_and_set()) std::_Exit(EXIT_FAILURE);
+          const auto colours = platformlib::StandardErrorSupportsColour() ? TerminalColours : ICEColours{};
+          try
+          {
+               std::println(stderr, "{}Internal Compiler Error:{} {}", colours.heading, colours.reset, message);
+               std::println(stderr,
+                            "\nThis is a bug in ECPPS. Please report it at:"
+                            "\n{}https://github.com/ECPPS/ECPPS/issues{}\n",
+                            colours.link, colours.reset);
+               const auto field = [&colours](std::string_view label, std::string_view value)
+               {
+                    if (!value.empty())
+                         std::println(stderr, "{}{:<14}{}{}", colours.label, label, colours.reset, value);
+               };
+               field("Compiler:", "ECPPS " ECPPS_VERSION);
+               field("Platform:", platformlib::HostPlatform());
+               field("Source file:", iceContext.source);
+               field("Stage:", iceContext.stage);
+               field("Command line:", commandLine);
+               PrintCauses(cause, message, colours);
+               PrintStack(trace, colours);
+               std::println(stderr, "\nPlease include this report and a minimal reproduction.");
+          }
+          catch (...)
+          {
+               if (!colours.reset.empty()) std::fputs("\x1b[0m", stderr);
+               std::fputs("Internal Compiler Error: failed to complete report\n", stderr);
+          }
+          std::fflush(stderr);
+          std::_Exit(EXIT_FAILURE);
+     }
+
+     [[noreturn]] void IssueICE(const TracedException& exception)
+     {
+          ReportICE(exception.what(), exception.Trace(), exception.Inner());
+     }
+
+     [[noreturn]] void IssueICE(const std::exception& exception)
+     {
+          if (auto* traced = dynamic_cast<const TracedException*>(&exception)) IssueICE(*traced);
+          ReportICE(exception.what(), platformlib::CaptureStack(), Cause(exception));
+     }
+
+     [[noreturn]] void IssueICE(std::string_view message)
+     {
+          ReportICE(message, platformlib::CaptureStack());
+     }
+
+     [[noreturn]] void IssueICE(std::string_view message, const NativeStackTrace& trace)
+     {
+          ReportICE(message, trace);
+     }
+
+#if ECPPS_HAS_STD_STACKTRACE
+     [[noreturn]] void IssueICE(std::string_view message, const std::stacktrace& trace)
+     {
+          ReportICE(message, platformlib::ResolveStack(trace));
+     }
 #endif
 
-struct NativeStackFrame
-{
-     std::uintptr_t instruction{};
-     std::uintptr_t moduleBase{};
-     std::string module;
-     std::string function;
-     std::string sourceFile;
-     std::uint32_t sourceLine{};
-     std::uint64_t displacement{};
-};
-
-using NativeStackTrace = std::vector<NativeStackFrame>;
-
-[[noreturn]] static void TerminatePostICE(void)
-{
-     std::fflush(stderr);
-     std::exit(EXIT_FAILURE);
-}
-
-[[maybe_unused]] static void ReportICE(std::string_view message)
-{
-     std::println("\x1b[41mInternal Compiler Error:\x1b[0m {}", message);
-
-
-
-     std::print("\x1b[0m");
-}
-
-#ifdef _WIN32
-
-static HANDLE GetCurrentProcessHandle(void) noexcept
-{
-     return ::GetCurrentProcess();
-}
-
-static bool InitialiseSymbols(void)
-{
-     static const bool isInitialised = []
+     void RegisterErrorCallbacks(void)
      {
-          const HANDLE process = GetCurrentProcessHandle();
-
-          ::SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS |
-                          SYMOPT_NO_PROMPTS);
-
-          return ::SymInitialize(process, nullptr, TRUE) != FALSE;
-     }();
-
-     return isInitialised;
-}
-
-constexpr DWORD GetMachineType(void) noexcept
-{
-#if defined(_M_X64) || defined(__x86_64__)
-     return IMAGE_FILE_MACHINE_AMD64;
-#elifdef _M_IX86
-     return IMAGE_FILE_MACHINE_I386;
-#elifdef _M_ARM64
-     return IMAGE_FILE_MACHINE_ARM64;
-#else
-#error Unsupported Windows architecture
-#endif
-}
-
-static void InitialiseStackFrame(STACKFRAME64& frame, const CONTEXT& context) noexcept
-{
-     frame = {};
-
-#if defined(_M_X64) || defined(__x86_64__)
-
-     frame.AddrPC.Offset = context.Rip;
-     frame.AddrPC.Mode = AddrModeFlat;
-     frame.AddrStack.Offset = context.Rsp;
-     frame.AddrStack.Mode = AddrModeFlat;
-     frame.AddrFrame.Offset = context.Rbp;
-     frame.AddrFrame.Mode = AddrModeFlat;
-
-#elifdef _M_IX86
-
-     frame.AddrPC.Offset = context.Eip;
-     frame.AddrPC.Mode = AddrModeFlat;
-     frame.AddrStack.Offset = context.Esp;
-     frame.AddrStack.Mode = AddrModeFlat;
-     frame.AddrFrame.Offset = context.Ebp;
-     frame.AddrFrame.Mode = AddrModeFlat;
-
-#elifdef _M_ARM64
-
-     frame.AddrPC.Offset = context.Pc;
-     frame.AddrPC.Mode = AddrModeFlat;
-     frame.AddrStack.Offset = context.Sp;
-     frame.AddrStack.Mode = AddrModeFlat;
-     frame.AddrFrame.Offset = context.Fp;
-     frame.AddrFrame.Mode = AddrModeFlat;
-
-#endif
-}
-
-static NativeStackFrame ResolveSymbol(HANDLE process, DWORD64 address)
-{
-     NativeStackFrame frame{};
-
-     frame.instruction = static_cast<std::uintptr_t>(address);
-
-     std::array<std::byte, sizeof(SYMBOL_INFO) + MAX_SYM_NAME> storage{};
-
-     auto* symbol = reinterpret_cast<PSYMBOL_INFO>(storage.data());
-
-     symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
-
-     symbol->MaxNameLen = MAX_SYM_NAME;
-
-     DWORD64 displacement = 0;
-
-     if (::SymFromAddr(process, address, &displacement, symbol))
-     {
-          frame.function = symbol->Name;
-          frame.displacement = displacement;
-          frame.moduleBase = static_cast<std::uintptr_t>(symbol->ModBase);
+          void (*const report)(std::string_view, const NativeStackTrace&) = IssueICE;
+          platformlib::InstallCrashHandler(report);
      }
-
-     IMAGEHLP_LINE64 line{};
-     line.SizeOfStruct = sizeof(line);
-
-     DWORD lineDisplacement = 0;
-
-     if (::SymGetLineFromAddr64(process, address, &lineDisplacement, &line))
-     {
-          if (line.FileName) frame.sourceFile = line.FileName;
-
-          frame.sourceLine = line.LineNumber;
-     }
-
-     IMAGEHLP_MODULE64 module{};
-     module.SizeOfStruct = sizeof(module);
-
-     if (::SymGetModuleInfo64(process, address, &module))
-     {
-          frame.module = module.ImageName;
-
-          if (frame.moduleBase == 0) frame.moduleBase = static_cast<std::uintptr_t>(module.BaseOfImage);
-     }
-
-     return frame;
-}
-
-static NativeStackTrace WalkContext(CONTEXT context)
-{
-     NativeStackTrace trace{};
-     trace.reserve(64);
-
-     if (!InitialiseSymbols()) return trace;
-
-     const HANDLE process = GetCurrentProcessHandle();
-
-     STACKFRAME64 frame{};
-     InitialiseStackFrame(frame, context);
-
-     constexpr std::size_t MaximumFrames = 128;
-
-     for (std::size_t i = 0; i < MaximumFrames; i++)
-     {
-          const DWORD64 address = frame.AddrPC.Offset;
-
-          if (address == 0) break;
-
-          trace.emplace_back(ResolveSymbol(process, address));
-
-          if (!::StackWalk64(GetMachineType(), process, ::GetCurrentThread(), &frame, &context, nullptr,
-                             ::SymFunctionTableAccess64, ::SymGetModuleBase64, nullptr))
-               break;
-     }
-
-     return trace;
-}
-
-[[noreturn]] void ecpps::IssueICE(std::string_view message, void* implementationDefined)
-{
-     const auto* context = static_cast<const CONTEXT*>(implementationDefined);
-
-     NativeStackTrace trace;
-
-     if (context) trace = WalkContext(*context);
-
-     ReportICE(message, trace);
-
-     TerminatePostICE();
-}
-
-static void IssueDiagnostics(void)
-{
-     std::string lastSourceName;
-     bool hasPrinted = false;
-     for (const auto& [sourceName, lpDiagnostics] : ecpps::g_diagnosticsReferences)
-     {
-          const auto& diagnostics = *lpDiagnostics;
-
-          if (diagnostics.diagnosticsList.empty()) continue;
-          if (hasPrinted && lastSourceName != sourceName) std::println(stderr, "");
-
-          for (const auto& diag : diagnostics.diagnosticsList) ecpps::diagnostics::PrintDiagnostic(sourceName, diag);
-
-          lastSourceName = sourceName;
-          hasPrinted = true;
-     }
-}
-
-static LONG WINAPI WinExceptionHandler(EXCEPTION_POINTERS* exceptionInfo)
-{
-     IssueDiagnostics();
-
-     switch (exceptionInfo->ExceptionRecord->ExceptionCode)
-     {
-     case EXCEPTION_ACCESS_VIOLATION:
-     {
-          void* faultingAddress = reinterpret_cast<void*>(exceptionInfo->ExceptionRecord->ExceptionInformation[1]);
-          bool isWrite = exceptionInfo->ExceptionRecord->ExceptionInformation[0] == 1;
-          std::string built;
-          if (isWrite) built = std::format("Access violation writing to {}", faultingAddress);
-          else
-               built = std::format("Access violation reading {}", faultingAddress);
-
-          ecpps::IssueICE(built, exceptionInfo->ContextRecord);
-     }
-     case EXCEPTION_INT_DIVIDE_BY_ZERO: ecpps::IssueICE("Divide by zero", exceptionInfo->ContextRecord);
-     default:
-          ecpps::IssueICE(
-               std::format("Unhandled exception has occurred: {}", exceptionInfo->ExceptionRecord->ExceptionCode),
-               exceptionInfo->ContextRecord);
-     }
-}
-
-#elifdef __linux__ // ^^^ _WIN32 / __linux__ vvv
-
-static void LinuxFatalSignalHandler([[maybe_unused]] int signalNumber, siginfo_t* action,
-                                    [[maybe_unused]] void* oldAction) noexcept
-{
-     ecpps::IssueICE("Unhandled Linux signal", action);
-}
-
-[[noreturn]] void ecpps::IssueICE(std::string_view message, [[maybe_unused]] void* implementationDefined)
-{
-     ReportICE(message, std::stacktrace::current());
-     TerminatePostICE();
-}
-
-#endif // ^^^ __linux__
-
-ecpps::TracedException::TracedException(std::string message)
-    : _message(std::move(message))
-{
-}
-ecpps::TracedException::TracedException(std::string message, std::exception_ptr inner)            // NOLINT
-    : _message(std::move(message)), _inner(std::move(inner)) // NOLINT
-{
-}
-[[noreturn]] void ecpps::IssueICE(const TracedException& exception)
-{
-     ReportICE(exception.what());
-     TerminatePostICE();
-}
-
-[[noreturn]] void ecpps::IssueICE(std::string_view message)
-{
-     IssueICE(message);
-}
-
-#undef sa_sigaction
-void ecpps::RegisterErrorCallbacks(void)
-{
-#ifdef _WIN32
-     SetUnhandledExceptionFilter(WinExceptionHandler);
-#elifdef __linux__
-     struct sigaction action{}; // I hate that sigaction refers to both a function and a class...
-     action.__sigaction_handler.sa_sigaction = &LinuxFatalSignalHandler;
-     ::sigemptyset(&action.sa_mask);
-
-     action.sa_flags = static_cast<int>(SA_SIGINFO | SA_RESETHAND);
-
-     constexpr auto signals = std::to_array({SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGTRAP});
-
-     for (const int signal : signals) ::sigaction(signal, &action, nullptr);
-#endif
-}
+} // namespace ecpps

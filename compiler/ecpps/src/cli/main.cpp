@@ -1,3 +1,4 @@
+#include <platformlib/Console.h>
 #include "Execution/Context.h"
 #include "Machine/ABI.h"
 #include "Machine/Encoders/API/Target.h"
@@ -6,13 +7,6 @@
 #include "Optimiser/selector.h"
 #include "Shared/RangeCompat.h"
 #include "TypeSystem/TypeBase.h"
-
-#ifdef _WIN32
-#include <Windows.h>
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -47,31 +41,10 @@
 #include <Parsing/Tokeniser.h>
 #include <Shared/Config.h>
 #include <Shared/Diagnostics.h>
+#include <platformlib/Runtime.h>
 
-#ifdef _WIN32
-static void EnableVirtualProcessing(void)
+namespace ecpps::cli
 {
-     const auto enable = [](const DWORD standardHandle)
-     {
-          auto* const handle = GetStdHandle(standardHandle);
-          if (handle == INVALID_HANDLE_VALUE) return;
-
-          DWORD mode{};
-          if (!GetConsoleMode(handle, &mode)) return;
-
-          mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-          SetConsoleMode(handle, mode);
-     };
-
-     enable(STD_OUTPUT_HANDLE);
-     enable(STD_ERROR_HANDLE);
-}
-#endif
-
-namespace
-{
-     using namespace ecpps;
-
      enum struct FileIterationStatus : bool
      {
           Success = true,
@@ -83,42 +56,6 @@ namespace
           std::string lastFileName{};
           bool hasPrinted{};
      };
-
-     [[nodiscard]] int FdDup(int fd)
-     {
-#ifdef _WIN32
-          return _dup(fd);
-#else
-          return dup(fd);
-#endif
-     }
-
-     void FdDup2(int from, int to)
-     {
-#ifdef _WIN32
-          _dup2(from, to);
-#else
-          dup2(from, to);
-#endif
-     }
-
-     void FdClose(int fd)
-     {
-#ifdef _WIN32
-          _close(fd);
-#else
-          close(fd);
-#endif
-     }
-
-     [[nodiscard]] int FdOf(std::FILE* file)
-     {
-#ifdef _WIN32
-          return _fileno(file);
-#else
-          return fileno(file);
-#endif
-     }
 
      class StageOutput
      {
@@ -136,41 +73,22 @@ namespace
                     return;
                }
 
-               std::fflush(stdout);
-
-               _saved = FdDup(FdOf(stdout));
-
-               if (_saved >= 0) FdDup2(FdOf(config.dumpFile), FdOf(stdout));
-
+               _redirect = platformlib::RedirectStandardOutput(config.dumpFile);
                if (headerInDump && !header.empty()) std::println("{}", header);
           }
 
-          ~StageOutput(void)
-          {
-               if (_saved < 0) return;
-
-               std::fflush(stdout);
-               FdDup2(_saved, FdOf(stdout));
-               FdClose(_saved);
-          }
-
-          StageOutput(const StageOutput&) = delete;
-          StageOutput& operator=(const StageOutput&) = delete;
-          StageOutput(StageOutput&&) = delete;
-          StageOutput& operator=(StageOutput&&) = delete;
-
      private:
-          int _saved = -1;
+          std::unique_ptr<platformlib::OutputRedirect> _redirect;
      };
 
-     [[nodiscard]] bool IsDiagnosticsCritical(const diagnostics::DiagnosticsMessage& diagnostic,
-                                              const CompilerConfig& config)
+     [[nodiscard]] static bool IsDiagnosticsCritical(const diagnostics::DiagnosticsMessage& diagnostic,
+                                                     const CompilerConfig& config)
      {
           return diagnostic->Level() == diagnostics::DiagnosticsLevel::Error ||
                  (config.warningsAreErrors && diagnostic->Level() == diagnostics::DiagnosticsLevel::Warning);
      }
 
-     [[nodiscard]] bool HasFatalDiagnostics(const SourceFile& source, const CompilerConfig& config)
+     [[nodiscard]] static bool HasFatalDiagnostics(const SourceFile& source, const CompilerConfig& config)
      {
           return std::ranges::any_of(source.diagnostics.diagnosticsList,
                                      [&config](const auto& diagnostic)
@@ -179,7 +97,7 @@ namespace
                                      });
      }
 
-     void PrintDiagnostics(SourceFile& source, DiagnosticOutputState& outputState)
+     static void PrintDiagnostics(SourceFile& source, DiagnosticOutputState& outputState)
      {
           for (const auto& diagnostic : source.diagnostics.diagnosticsList)
           {
@@ -190,15 +108,15 @@ namespace
           }
      }
 
-     [[nodiscard]] FileIterationStatus FinishDump(SourceFile& source, const CompilerConfig& config,
-                                                  DiagnosticOutputState& outputState)
+     [[nodiscard]] static FileIterationStatus FinishDump(SourceFile& source, const CompilerConfig& config,
+                                                         DiagnosticOutputState& outputState)
      {
           PrintDiagnostics(source, outputState);
 
           return HasFatalDiagnostics(source, config) ? FileIterationStatus::Failure : FileIterationStatus::Success;
      }
 
-     void PrintHexDump(std::span<const std::byte> bytes, std::size_t rowSize = 8)
+     static void PrintHexDump(std::span<const std::byte> bytes, std::size_t rowSize = 8)
      {
           if (bytes.empty()) return;
 
@@ -223,7 +141,7 @@ namespace
           }
      }
 
-     void PrintStringTable(const CompilerConfig& config)
+     static void PrintStringTable(const CompilerConfig& config)
      {
           std::println();
           std::println("String Table Dump:");
@@ -276,7 +194,7 @@ namespace
           std::println();
      }
 
-     void PrintVirtualInstructions(const SourceFile& source)
+     static void PrintVirtualInstructions(const SourceFile& source)
      {
           for (const auto& routine : source.compiledRoutines)
           {
@@ -299,7 +217,7 @@ namespace
           }
      }
 
-     void PrintPhysicalInstructions(const SourceFile& source, const abi::api::Target& target)
+     static void PrintPhysicalInstructions(const SourceFile& source, const abi::api::Target& target)
      {
           for (const auto& routine : source.compiledRoutines)
           {
@@ -310,8 +228,8 @@ namespace
           }
      }
 
-     void PrintEmittedRoutines(const std::vector<std::byte>& generatedMachineCode,
-                               const std::vector<std::pair<std::string, std::size_t>>& functions)
+     static void PrintEmittedRoutines(const std::vector<std::byte>& generatedMachineCode,
+                                      const std::vector<std::pair<std::string, std::size_t>>& functions)
      {
           if (functions.empty()) return;
 
@@ -341,7 +259,7 @@ namespace
           }
      }
 
-     void PrintTypeStatistics(void)
+     static void PrintTypeStatistics(void)
      {
           std::println("Instantiated \x1b[92m{}\x1b[0m types:", ir::GetTypeContext().Count());
 
@@ -366,7 +284,7 @@ namespace
           }
      }
 
-     void PrintTemplates(void)
+     static void PrintTemplates(void)
      {
           const auto& templates = ir::GetTypeContext().Templates();
           std::println("Registered \x1b[92m{}\x1b[0m templates:", templates.size());
@@ -380,13 +298,12 @@ namespace
           std::vector<ast::NodePointer> nodes;
      };
 
-     [[nodiscard]] FileIterationStatus DoFileIteration(SourceFile& source, CompilerConfig& config,
-                                                       std::vector<std::byte>& generatedMachineCode,
-                                                       std::vector<std::pair<std::string, std::size_t>>& functions,
-                                                       codegen::CodeEmitter& emitter, std::size_t& mainOffset,
-                                                       abi::api::Target& target, DiagnosticOutputState& outputState)
+     [[nodiscard]] static FileIterationStatus DoFileIteration(
+          SourceFile& source, CompilerConfig& config, std::vector<std::byte>& generatedMachineCode,
+          std::vector<std::pair<std::string, std::size_t>>& functions, codegen::CodeEmitter& emitter,
+          std::size_t& mainOffset, abi::api::Target& target, DiagnosticOutputState& outputState)
      {
-          g_diagnosticsReferences.emplace(source.name, &source.diagnostics);
+          iceContext = {source.name, "Preprocessing"};
 
           try
           {
@@ -437,6 +354,7 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::Preprocessor)) return FinishDump(source, config, outputState);
 
+               iceContext.stage = "Tokenization";
                const auto tokens = Tokeniser::Tokenise(ppTokens, astContext);
 
                if (config.IsVerbose(VerboseFeature::Tokens))
@@ -447,6 +365,7 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::Tokens)) return FinishDump(source, config, outputState);
 
+               iceContext.stage = "Parsing";
                ast::AST astParser{tokens, source.diagnostics};
                auto& ast = sourceAST->nodes;
                ast = astParser.Parse(astContext);
@@ -460,6 +379,7 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::AST)) return FinishDump(source, config, outputState);
 
+               iceContext.stage = "IR generation";
                BumpAllocator irAllocator;
                ir::Context context{source.diagnostics, irAllocator};
                context.astOwner = {sourceAST, &ast};
@@ -472,6 +392,7 @@ namespace
 
                     for (const auto& node : ir) std::println("{}", node->ToString(0));
                }
+               iceContext.stage = "Optimization";
                const auto selectedPasses = optimisations::SelectPasses(config.optimisations, irAllocator);
                for (const auto& pass : selectedPasses) ir = pass.Run(std::move(ir));
                if (config.IsVerbose(VerboseFeature::OptimisedIR))
@@ -486,6 +407,7 @@ namespace
                context.astOwner.reset();
                sourceAST.reset();
 
+               iceContext.stage = "Code generation";
                codegen::AssemblyContext asmContext{config};
                codegen::Compile(asmContext, config, source, ir, &target);
 
@@ -497,6 +419,7 @@ namespace
 
                if (config.StopsAfter(VerboseFeature::VInst)) return FinishDump(source, config, outputState);
 
+               iceContext.stage = "Assembly";
                for (auto& routine : source.compiledRoutines)
                {
                     target.encoder->SetFunctionCallTable(routine.copyOfUsageTable);
@@ -567,62 +490,22 @@ namespace
 
                if (HasFatalDiagnostics(source, config)) return FileIterationStatus::Failure;
           }
-          catch (const TracedException& exception)
-          {
-               try
-               {
-                    PrintDiagnostics(source, outputState);
-               }
-               catch (const TracedException& nested)
-               {
-                    IssueICE(nested);
-               }
-               catch (const std::exception& nested)
-               {
-                    IssueICE(nested.what());
-               }
-
-               IssueICE(exception);
-          }
-          catch (const std::exception& exception)
-          {
-               try
-               {
-                    PrintDiagnostics(source, outputState);
-               }
-               catch (const TracedException& nested)
-               {
-                    IssueICE(nested);
-               }
-               catch (const std::exception& nested)
-               {
-                    IssueICE(nested.what());
-               }
-
-               IssueICE(exception.what());
-          }
           catch (...)
           {
                try
                {
                     PrintDiagnostics(source, outputState);
                }
-               catch (const TracedException& nested)
+               catch (...)
                {
-                    IssueICE(nested);
                }
-               catch (const std::exception& nested)
-               {
-                    IssueICE(nested.what());
-               }
-
-               IssueICE("unknown");
+               throw;
           }
 
           return FileIterationStatus::Success;
      }
 
-     [[nodiscard]] bool ConfigureABI(const CompilerConfig& config)
+     [[nodiscard]] static bool ConfigureABI(const CompilerConfig& config)
      {
           using typeSystem::TypeKind;
 
@@ -647,7 +530,7 @@ namespace
           return true;
      }
 
-     [[nodiscard]] std::unique_ptr<codegen::CodeEmitter> CreateEmitter(const CompilerConfig& config)
+     [[nodiscard]] static std::unique_ptr<codegen::CodeEmitter> CreateEmitter(const CompilerConfig& config)
      {
           auto emitter = codegen::CodeEmitter::New(abi::ABI::Current().Isa());
 
@@ -663,7 +546,7 @@ namespace
           return emitter;
      }
 
-     [[nodiscard]] int WriteOutput(const CompilerConfig& config, const std::vector<std::byte>& imageBytes)
+     [[nodiscard]] static int WriteOutput(const CompilerConfig& config, const std::vector<std::byte>& imageBytes)
      {
           std::ofstream output(config.outputImage, std::ios::binary);
 
@@ -686,222 +569,227 @@ namespace
 
           return 0;
      }
-} // namespace
 
-int main(int argc, char* argv[])
-{
-#ifdef _WIN32
-     EnableVirtualProcessing();
-#endif
-
-     ecpps::RegisterErrorCallbacks();
-
-     try
+     static int RunCompiler(int argc, char* argv[])
      {
-          const auto startTime = std::chrono::steady_clock::now();
+          platformlib::EnableTerminalColours();
+          RegisterErrorCallbacks();
 
-          ecpps::abi::BackendRegistry::RegisterTargets();
-
-          ecpps::CompilerConfig config{argc, argv};
-
-          const auto includeDirectory = ecpps::fs::DetectIncludeDirectory();
-          if (includeDirectory) config.includeDirectories.emplace_back(includeDirectory.path.string());
-          else
-               std::println(stderr, "ecpps: warning: {}", includeDirectory.error);
-
-          ecpps::fs::GetSourceScanner().configuration = &config;
-
-          ecpps::SourceMap sources{config};
-
-          if (sources.files.empty())
+          try
           {
-               std::println("\x1b[31mNo input files\x1b[0m");
+               iceContext.stage = "Initialisation";
+               SetICECommandLine(argc, argv);
+               const auto startTime = std::chrono::steady_clock::now();
 
-               return -1;
-          }
+               abi::BackendRegistry::RegisterTargets();
 
-          const auto targetContext = config.target;
+               CompilerConfig config{argc, argv};
 
-          if (config.IsVerbose())
-          {
-               std::println("ISA: {}", targetContext.isa);
-               std::println("Platform: {}", targetContext.platform);
-               std::println("SDK: {}", targetContext.sdk);
-               std::println("CPU: {}", targetContext.cpu);
-          }
+               const auto includeDirectory = fs::DetectIncludeDirectory();
+               if (includeDirectory) config.includeDirectories.emplace_back(includeDirectory.path.string());
+               else
+                    std::println(stderr, "ecpps: warning: {}", includeDirectory.error);
 
-          ecpps::ir::GetTypeContext().optimisations = config.optimisations;
+               fs::GetSourceScanner().configuration = &config;
 
-          if (!ConfigureABI(config)) return -1;
+               SourceMap sources{config};
 
-          auto& target = ecpps::abi::BackendRegistry::Get(targetContext);
-
-          if (target.encoder == nullptr)
-          {
-               std::println("\x1b[31mNo instruction encoder is available "
-                            "for the selected target\x1b[0m");
-
-               return -1;
-          }
-
-          if (target.platform == nullptr)
-          {
-               std::println("\x1b[31mNo platform backend is available "
-                            "for the selected target\x1b[0m");
-
-               return -1;
-          }
-
-          if (target.sdk == nullptr)
-          {
-               std::println("\x1b[31mNo SDK backend is available "
-                            "for the selected target\x1b[0m");
-
-               return -1;
-          }
-
-          const auto macroNames = target.encoder->PredefinedMacroNames();
-          const auto macros =
-               macroNames | std::views::transform(
-                                 [](const std::string_view name)
-                                 {
-                                      return MacroReplacement{std::string{name}, std::nullopt, "", false};
-                                 });
-          ecpps::detail::AppendRange(config.predefinedMacros, macros);
-
-          target.encoder->ApplyOptimisations(config.optimisations);
-          target.platform->PrepareABI();
-          ecpps::abi::ABI::Current().booleanLayout = target.encoder->BooleanLayout();
-          ecpps::abi::ABI::Current().booleanValueWidth = target.encoder->BooleanValueWidth();
-          ecpps::abi::ABI::Current().pointerLayout = target.encoder->PointerLayout();
-          ecpps::abi::ABI::Current().nullPointer = target.encoder->NullPointerRepresentation();
-
-          auto emitter = CreateEmitter(config);
-
-          if (emitter == nullptr) return -1;
-
-          std::unique_ptr<std::FILE, decltype(&std::fclose)> dumpFile{nullptr, &std::fclose};
-
-          if (config.dumpToFile)
-          {
-               dumpFile.reset(std::fopen(config.outputImage.c_str(), "wb"));
-
-               if (!dumpFile)
+               if (sources.files.empty())
                {
-                    std::println("\x1b[31mFailed to open dump file: {}\x1b[0m", config.outputImage);
+                    std::println("\x1b[31mNo input files\x1b[0m");
 
                     return -1;
                }
 
-               config.dumpFile = dumpFile.get();
-          }
+               const auto targetContext = config.target;
 
-          std::vector<std::byte> generatedMachineCode;
-          std::vector<std::pair<std::string, std::size_t>> functions;
+               if (config.IsVerbose())
+               {
+                    std::println("ISA: {}", targetContext.isa);
+                    std::println("Platform: {}", targetContext.platform);
+                    std::println("SDK: {}", targetContext.sdk);
+                    std::println("CPU: {}", targetContext.cpu);
+               }
 
-          std::size_t mainOffset{};
+               ir::GetTypeContext().optimisations = config.optimisations;
 
-          generatedMachineCode.reserve(4096);
-          functions.reserve(128);
+               if (!ConfigureABI(config)) return -1;
 
-          ecpps::g_diagnosticsReferences.reserve(sources.files.size());
+               auto& target = abi::BackendRegistry::Get(targetContext);
 
-          bool hadErrors = false;
-          DiagnosticOutputState diagnosticOutputState{};
+               if (target.encoder == nullptr)
+               {
+                    std::println("\x1b[31mNo instruction encoder is available "
+                                 "for the selected target\x1b[0m");
 
-          for (auto& source : sources.files)
-          {
-               const auto result = DoFileIteration(source, config, generatedMachineCode, functions, *emitter,
-                                                   mainOffset, target, diagnosticOutputState);
+                    return -1;
+               }
 
-               hadErrors |= result == FileIterationStatus::Failure;
-          }
+               if (target.platform == nullptr)
+               {
+                    std::println("\x1b[31mNo platform backend is available "
+                                 "for the selected target\x1b[0m");
 
-          if (hadErrors)
-          {
+                    return -1;
+               }
+
+               if (target.sdk == nullptr)
+               {
+                    std::println("\x1b[31mNo SDK backend is available "
+                                 "for the selected target\x1b[0m");
+
+                    return -1;
+               }
+
+               const auto macroNames = target.encoder->PredefinedMacroNames();
+               const auto macros =
+                    macroNames | std::views::transform(
+                                      [](const std::string_view name)
+                                      {
+                                           return MacroReplacement{std::string{name}, std::nullopt, "", false};
+                                      });
+               detail::AppendRange(config.predefinedMacros, macros);
+
+               target.encoder->ApplyOptimisations(config.optimisations);
+               target.platform->PrepareABI();
+               abi::ABI::Current().booleanLayout = target.encoder->BooleanLayout();
+               abi::ABI::Current().booleanValueWidth = target.encoder->BooleanValueWidth();
+               abi::ABI::Current().pointerLayout = target.encoder->PointerLayout();
+               abi::ABI::Current().nullPointer = target.encoder->NullPointerRepresentation();
+
+               auto emitter = CreateEmitter(config);
+
+               if (emitter == nullptr) return -1;
+
+               std::unique_ptr<std::FILE, decltype(&std::fclose)> dumpFile{nullptr, &std::fclose};
+
+               if (config.dumpToFile)
+               {
+                    dumpFile.reset(platformlib::OpenBinaryOutput(config.outputImage.c_str()));
+
+                    if (!dumpFile)
+                    {
+                         std::println("\x1b[31mFailed to open dump file: {}\x1b[0m", config.outputImage);
+
+                         return -1;
+                    }
+
+                    config.dumpFile = dumpFile.get();
+               }
+
+               std::vector<std::byte> generatedMachineCode;
+               std::vector<std::pair<std::string, std::size_t>> functions;
+
+               std::size_t mainOffset{};
+
+               generatedMachineCode.reserve(4096);
+               functions.reserve(128);
+
+               bool hadErrors = false;
+               DiagnosticOutputState diagnosticOutputState{};
+
+               for (auto& source : sources.files)
+               {
+                    const auto result = DoFileIteration(source, config, generatedMachineCode, functions, *emitter,
+                                                        mainOffset, target, diagnosticOutputState);
+
+                    iceContext = {};
+                    hadErrors |= result == FileIterationStatus::Failure;
+               }
+
+               if (hadErrors)
+               {
+                    const auto endTime = std::chrono::steady_clock::now();
+
+                    std::println("Compilation failed. {} elapsed", endTime - startTime);
+
+                    return -1;
+               }
+
+               if (config.dumpToFile)
+               {
+                    dumpFile.reset();
+                    config.dumpFile = nullptr;
+
+                    std::println("Wrote {}", std::filesystem::absolute(config.outputImage).string());
+
+                    return 0;
+               }
+
+               if (config.IsVerbose(VerboseFeature::Templates) || config.IsVerbose(VerboseFeature::FinalEmit))
+                    PrintTemplates();
+               if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintStringTable(config);
+
+               iceContext.stage = "Linking";
+               if (config.IsVerbose()) std::println("Linking objects...");
+
+               std::vector<std::byte> codeSection;
+
+               config.stringArray.emplace_back(u8'\0');
+
+               const auto stringBytes = config.stringArray |
+                                        std::views::transform(
+                                             [](const char8_t character)
+                                             {
+                                                  return static_cast<std::byte>(character);
+                                             }) |
+                                        detail::ToVector;
+
+               const auto imageBytes = linker::Linker::SelectAndLink(
+                    config, generatedMachineCode, functions, mainOffset, emitter->linkerForwardedRelocations,
+                    codeSection, emitter->stringRelocation, 4, stringBytes);
+
+               if (imageBytes.empty())
+               {
+                    std::println("\x1b[31mNo linker was selected or "
+                                 "the linker produced no output.\x1b[0m");
+
+                    return -1;
+               }
+
+               if (config.IsVerbose(VerboseFeature::FinalEmit))
+               {
+                    std::println();
+                    std::println("Emitted {} bytes, of which {} are code:", imageBytes.size(), codeSection.size());
+
+                    PrintHexDump(codeSection);
+               }
+
+               if (WriteOutput(config, imageBytes) != 0) return -1;
+
+               const auto outputPath = std::filesystem::absolute(config.outputImage);
+
                const auto endTime = std::chrono::steady_clock::now();
 
-               std::println("Compilation failed. {} elapsed", endTime - startTime);
+               if (config.IsVerbose())
+               {
+                    std::println("Fully linked {}", outputPath.string());
 
-               return -1;
-          }
+                    std::println(
+                         "Compilation successful. {}ms elapsed",
+                         static_cast<double>(
+                              std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime).count()) /
+                              1000.0);
+               }
 
-          if (config.dumpToFile)
-          {
-               dumpFile.reset();
-               config.dumpFile = nullptr;
+               if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintTypeStatistics();
 
-               std::println("Wrote {}", std::filesystem::absolute(config.outputImage).string());
+               if (config.useDebugger) return debugging::Debugger::SelectAndDebug(config, outputPath);
 
                return 0;
           }
-
-          if (config.IsVerbose(VerboseFeature::Templates) || config.IsVerbose(VerboseFeature::FinalEmit))
-               PrintTemplates();
-          if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintStringTable(config);
-
-          if (config.IsVerbose()) std::println("Linking objects...");
-
-          std::vector<std::byte> codeSection;
-
-          config.stringArray.emplace_back(u8'\0');
-
-          const auto stringBytes = config.stringArray |
-                                   std::views::transform(
-                                        [](const char8_t character)
-                                        {
-                                             return static_cast<std::byte>(character);
-                                        }) |
-                                   ecpps::detail::ToVector;
-
-          const auto imageBytes = ecpps::linker::Linker::SelectAndLink(
-               config, generatedMachineCode, functions, mainOffset, emitter->linkerForwardedRelocations, codeSection,
-               emitter->stringRelocation, 4, stringBytes);
-
-          if (imageBytes.empty())
+          catch (const std::exception& exception)
           {
-               std::println("\x1b[31mNo linker was selected or "
-                            "the linker produced no output.\x1b[0m");
-
-               return -1;
+               IssueICE(exception);
           }
-
-          if (config.IsVerbose(VerboseFeature::FinalEmit))
+          catch (...)
           {
-               std::println();
-               std::println("Emitted {} bytes, of which {} are code:", imageBytes.size(), codeSection.size());
-
-               PrintHexDump(codeSection);
+               IssueICE("unknown");
           }
-
-          if (WriteOutput(config, imageBytes) != 0) return -1;
-
-          const auto outputPath = std::filesystem::absolute(config.outputImage);
-
-          const auto endTime = std::chrono::steady_clock::now();
-
-          if (config.IsVerbose())
-          {
-               std::println("Fully linked {}", outputPath.string());
-
-               std::println("Compilation successful. {}ms elapsed",
-                            static_cast<double>(
-                                 std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime).count()) /
-                                 1000.0);
-          }
-
-          if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintTypeStatistics();
-
-          if (config.useDebugger) return ecpps::debugging::Debugger::SelectAndDebug(config, outputPath);
-
-          return 0;
      }
-     catch (const std::exception& exception)
-     {
-          ecpps::IssueICE(exception.what());
-     }
-     catch (...)
-     {
-          ecpps::IssueICE("unknown");
-     }
+} // namespace ecpps::cli
+
+int main(int argc, char* argv[])
+{
+     return ecpps::cli::RunCompiler(argc, argv);
 }

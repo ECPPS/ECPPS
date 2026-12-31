@@ -1,3 +1,5 @@
+#define NOMINMAX
+
 #include "BumpAllocator.h"
 
 #include <algorithm>

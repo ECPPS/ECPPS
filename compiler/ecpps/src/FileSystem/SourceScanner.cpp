@@ -1,5 +1,6 @@
 #include "SourceScanner.h"
 #include <fstream>
+#include "Shared/Diagnostics.h"
 
 const std::filesystem::path& ecpps::fs::SourceScanner::ResolveInclude(const std::filesystem::path& currentPath,
                                                                       const std::string& name, IncludeType type)
@@ -32,7 +33,7 @@ const std::string& ecpps::fs::SourceScanner::GetFileContents(const std::filesyst
 {
      if (this->_contentsCache.contains(path)) return this->_contentsCache.at(path);
      std::ifstream file(path);
-     if (!file.is_open()) throw std::runtime_error("Failed to open file: " + path.string());
+     if (!file.is_open()) throw TracedException(std::runtime_error("Failed to open file: " + path.string()));
      std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
      if (contents.starts_with("\xEF\xBB\xBF")) contents.erase(0, 3); // remove BOM
      return this->_contentsCache.try_emplace(path, std::move(contents)).first->second;

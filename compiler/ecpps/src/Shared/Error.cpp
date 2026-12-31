@@ -1,7 +1,7 @@
 #include "Error.h"
+#include <platformlib/Runtime.h>
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <optional>
@@ -45,13 +45,15 @@ namespace
 
      [[nodiscard]] bool IsUtf8Locale(void)
      {
-          const char* locale = std::getenv("LC_ALL");
-          if (locale == nullptr || *locale == '\0') locale = std::getenv("LC_CTYPE");
-          if (locale == nullptr || *locale == '\0') locale = std::getenv("LANG");
-          if (locale == nullptr) return false;
+          std::string locale;
+          for (const auto* name : {"LC_ALL", "LC_CTYPE", "LANG"})
+          {
+               locale = ecpps::platformlib::EnvironmentVariable(name);
+               if (!locale.empty()) break;
+          }
 
           std::string normalised;
-          for (const auto character : std::string_view{locale})
+          for (const auto character : locale)
                normalised.push_back(character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a')
                                                                          : static_cast<char>(character));
 

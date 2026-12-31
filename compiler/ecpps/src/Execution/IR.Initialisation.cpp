@@ -782,7 +782,8 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 
                TypeRequest arrayRequest{};
                arrayRequest.kind = TypeKind::Compound;
-               arrayRequest.data = BoundedArrayRequest{.elementType = variableType, .size = static_cast<std::size_t>(length)};
+               arrayRequest.data =
+                    BoundedArrayRequest{.elementType = variableType, .size = static_cast<std::size_t>(length)};
 
                variableType = GetTypeContext().Get(arrayRequest);
           }
@@ -797,7 +798,8 @@ void ecpps::ir::IR::ParseVariableDeclaration(const ast::VariableDeclarationNode&
 
                TypeRequest arrayRequest{};
                arrayRequest.kind = TypeKind::Compound;
-               arrayRequest.data = BoundedArrayRequest{.elementType = variableType, .size = static_cast<std::size_t>(*inferredLength)};
+               arrayRequest.data =
+                    BoundedArrayRequest{.elementType = variableType, .size = static_cast<std::size_t>(*inferredLength)};
                if (!RequireComplete(variableType, decl.name->Source(), "an array element type"))
                {
                     arrayBoundsFailed = true;

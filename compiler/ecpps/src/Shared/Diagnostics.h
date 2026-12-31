@@ -1,10 +1,12 @@
 #pragma once
 
+#include <platformlib/StackTrace.h>
 #include <platformlib/platformlib.h>
+#include <concepts>
 #include <exception>
-//#include <stacktrace>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "Error.h"
 
@@ -19,14 +21,26 @@ namespace ecpps
           std::vector<diagnostics::DiagnosticsMessage> diagnosticsList{};
      };
 
+     using platformlib::NativeStackFrame;
+     using platformlib::NativeStackTrace;
+
+     struct ICEContext
+     {
+          std::string source;
+          std::string stage;
+     };
+
+     extern thread_local ICEContext iceContext;
+     void SetICECommandLine(int argc, char* argv[]);
+
      class TracedException final : public std::exception
      {
      public:
           explicit TracedException(std::string message);
           explicit TracedException(std::string message, std::exception_ptr inner);
-          explicit TracedException(const std::exception& exception)
-              : _message(exception.what()),
-                _inner(std::make_exception_ptr(exception))
+          template <std::derived_from<std::exception> Exception>
+          explicit TracedException(const Exception& exception)
+              : _message(exception.what()), _inner(std::make_exception_ptr(exception))
           {
           }
 
@@ -34,9 +48,9 @@ namespace ecpps
           {
                return this->_message.c_str();
           }
-          [[nodiscard]] void Trace(void) const noexcept
+          [[nodiscard]] const NativeStackTrace& Trace() const noexcept
           {
-//               return this->_trace;
+               return _trace;
           }
           [[nodiscard]] const std::exception_ptr& Inner(void) const noexcept
           {
@@ -45,16 +59,17 @@ namespace ecpps
 
      private:
           std::string _message;
-//          std::stacktrace _trace;
+          NativeStackTrace _trace = platformlib::CaptureStack();
           std::exception_ptr _inner;
      };
 
      [[noreturn]] void IssueICE(const TracedException& exception);
      [[noreturn]] void IssueICE(std::string_view message);
-//     [[noreturn]] void IssueICE(std::string_view message, const std::stacktrace& trace);
-     [[noreturn]] void IssueICE(std::string_view message, void* implementationDefined);
-
-     extern std::unordered_map<std::string, ecpps::Diagnostics*> g_diagnosticsReferences;
+     [[noreturn]] void IssueICE(std::string_view message, const NativeStackTrace& trace);
+#if ECPPS_HAS_STD_STACKTRACE
+     [[noreturn]] void IssueICE(std::string_view message, const std::stacktrace& trace);
+#endif
+     [[noreturn]] void IssueICE(const std::exception& exception);
 
      void RegisterErrorCallbacks(void);
 } // namespace ecpps

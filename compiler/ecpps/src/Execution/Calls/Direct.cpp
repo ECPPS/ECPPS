@@ -709,7 +709,8 @@ ecpps::Expression ecpps::ir::IR::ParseNamedCall(const ast::CallOperatorNode& nod
           const auto& parts = qid->Path();
 
           if (parts.empty()) return nullptr;
-          if (typeid(*parts.front()) == typeid(ast::GlobalScopeNode)) isFromGlobalNamespace = true;
+          const auto& firstPart = *parts.front();
+          if (typeid(firstPart) == typeid(ast::GlobalScopeNode)) isFromGlobalNamespace = true;
 
           for (std::size_t i = +isFromGlobalNamespace; i + 1 < parts.size(); i++)
           {

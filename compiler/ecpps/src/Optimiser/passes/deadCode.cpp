@@ -180,8 +180,7 @@ ecpps::optimisations::PassInput ecpps::optimisations::DeadCodePass::Execute(Pass
           while (removed)
           {
                removed = false;
-               // Erase a ParameterNode before its AllocationNode, which owns the referenced register.
-               for (std::size_t index = body.size(); index > 0; --index)
+               for (std::size_t index = body.size(); index > 0; index--)
                {
                     auto iterator = body.begin() + static_cast<std::ptrdiff_t>(index - 1);
                     if (*iterator == nullptr || !IsRemovable(**iterator))
