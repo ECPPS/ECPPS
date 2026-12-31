@@ -64,15 +64,15 @@ namespace ecpps
 
           static bool IsDigit(const char ch)
           {
-               return std::isdigit(ch) != 0;
+               return std::isdigit(static_cast<unsigned char>(ch)) != 0;
           }
           static bool IsCharacterBeginning(const char ch)
           {
-               return std::isalpha(ch) != 0 || ch == '_';
+               return std::isalpha(static_cast<unsigned char>(ch)) != 0 || ch == '_';
           }
           static bool IsCharacterContinuation(const char ch)
           {
-               return std::isalnum(ch) != 0 || ch == '_';
+               return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_';
           }
           static bool IsOperatorOrPunctuator(const std::string& string);
           static bool IsOperatorOrPunctuatorBeginning(char ch);

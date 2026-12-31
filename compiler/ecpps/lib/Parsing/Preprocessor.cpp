@@ -104,7 +104,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                     if (macro.name == "__LINE__") macro.contents = std::to_string(location.line);
                continue;
           }
-          if (std::isspace(character) != 0) continue;
+          if (std::isspace(static_cast<unsigned char>(character)) != 0) continue;
 
           if (character == '#' && location.position == 1)
           {
@@ -192,7 +192,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                }
                else if (directive == "define")
                {
-                    while (sourceIterator != source.end() && (std::isspace(*sourceIterator) != 0)) ++sourceIterator;
+                    while (sourceIterator != source.end() &&
+                           (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
+                         sourceIterator++;
 
                     std::string macroName;
                     if (sourceIterator != source.end() && IsCharacterBeginning(*sourceIterator))
@@ -235,7 +237,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                          parameters = params;
                          if (sourceIterator != source.end()) ++sourceIterator; // skip ')'
                     }
-                    while (sourceIterator != source.end() && (std::isspace(*sourceIterator) != 0)) ++sourceIterator;
+                    while (sourceIterator != source.end() &&
+                           (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
+                         sourceIterator++;
 
                     std::string contents;
                     while (sourceIterator != source.end() && *sourceIterator != '\n' && *sourceIterator != '\r')
@@ -255,7 +259,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                     bool isIfndef = (directive == "ifndef");
 
                     // Parse macro name
-                    while (sourceIterator != source.end() && (std::isspace(*sourceIterator) != 0)) ++sourceIterator;
+                    while (sourceIterator != source.end() &&
+                           (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
+                         sourceIterator++;
                     std::string macroName{};
                     while (sourceIterator != source.end() && IsCharacterContinuation(*sourceIterator))
                          macroName += *sourceIterator++;
@@ -285,7 +291,8 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                               wasConditionMet = false;
                               auto peekIt = sourceIterator;
                               Advance(peekIt);
-                              while (peekIt != source.end() && (std::isspace(*peekIt) != 0)) Advance(peekIt);
+                              while (peekIt != source.end() && (std::isspace(static_cast<unsigned char>(*peekIt)) != 0))
+                                   Advance(peekIt);
 
                               std::string nextDirective;
                               while (peekIt != source.end() && IsCharacterContinuation(*peekIt))
@@ -313,7 +320,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                                    }
                                    else if (nextDirective == "elif")
                                    {
-                                        while (peekIt != source.end() && (std::isspace(*peekIt) != 0)) Advance(peekIt);
+                                        while (peekIt != source.end() &&
+                                               (std::isspace(static_cast<unsigned char>(*peekIt)) != 0))
+                                             Advance(peekIt);
 
                                         std::string elifCondition;
                                         while (peekIt != source.end() && IsCharacterContinuation(*peekIt))
@@ -336,7 +345,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                                         wasConditionMet = false;
                                         bool isElifndef = (nextDirective == "elifndef");
 
-                                        while (peekIt != source.end() && (std::isspace(*peekIt) != 0)) Advance(peekIt);
+                                        while (peekIt != source.end() &&
+                                               (std::isspace(static_cast<unsigned char>(*peekIt)) != 0))
+                                             Advance(peekIt);
 
                                         std::string elifMacroName;
                                         while (peekIt != source.end() && IsCharacterContinuation(*peekIt))
@@ -381,7 +392,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                }
                else if (directive == "undef")
                {
-                    while (sourceIterator != source.end() && (std::isspace(*sourceIterator) != 0)) ++sourceIterator;
+                    while (sourceIterator != source.end() &&
+                           (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
+                         sourceIterator++;
 
                     std::string macroName;
                     while (sourceIterator != source.end() && IsCharacterContinuation(*sourceIterator))
@@ -606,12 +619,13 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                }
 
                auto suffixIt = std::next(sourceIterator);
-               if (suffixIt != source.end() && ((std::isalpha(*suffixIt) != 0) || *suffixIt == '_'))
+               if (suffixIt != source.end() &&
+                   ((std::isalpha(static_cast<unsigned char>(*suffixIt)) != 0) || *suffixIt == '_'))
                {
                     std::string suffix;
                     auto it = suffixIt;
 
-                    while (it != source.end() && ((std::isalnum(*it) != 0) || *it == '_'))
+                    while (it != source.end() && ((std::isalnum(static_cast<unsigned char>(*it)) != 0) || *it == '_'))
                     {
                          suffix += *it;
                          ++it;
