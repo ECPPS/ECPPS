@@ -13,6 +13,10 @@
 #include <vector>
 
 // NOLINTBEGIN(cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-macros"
+#endif
 
 #ifdef IMAGE_SIZEOF_FILE_HEADER
 #undef IMAGE_SIZEOF_FILE_HEADER
@@ -260,6 +264,9 @@
 #define IMAGE_DIRECTORY_ENTRY_IAT 12            // Import Address Table
 #define IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT 13   // Delay Load Import Descriptors
 #define IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR 14 // COM Runtime descriptor
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 #ifdef min
 #undef min

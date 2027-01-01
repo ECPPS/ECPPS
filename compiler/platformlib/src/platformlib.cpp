@@ -28,6 +28,8 @@ template <> struct ecpps::platformlib::PointerInterconvertibility<ecpps::platfor
 #include <cstdint>
 #include <vector>
 
+ecpps::platformlib::NativeException::~NativeException(void) = default;
+
 ecpps::platformlib::DebuggerContext& ecpps::platformlib::debugger::New(void)
 {
 #ifdef _WIN32

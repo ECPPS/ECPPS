@@ -12,6 +12,11 @@ namespace ecpps::platformlib
           explicit NativeException(const std::string& message) : runtime_error(message)
           {
           }
+          NativeException(const NativeException&) = default;
+          NativeException(NativeException&&) noexcept = default;
+          NativeException& operator=(const NativeException&) = default;
+          NativeException& operator=(NativeException&&) noexcept = default;
+          ~NativeException(void) override;
      };
      template <typename TFrom, typename TTo> struct PointerInterconvertibility
      {

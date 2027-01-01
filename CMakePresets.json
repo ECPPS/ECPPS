@@ -50,7 +50,10 @@
 			"name": "clang-warnings",
 			"hidden": true,
 			"environment": {
-				"ECPPS_CXX_WARNINGS": "-Weverything $env{ECPPS_CXX_COMPAT} $env{ECPPS_C_COMPAT} $env{ECPPS_PLATFORM_COMPAT}",
+				"ECPPS_CXX_WARNINGS": "-Weverything $env{ECPPS_CXX_COMPAT} $env{ECPPS_C_COMPAT} $env{ECPPS_PLATFORM_COMPAT} $env{ECPPS_LAYOUT_WARNINGS} $env{ECPPS_STYLE_WARNINGS} $env{ECPPS_ANALYSIS_WARNINGS}",
+				"ECPPS_LAYOUT_WARNINGS": "-Wno-padded -Wno-weak-vtables -Wno-global-constructors -Wno-exit-time-destructors -Wno-unique-object-duplication",
+				"ECPPS_STYLE_WARNINGS": "-Wno-shadow-field-in-constructor -Wno-shadow-uncaptured-local -Wno-switch-default -Wno-covered-switch-default -Wno-switch-enum -Wno-ctad-maybe-unsupported -Wno-nrvo",
+				"ECPPS_ANALYSIS_WARNINGS": "-Wno-lifetime-safety-suggestions -Wno-lifetime-safety-invalidation -Wno-lifetime-safety-return-stack-addr-moved -Wno-lifetime-safety-use-after-scope-moved -Wno-unsafe-buffer-usage",
 				"ECPPS_CXX_COMPAT": "-Wno-c++98-compat -Wno-c++98-compat-pedantic -Wno-c++11-compat-pedantic -Wno-c++14-compat-pedantic -Wno-c++17-compat-pedantic -Wno-c++20-compat-pedantic -Wno-c++23-compat -Wno-c++2c-compat -Wno-pre-c++2d-compat-pedantic",
 				"ECPPS_C_COMPAT": "-Wno-c++-compat -Wno-c99-compat -Wno-c23-compat -Wno-pre-c11-compat-pedantic -Wno-pre-c23-compat-pedantic -Wno-pre-c2y-compat-pedantic -Wno-extern-c-compat",
 				"ECPPS_PLATFORM_COMPAT": "-Wno-gcc-compat -Wno-keyword-compat -Wno-future-compat -Wno-aix-compat -Wno-cuda-compat -Wno-nvcc-compat -Wno-spir-compat -Wno-spirv-compat -Wno-deprecated-altivec-src-compat -Wno-pre-openmp-51-compat"

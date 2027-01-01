@@ -34,11 +34,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitLea(const ir:
                     return GenerateLea(instructionWidth, std::to_underlying(destination.index),
                                        MemBase(std::to_underlying(mem.relativeTo), mem.offset));
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid MOV source");
                },

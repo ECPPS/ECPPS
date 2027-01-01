@@ -444,9 +444,10 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
           if (IsCharacterBeginning(character))
           {
                std::string identifier{character};
-               while (sourceIterator != source.end() && std::next(sourceIterator) != source.end() &&
-                      (character = *std::next(sourceIterator), IsCharacterContinuation(character)))
+               while (std::next(sourceIterator) != source.end())
                {
+                    character = *std::next(sourceIterator);
+                    if (!IsCharacterContinuation(character)) break;
                     identifier += character;
                     ++sourceIterator;
                }

@@ -22,7 +22,7 @@ namespace ecpps::platformlib
      struct PlatformIdentity
      {
           ArchitectureBitness bitness;
-          explicit PlatformIdentity(const ArchitectureBitness bitness) : bitness(bitness)
+          explicit PlatformIdentity(const ArchitectureBitness architecture) : bitness(architecture)
           {
           }
 

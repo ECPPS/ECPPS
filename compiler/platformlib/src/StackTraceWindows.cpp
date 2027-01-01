@@ -1,7 +1,7 @@
+#include <Windows.h>
 #include <ecpps/platformlib/StackTrace.h>
-#include <windows.h>
 
-#include <dbghelp.h>
+#include <DbgHelp.h>
 #include <algorithm>
 #include <array>
 #include <format>

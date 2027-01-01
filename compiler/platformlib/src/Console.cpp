@@ -1,8 +1,8 @@
 #include <ecpps/platformlib/Console.h>
 
 #ifdef _WIN32
+#include <Windows.h>
 #include <io.h>
-#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -46,6 +46,8 @@ namespace ecpps::platformlib
 #endif
      }
 
+     OutputRedirect::~OutputRedirect(void) = default;
+
      class StandardOutputRedirect final : public OutputRedirect
      {
 #ifdef _WIN32
@@ -70,17 +72,19 @@ namespace ecpps::platformlib
           StandardOutputRedirect(const StandardOutputRedirect&) = delete;
           StandardOutputRedirect& operator=(const StandardOutputRedirect&) = delete;
 
-          ~StandardOutputRedirect(void) override
-          {
-               if (_saved < 0) return;
-               std::fflush(stdout);
-               Replace(_saved, Descriptor(stdout));
-               Close(_saved);
-          }
+          ~StandardOutputRedirect(void) override;
 
      private:
           int _saved;
      };
+
+     StandardOutputRedirect::~StandardOutputRedirect(void)
+     {
+          if (_saved < 0) return;
+          std::fflush(stdout);
+          Replace(_saved, Descriptor(stdout));
+          Close(_saved);
+     }
 
      std::unique_ptr<OutputRedirect> RedirectStandardOutput(std::FILE* destination)
      {

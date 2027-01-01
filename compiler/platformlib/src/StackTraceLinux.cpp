@@ -160,7 +160,7 @@ namespace ecpps::platformlib
           WriteSignalText("\n");
      }
 
-     static void FatalSignal(int number, siginfo_t*, void* context) noexcept
+     [[noreturn]] static void FatalSignal(int number, siginfo_t*, void* context) noexcept
      {
           const std::array digits{static_cast<char>('0' + number / 10), static_cast<char>('0' + number % 10)};
           WriteSignalText("Internal Compiler Error: signal ");
@@ -176,9 +176,16 @@ namespace ecpps::platformlib
      {
           trace::Active();
           struct sigaction action{};
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdisabled-macro-expansion"
+#endif
           action.sa_sigaction = FatalSignal;
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
           ::sigemptyset(&action.sa_mask);
-          action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+          action.sa_flags = static_cast<int>(SA_SIGINFO | SA_RESETHAND);
           constexpr std::array signals{SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
           std::ranges::for_each(signals,
                                 [&action](int number)

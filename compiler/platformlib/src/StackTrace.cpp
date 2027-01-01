@@ -44,16 +44,16 @@ namespace ecpps::platformlib
      }
 #endif
 
-     NativeStackTrace CaptureNativeStack(void);
-
      NativeStackTrace CaptureStack(void) noexcept
      try
      {
 #if ECPPS_HAS_STD_STACKTRACE
           auto stack = ResolveStack(std::stacktrace::current(1));
-          if (!stack.empty()) return stack;
-#endif
+          if (stack.empty()) stack = CaptureNativeStack();
+          return stack;
+#else
           return CaptureNativeStack();
+#endif
      }
      catch (...)
      {
