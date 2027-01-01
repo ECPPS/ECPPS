@@ -970,9 +970,9 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                bool baseAccessHasBeenSet = false;
                bool isVirtual = false;
 
-               for (trace::ProgressGuard progress; Peek().type == TokenType::Keyword;)
+               for (trace::ProgressGuard specifierProgress; Peek().type == TokenType::Keyword;)
                {
-                    progress.Check(_position, __func__);
+                    specifierProgress.Check(_position, __func__);
                     const auto& keyword = Peek().AsKeyword();
                     if (keyword == "public")
                     {
@@ -1887,10 +1887,10 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                     InternedString combinedType = CombineTypeWords(typeWords, context);
 
                     std::size_t pointerLevel = 0;
-                    for (trace::ProgressGuard progress;
+                    for (trace::ProgressGuard pointerProgress;
                          Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*";)
                     {
-                         progress.Check(_position, __func__);
+                         pointerProgress.Check(_position, __func__);
                          pointerLevel++;
                          Advance();
                     }
@@ -1929,10 +1929,10 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                if (typeSpecifier == nullptr) return {};
 
                std::size_t pointerLevel = 0;
-               for (trace::ProgressGuard progress;
+               for (trace::ProgressGuard pointerProgress;
                     Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*";)
                {
-                    progress.Check(_position, __func__);
+                    pointerProgress.Check(_position, __func__);
                     pointerLevel++;
                     Advance();
                }
@@ -2018,9 +2018,9 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
           Advance();
           Advance();
 
-          for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBracket;)
+          for (trace::ProgressGuard attributeProgress; !AtEnd() && Peek().type != TokenType::RightBracket;)
           {
-               progress.Check(_position, __func__);
+               attributeProgress.Check(_position, __func__);
                auto attributeSource = Peek().location;
                if (Peek().type != TokenType::Identifier)
                {
@@ -2043,9 +2043,9 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
                if (Match(TokenType::LeftParenthesis))
                {
                     int depth = 1;
-                    for (trace::ProgressGuard progress; !AtEnd();)
+                    for (trace::ProgressGuard parenthesisProgress; !AtEnd();)
                     {
-                         progress.Check(_position, __func__);
+                         parenthesisProgress.Check(_position, __func__);
                          if (Peek().type == TokenType::LeftParenthesis) ++depth;
                          else if (Peek().type == TokenType::RightParenthesis && --depth == 0)
                               break;
@@ -2157,10 +2157,10 @@ std::vector<ecpps::ast::PtrOperator> ecpps::ast::AST::ParsePtrOperators(ASTConte
                     parts.push_back(
                          std::unique_ptr<GlobalScopeNode, ASTDeleter>(new (context) GlobalScopeNode(source)));
                }
-               for (trace::ProgressGuard progress;
+               for (trace::ProgressGuard qualifierProgress;
                     Peek().type == TokenType::Identifier && IsOperatorToken(Peek(1), "::");)
                {
-                    progress.Check(_position, __func__);
+                    qualifierProgress.Check(_position, __func__);
                     parts.push_back(std::unique_ptr<IdentifierNode, ASTDeleter>(
                          new (context) IdentifierNode(Peek().AsIdentifier(), Peek().location)));
                     Advance(); // identifier
@@ -3040,9 +3040,9 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                const auto savedDiagnostics = this->_diagnostics.get().diagnosticsList.size();
 
                Advance(); // <
-               for (trace::ProgressGuard progress; !AtEnd();)
+               for (trace::ProgressGuard templateArgumentProgress; !AtEnd();)
                {
-                    progress.Check(_position, __func__);
+                    templateArgumentProgress.Check(_position, __func__);
                     if (!templateArguments.empty() || (!IsOperatorToken(Peek(), ">") && !IsOperatorToken(Peek(), ">>")))
                     {
                          auto parsed = ParseTemplateArgument(context);
@@ -3267,9 +3267,9 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                SBOVector<NodePointer> arguments{};
                if (!Match(TokenType::RightBracket))
                {
-                    for (trace::ProgressGuard progress; !AtEnd();)
+                    for (trace::ProgressGuard subscriptProgress; !AtEnd();)
                     {
-                         progress.Check(_position, __func__);
+                         subscriptProgress.Check(_position, __func__);
                          const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
                          const trace::Scope indexScope{"subscript", TraceDetail()};
                          auto argument = ParseAssignmentExpression(context);
@@ -3317,9 +3317,9 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                bool closed = false;
                Advance();
                if (Match(TokenType::RightParenthesis)) closed = true;
-               for (trace::ProgressGuard progress; !AtEnd() && !closed;)
+               for (trace::ProgressGuard argumentProgress; !AtEnd() && !closed;)
                {
-                    progress.Check(_position, __func__);
+                    argumentProgress.Check(_position, __func__);
                     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
                     const trace::Scope argumentScope{"argument", TraceDetail()};
                     auto argument = ParseInitialiserClause(context);

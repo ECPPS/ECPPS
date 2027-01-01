@@ -47,30 +47,43 @@
 			}
 		},
 		{
+			"name": "clang-warnings",
+			"hidden": true,
+			"environment": {
+				"ECPPS_CXX_WARNINGS": "-Weverything $env{ECPPS_CXX_COMPAT} $env{ECPPS_C_COMPAT} $env{ECPPS_PLATFORM_COMPAT}",
+				"ECPPS_CXX_COMPAT": "-Wno-c++98-compat -Wno-c++98-compat-pedantic -Wno-c++11-compat-pedantic -Wno-c++14-compat-pedantic -Wno-c++17-compat-pedantic -Wno-c++20-compat-pedantic -Wno-c++23-compat -Wno-c++2c-compat -Wno-pre-c++2d-compat-pedantic",
+				"ECPPS_C_COMPAT": "-Wno-c++-compat -Wno-c99-compat -Wno-c23-compat -Wno-pre-c11-compat-pedantic -Wno-pre-c23-compat-pedantic -Wno-pre-c2y-compat-pedantic -Wno-extern-c-compat",
+				"ECPPS_PLATFORM_COMPAT": "-Wno-gcc-compat -Wno-keyword-compat -Wno-future-compat -Wno-aix-compat -Wno-cuda-compat -Wno-nvcc-compat -Wno-spir-compat -Wno-spirv-compat -Wno-deprecated-altivec-src-compat -Wno-pre-openmp-51-compat"
+			},
+			"cacheVariables": {
+				"CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+				"CMAKE_CXX_FLAGS_INIT": "$env{ECPPS_CXX_WARNINGS}"
+			}
+		},
+		{
 			"name": "clang-cl",
 			"hidden": true,
 			"inherits": [
-				"windows"
+				"windows",
+				"clang-warnings"
 			],
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "clang-cl",
-				"CMAKE_CXX_FLAGS_INIT": "/clang:-Weverything",
 				"CMAKE_EXE_LINKER_FLAGS": "/stack:10000000"
 			}
 		},
 		{
 			"name": "clang",
-			"environment": { "ECPPS_CXX_WARNINGS": "-Weverything" },
+			"inherits": ["clang-warnings"],
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "clang++",
-				"CMAKE_CXX_FLAGS_INIT": "$env{ECPPS_CXX_WARNINGS}",
 				"CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
 			}
 		},
 		{
 			"name": "gcc",
-			"environment": { "ECPPS_CXX_WARNINGS": "-Wall -Wextra -pedantic-errors" },
+			"environment": { "ECPPS_CXX_WARNINGS": "-Wall -Wextra -pedantic-errors -Werror" },
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "g++",
@@ -83,7 +96,7 @@
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_C_FLAGS": "/fsanitize=address",
-				"CMAKE_CXX_FLAGS": "/W4 /fsanitize=address /EHsc",
+				"CMAKE_CXX_FLAGS": "/W4 /WX /fsanitize=address /EHsc",
 				"CMAKE_EXE_LINKER_FLAGS": "/stack:10000000 /INCREMENTAL:NO /DEBUG",
 				"CMAKE_EXE_LINKER_FLAGS_DEBUG": "/DEBUG /INCREMENTAL:NO",
 				"CMAKE_SHARED_LINKER_FLAGS": "/INCREMENTAL:NO /DEBUG",
