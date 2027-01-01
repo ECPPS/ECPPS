@@ -15,6 +15,7 @@
 #include <TypeSystem/ClassType.h>
 #include <TypeSystem/CompoundTypes.h>
 #include <TypeSystem/TypeBase.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -679,6 +680,8 @@ ecpps::Expression ecpps::ir::IR::ParseExpression(const ast::NodePointer& express
 {
      if (expression == nullptr) return nullptr;
 
+     const trace::Scope expressionScope{"expression",
+                                        {.line = expression->Source().line, .column = expression->Source().position}};
      if (const auto* boolean = dynamic_cast<const ast::BooleanLiteralNode*>(expression.get()))
      {
           const auto* type = GetTypeContext().Get(TypeRequest{.kind = TypeKind::Fundamental, .data = BooleanRequest{}});

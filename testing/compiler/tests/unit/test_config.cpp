@@ -69,3 +69,15 @@ TEST_CASE("Backend registry creates only requested target combinations", "[unit]
      context.isa = ecpps::abi::ISA::ARM64;
      CHECK_THROWS_AS(BackendRegistry::Get(context), ecpps::TracedException);
 }
+
+TEST_CASE("ICE switches are independent and case insensitive", "[unit][config]")
+{
+     const auto defaults = MakeConfig({"ecpps", "test.cpp"});
+     CHECK(defaults.ice.mode == ecpps::trace::Mode::Compact);
+     CHECK(defaults.ice.stalls);
+     CHECK(defaults.ice.nodes);
+     const auto config = MakeConfig({"ecpps", "/ICE-TRACE:full", "/ice-stalls:off", "/ice-nodes:off", "test.cpp"});
+     CHECK(config.ice.mode == ecpps::trace::Mode::Full);
+     CHECK_FALSE(config.ice.stalls);
+     CHECK_FALSE(config.ice.nodes);
+}

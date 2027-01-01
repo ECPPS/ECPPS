@@ -41,7 +41,7 @@
 			],
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "cl",
-				"CMAKE_CXX_FLAGS_INIT": "/WX /Zc:inline /Zc:__cplusplus /Zc:enumTypes /Zc:templateScope /Zc:throwingNew /guard:cf",
+				"CMAKE_CXX_FLAGS_INIT": "/W4 /WX /Zc:inline /Zc:__cplusplus /Zc:enumTypes /Zc:templateScope /Zc:throwingNew /guard:cf",
 				"CMAKE_EXE_LINKER_FLAGS": "/stack:10000000",
 				"CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 			}
@@ -54,22 +54,27 @@
 			],
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "clang-cl",
+				"CMAKE_CXX_FLAGS_INIT": "/clang:-Weverything",
 				"CMAKE_EXE_LINKER_FLAGS": "/stack:10000000"
 			}
 		},
 		{
 			"name": "clang",
+			"environment": { "ECPPS_CXX_WARNINGS": "-Weverything" },
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "clang++",
+				"CMAKE_CXX_FLAGS_INIT": "$env{ECPPS_CXX_WARNINGS}",
 				"CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"
 			}
 		},
 		{
 			"name": "gcc",
+			"environment": { "ECPPS_CXX_WARNINGS": "-Wall -Wextra -pedantic-errors" },
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "g++",
+				"CMAKE_CXX_FLAGS_INIT": "$env{ECPPS_CXX_WARNINGS}",
 				"CMAKE_CXX_STANDARD_LIBRARIES": "-lstdc++exp"
 			}
 		},
@@ -78,7 +83,7 @@
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_C_FLAGS": "/fsanitize=address",
-				"CMAKE_CXX_FLAGS": "/fsanitize=address /EHsc",
+				"CMAKE_CXX_FLAGS": "/W4 /fsanitize=address /EHsc",
 				"CMAKE_EXE_LINKER_FLAGS": "/stack:10000000 /INCREMENTAL:NO /DEBUG",
 				"CMAKE_EXE_LINKER_FLAGS_DEBUG": "/DEBUG /INCREMENTAL:NO",
 				"CMAKE_SHARED_LINKER_FLAGS": "/INCREMENTAL:NO /DEBUG",
@@ -90,7 +95,7 @@
 			"name": "asan-ubsan-linux",
 			"hidden": true,
 			"cacheVariables": {
-				"CMAKE_CXX_FLAGS": "-fsanitize=address -fno-sanitize-recover=all",
+				"CMAKE_CXX_FLAGS": "$env{ECPPS_CXX_WARNINGS} -fsanitize=address -fno-sanitize-recover=all",
 				"CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address"
 			}
 		},
@@ -197,7 +202,7 @@
 			"cacheVariables": {
 				"ECPPS_BUILD_TESTING": "ON",
 				"ECPPS_ENABLE_COVERAGE": "ON",
-				"CMAKE_CXX_FLAGS": "-fprofile-instr-generate -fcoverage-mapping",
+				"CMAKE_CXX_FLAGS": "$env{ECPPS_CXX_WARNINGS} -fprofile-instr-generate -fcoverage-mapping",
 				"CMAKE_EXE_LINKER_FLAGS": "-fprofile-instr-generate",
 				"CMAKE_SHARED_LINKER_FLAGS": "-fprofile-instr-generate"
 			}

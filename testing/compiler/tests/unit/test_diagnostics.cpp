@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -503,4 +504,51 @@ TEST_CASE("Traced exceptions preserve the original stack and cause")
      REQUIRE(copy.Trace().size() == original.Trace().size());
      REQUIRE(copy.Trace().front().instruction == original.Trace().front().instruction);
      REQUIRE_THROWS_AS(std::rethrow_exception(copy.Inner()), std::runtime_error);
+}
+
+TEST_CASE("Program traces preserve recursion and unwind to their parent", "[unit][trace]")
+{
+     using namespace ecpps::trace;
+     ClearFailure();
+     const Scope parent{"parent"};
+     const auto before = Snapshot();
+     CHECK(before.contains("parent"));
+     try
+     {
+          const Scope child{"child"};
+          const Scope recursive{"child"};
+          const auto full = Snapshot();
+          CHECK(full.find("parent") < full.find("child"));
+          CHECK(full.find("child") != full.rfind("child"));
+          throw std::runtime_error("unwind");
+     }
+     catch (const std::exception&)
+     {
+          CHECK(FailureTrace().contains("child"));
+          CHECK(Snapshot() == before);
+     }
+     const Scope recovered{"recovered"};
+     CHECK_FALSE(FailureTrace().contains("child"));
+}
+
+TEST_CASE("Trace snapshots own their frames and isolate threads", "[unit][trace]")
+{
+     const ecpps::trace::Scope parent{"caller"};
+     const auto saved = []
+     {
+          const ecpps::trace::Scope local{"original"};
+          return ecpps::TracedException{"nested"};
+     }();
+     CHECK(saved.ProgramTrace().contains("original"));
+     CHECK_FALSE(ecpps::trace::Snapshot().contains("original"));
+     std::string other;
+     std::thread worker(
+          [&]
+          {
+               const ecpps::trace::Scope local{"worker"};
+               other = ecpps::trace::Snapshot();
+          });
+     worker.join();
+     CHECK(other.contains("worker"));
+     CHECK_FALSE(other.contains("caller"));
 }

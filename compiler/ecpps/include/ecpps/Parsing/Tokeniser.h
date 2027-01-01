@@ -74,6 +74,7 @@ namespace ecpps
           /// :
           /// </summary>
           Colon,
+          EndOfInput,
      };
      struct StringLiteral
      {

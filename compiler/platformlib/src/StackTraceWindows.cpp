@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <dbghelp.h>
+#include <algorithm>
 #include <array>
 #include <format>
 #include <mutex>
@@ -148,16 +149,24 @@ namespace ecpps::platformlib
           }
 
           trace.emplace_back(ResolveSymbol(process, fault));
-          for (int step : std::views::iota(0, 127))
+          const auto walkStep = [&](int step)
           {
                if (!::StackWalk64(GetMachineType(), process, ::GetCurrentThread(), &frame, &context, nullptr,
                                   ::SymFunctionTableAccess64, ::SymGetModuleBase64, nullptr))
-                    break;
+                    return false;
+
                const auto address = frame.AddrPC.Offset;
-               if (!address) break;
-               if (step == 0 && address == fault) continue;
-               trace.emplace_back(ResolveSymbol(process, address));
-          }
+               if (!address) return false;
+               if (step != 0 || address != fault) trace.emplace_back(ResolveSymbol(process, address));
+               return true;
+          };
+
+          bool walking = true;
+          std::ranges::for_each(std::views::iota(0, 127),
+                                [&](int step)
+                                {
+                                     if (walking) walking = walkStep(step);
+                                });
 
           return trace;
      }
@@ -171,13 +180,15 @@ namespace ecpps::platformlib
           trace.reserve(count);
           const std::scoped_lock lock(symbolMutex);
           const bool symbols = InitialiseSymbols();
-          for (auto* address : addresses | std::views::take(count))
-          {
-               const auto pc = reinterpret_cast<std::uintptr_t>(address);
-               if (symbols) trace.emplace_back(ResolveSymbol(GetCurrentProcessHandle(), pc));
-               else
-                    trace.emplace_back().instruction = pc;
-          }
+          std::ranges::for_each(addresses | std::views::take(count),
+                                [&trace, symbols](void* address)
+                                {
+                                     const auto instruction = reinterpret_cast<std::uintptr_t>(address);
+                                     if (symbols)
+                                          trace.emplace_back(ResolveSymbol(GetCurrentProcessHandle(), instruction));
+                                     else
+                                          trace.emplace_back().instruction = instruction;
+                                });
           return trace;
      }
 

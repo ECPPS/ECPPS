@@ -1,36 +1,48 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <ecpps/platformlib/StackTrace.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <execinfo.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <string_view>
 
 namespace ecpps::platformlib
 {
+     static NativeStackFrame ResolveFrame(void* address)
+     {
+          NativeStackFrame frame;
+          frame.instruction = reinterpret_cast<std::uintptr_t>(address);
+
+          Dl_info information{};
+          if (!::dladdr(address, &information)) return frame;
+          if (information.dli_fname) frame.module = information.dli_fname;
+          if (!information.dli_sname) return frame;
+
+          const std::unique_ptr<char, decltype(&std::free)> name{
+               ::abi::__cxa_demangle(information.dli_sname, nullptr, nullptr, nullptr), &std::free};
+          frame.function = name ? name.get() : information.dli_sname;
+          return frame;
+     }
+
      NativeStackTrace CaptureNativeStack(void)
      {
           std::array<void*, 128> addresses{};
           const int count = ::backtrace(addresses.data(), static_cast<int>(addresses.size()));
+          const auto callers = addresses | std::views::take(count) | std::views::drop(2);
+
           NativeStackTrace result;
-          for (auto address : addresses | std::views::take(count) | std::views::drop(2))
-          {
-               auto& frame = result.emplace_back();
-               frame.instruction = reinterpret_cast<std::uintptr_t>(address);
-               Dl_info info{};
-               if (!::dladdr(address, &info)) continue;
-               if (info.dli_fname) frame.module = info.dli_fname;
-               if (!info.dli_sname) continue;
-               std::unique_ptr<char, decltype(&std::free)> name{
-                    ::abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, nullptr), &std::free};
-               frame.function = name ? name.get() : info.dli_sname;
-          }
+          result.reserve(callers.size());
+          std::ranges::transform(callers, std::back_inserter(result), ResolveFrame);
           return result;
      }
 
@@ -58,6 +70,96 @@ namespace ecpps::platformlib
 #endif
      }
 
+     static void WriteNumber(std::size_t value) noexcept
+     {
+          std::array<char, std::numeric_limits<std::size_t>::digits10 + 1> digits{};
+          auto firstDigit = digits.size();
+          do
+          {
+               firstDigit--;
+               digits[firstDigit] = static_cast<char>('0' + value % 10);
+               value /= 10;
+          } while (value != 0);
+
+          WriteSignalText({digits.data() + firstDigit, digits.size() - firstDigit});
+     }
+
+     static void WriteFrame(const trace::Scope& frame) noexcept
+     {
+          WriteSignalText("  ");
+          WriteSignalText(frame.name);
+          if (frame.detail.line != 0)
+          {
+               WriteSignalText(" ");
+               WriteNumber(frame.detail.line);
+               WriteSignalText(":");
+               WriteNumber(frame.detail.column);
+          }
+          WriteSignalText("\n");
+     }
+
+     static void WriteFrames(const trace::Scope* top, std::size_t depth) noexcept
+     {
+          const auto distances = std::views::iota(std::size_t{0}, depth) | std::views::reverse;
+          std::ranges::for_each(distances,
+                                [top](std::size_t distance)
+                                {
+                                     const auto* frame = top;
+                                     while (distance != 0)
+                                     {
+                                          frame = frame->parent;
+                                          distance--;
+                                     }
+                                     WriteFrame(*frame);
+                                });
+     }
+
+     static void WriteProgramTrace(void) noexcept
+     {
+          static_assert(std::atomic<const trace::Scope*>::is_always_lock_free);
+          static_assert(std::atomic<trace::Mode>::is_always_lock_free);
+          auto& state = trace::Active();
+          const auto mode = state.mode.load(std::memory_order::relaxed);
+          if (mode == trace::Mode::Off) return;
+          const auto* top = state.top.load(std::memory_order::acquire);
+          WriteSignalText("Program trace:\n");
+          std::size_t depth = 0;
+          const auto* frame = top;
+          while (frame)
+          {
+               depth++;
+               frame = frame->parent;
+          }
+
+          if (mode == trace::Mode::Compact && depth > 3)
+          {
+               WriteSignalText("  ... ");
+               WriteNumber(depth - 3);
+               WriteSignalText(" earlier frames omitted\n");
+               depth = 3;
+          }
+          WriteFrames(top, depth);
+     }
+
+     static void WriteInstruction(std::uintptr_t instruction) noexcept
+     {
+          if (instruction == 0) return;
+
+          constexpr std::string_view hexadecimal = "0123456789abcdef";
+          std::array<char, sizeof(std::uintptr_t) * 2> address{};
+          std::ranges::generate(address | std::views::reverse,
+                                [&instruction, hexadecimal]
+                                {
+                                     const auto digit = hexadecimal[instruction & 0xF];
+                                     instruction >>= 4;
+                                     return digit;
+                                });
+
+          WriteSignalText("Faulting instruction: 0x");
+          WriteSignalText({address.data(), address.size()});
+          WriteSignalText("\n");
+     }
+
      static void FatalSignal(int number, siginfo_t*, void* context) noexcept
      {
           const std::array digits{static_cast<char>('0' + number / 10), static_cast<char>('0' + number % 10)};
@@ -65,28 +167,23 @@ namespace ecpps::platformlib
           WriteSignalText({digits.data(), digits.size()});
           WriteSignalText("\nPlease report at https://github.com/ECPPS/ECPPS/issues\n");
 
-          if (auto pc = FaultingInstruction(*static_cast<const ucontext_t*>(context)))
-          {
-               constexpr std::string_view hex = "0123456789abcdef";
-               std::array<char, sizeof(std::uintptr_t) * 2> address{};
-               for (auto& digit : address | std::views::reverse)
-               {
-                    digit = hex[pc & 15];
-                    pc >>= 4;
-               }
-               WriteSignalText("Faulting instruction: 0x");
-               WriteSignalText({address.data(), address.size()});
-               WriteSignalText("\n");
-          }
+          WriteProgramTrace();
+          WriteInstruction(FaultingInstruction(*static_cast<const ucontext_t*>(context)));
           ::_exit(128 + number);
      }
 
      void InstallCrashHandler(CrashHandler)
      {
+          trace::Active();
           struct sigaction action{};
           action.sa_sigaction = FatalSignal;
           ::sigemptyset(&action.sa_mask);
           action.sa_flags = SA_SIGINFO | SA_RESETHAND;
-          for (int number : {SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) ::sigaction(number, &action, nullptr);
+          constexpr std::array signals{SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
+          std::ranges::for_each(signals,
+                                [&action](int number)
+                                {
+                                     ::sigaction(number, &action, nullptr);
+                                });
      }
 } // namespace ecpps::platformlib

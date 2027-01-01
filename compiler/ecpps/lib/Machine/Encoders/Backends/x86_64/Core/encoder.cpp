@@ -6,6 +6,7 @@
 #include <Machine/Encoders/API/Target.h>
 #include <Parsing/Tokeniser.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -340,6 +341,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           {
                if (index == last && endsInTerminator)
                     ecpps::detail::AppendRange(instructions, this->FlushLiveOut(block));
+               const trace::Scope instructionScope{"Virtual instruction", {.position = index + 1}};
                ecpps::detail::AppendRange(instructions, EncodeSingle(input[index]));
           }
           if (!endsInTerminator) ecpps::detail::AppendRange(instructions, this->FlushLiveOut(block));
@@ -575,7 +577,7 @@ std::vector<ecpps::ir::abstract::Instruction> ecpps::abi::encoders::x8664::X8664
           const ir::abstract::VirtualRegister reg{.index = index};
           if (this->IsSpilled(reg) || this->GetVRM().IsMaterialised(reg)) continue;
           if (this->ImmediateOf(reg).has_value()) continue;
-          ++needed;
+          needed++;
      }
 
      while (this->_registerAllocator.FreeCount() < needed)

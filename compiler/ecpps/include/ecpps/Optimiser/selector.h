@@ -1,4 +1,5 @@
 #pragma once
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <ecpps/Execution/NodeBase.h>
 #include <ecpps/Shared/Config.h>
@@ -28,6 +29,7 @@ namespace ecpps::optimisations
               : _run(
                      [self = std::forward<decltype(run)>(run)](PassInput input) -> PassInput
                      {
+                          const trace::Scope passScope{"Optimiser pass", {.label = typeid(self).name()}};
                           return self.Execute(std::move(input));
                      }),
                 _type(std::remove_cvref_t<decltype(run)>::Type())

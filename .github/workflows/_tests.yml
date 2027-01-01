@@ -91,6 +91,9 @@ jobs:
       - name: Run unit tests
         run: ctest --test-dir out/build/Linux-Clang-Coverage -C Debug -L unit --parallel 4 --output-on-failure
 
+      - name: Check ICE reports
+        run: ctest --test-dir out/build/Linux-Clang-Coverage -C Debug -R '^test_ice' --output-on-failure
+
       - name: Generate coverage report
         run: |
           python3 scripts/coverage/report.py \

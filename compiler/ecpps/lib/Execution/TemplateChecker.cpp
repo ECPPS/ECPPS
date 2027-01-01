@@ -1,3 +1,4 @@
+#include <Diagnostics/Diagnostics.h>
 #include <Execution/Context.h>
 #include <Execution/Diagnostics.h>
 #include <Execution/IR.h>
@@ -5,6 +6,7 @@
 #include <Parsing/ASTs/General.h>
 #include <Parsing/ASTs/Type.h>
 #include <TypeSystem/ArithmeticTypes.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <algorithm>
 #include <format>
 #include <ranges>
@@ -89,6 +91,10 @@ namespace ecpps::ir
 
      bool IsDependent(typeSystem::NonowningTypePointer type)
      {
+          auto checkpoint = type;
+          std::size_t distance = 0;
+          std::size_t interval = 1;
+
           while (type != nullptr)
           {
                if (const auto* pointer = type->CastTo<typeSystem::PointerType>(); pointer != nullptr)
@@ -97,6 +103,14 @@ namespace ecpps::ir
                     type = reference->BaseType();
                else
                     return type->CastTo<typeSystem::UnresolvedType>() != nullptr;
+               if (!trace::Settings().stalls) continue;
+               if (type == checkpoint) IssueICE("cyclic pointer or reference in template dependency check");
+               if (++distance == interval)
+               {
+                    checkpoint = type;
+                    interval *= 2;
+                    distance = 0;
+               }
           }
           return false;
      }

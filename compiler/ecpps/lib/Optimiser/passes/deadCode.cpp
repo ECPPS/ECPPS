@@ -2,6 +2,7 @@
 #include <Execution/Operations.h>
 #include <Execution/Procedural.h>
 #include <Optimiser/passes/deadCode.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <cstddef>
 #include <type_traits>
 #include <unordered_map>
@@ -176,10 +177,11 @@ ecpps::optimisations::PassInput ecpps::optimisations::DeadCodePass::Execute(Pass
           if (procedure == nullptr) continue;
 
           auto& body = procedure->MutableBody();
-          bool removed = true;
-          while (removed)
+          bool wasRemoved = true;
+          while (wasRemoved)
           {
-               removed = false;
+               wasRemoved = false;
+               const auto originalSize = body.size();
                for (std::size_t index = body.size(); index > 0; index--)
                {
                     auto iterator = body.begin() + static_cast<std::ptrdiff_t>(index - 1);
@@ -193,8 +195,10 @@ ecpps::optimisations::PassInput ecpps::optimisations::DeadCodePass::Execute(Pass
 
                     UnuseOperands(**iterator);
                     body.erase(iterator);
-                    removed = true;
+                    wasRemoved = true;
                }
+               if (wasRemoved && ecpps::trace::Settings().stalls && body.size() >= originalSize)
+                    ecpps::IssueICE("dead code elimination made no progress");
           }
      }
      return input;

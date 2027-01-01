@@ -9,15 +9,20 @@
 
 namespace ecpps::platformlib
 {
+#ifdef _WIN32
+     static void EnableStreamColours(DWORD stream) noexcept
+     {
+          auto* const handle = ::GetStdHandle(stream);
+          DWORD mode{};
+          if (::GetConsoleMode(handle, &mode)) ::SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+     }
+#endif
+
      void EnableTerminalColours(void) noexcept
      {
 #ifdef _WIN32
-          for (const auto stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE})
-          {
-               auto* const handle = ::GetStdHandle(stream);
-               DWORD mode{};
-               if (::GetConsoleMode(handle, &mode)) ::SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-          }
+          EnableStreamColours(STD_OUTPUT_HANDLE);
+          EnableStreamColours(STD_ERROR_HANDLE);
 #endif
      }
 

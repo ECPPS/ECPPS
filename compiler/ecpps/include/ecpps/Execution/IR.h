@@ -510,7 +510,7 @@ namespace ecpps::ir
 
           [[nodiscard]] TypeNameLookup LookupTypeName(const std::string& name) const; // ordinary lookup
           [[nodiscard]] std::optional<typeSystem::ClassId> LookupClassForElaboration(const std::string& name,
-                                                                                     const Location& /*source*/);
+                                                                                     const Location& source);
           [[nodiscard]] Scope& NearestNamespaceOrBlockScope(void) const;
           [[nodiscard]] std::vector<typeSystem::ScopeSegment> EnclosingPathUpTo(const Scope& target) const;
           typeSystem::ClassId DeclareClassInScope(Scope& scope, const ast::ClassType& node);

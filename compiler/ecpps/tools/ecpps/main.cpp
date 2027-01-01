@@ -7,6 +7,7 @@
 #include <Shared/RangeCompat.h>
 #include <TypeSystem/TypeBase.h>
 #include <ecpps/platformlib/Console.h>
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <algorithm>
 #include <chrono>
@@ -298,12 +299,21 @@ namespace ecpps::cli
           std::vector<ast::NodePointer> nodes;
      };
 
+     struct PendingLinkICE
+     {
+          std::string message;
+          std::string program;
+     };
+
      [[nodiscard]] static FileIterationStatus DoFileIteration(
           SourceFile& source, CompilerConfig& config, std::vector<std::byte>& generatedMachineCode,
           std::vector<std::pair<std::string, std::size_t>>& functions, codegen::CodeEmitter& emitter,
-          std::size_t& mainOffset, abi::api::Target& target, DiagnosticOutputState& outputState)
+          std::size_t& mainOffset, abi::api::Target& target, DiagnosticOutputState& outputState,
+          PendingLinkICE& linkTrigger)
      {
+          trace::ClearFailure();
           CurrentICEContext() = {.source = source.name, .stage = "Preprocessing"};
+          const trace::Scope fileScope{"source file", {.label = source.name}};
 
           try
           {
@@ -369,6 +379,9 @@ namespace ecpps::cli
                ast::AST astParser{tokens, source.diagnostics};
                auto& ast = sourceAST->nodes;
                ast = astParser.Parse(astContext);
+               if (linkTrigger.message.empty())
+                    linkTrigger = {astParser.TriggerMessage(ast::ICEStage::Linking),
+                                   astParser.TriggerTrace(ast::ICEStage::Linking)};
 
                if (config.IsVerbose(VerboseFeature::AST))
                {
@@ -380,6 +393,7 @@ namespace ecpps::cli
                if (config.StopsAfter(VerboseFeature::AST)) return FinishDump(source, config, outputState);
 
                CurrentICEContext().stage = "IR generation";
+               astParser.CheckTrigger(ast::ICEStage::IR);
                BumpAllocator irAllocator;
                ir::Context context{source.diagnostics, irAllocator};
                context.astOwner = {sourceAST, &ast};
@@ -393,6 +407,7 @@ namespace ecpps::cli
                     for (const auto& node : ir) std::println("{}", node->ToString(0));
                }
                CurrentICEContext().stage = "Optimisation";
+               astParser.CheckTrigger(ast::ICEStage::Optimisation);
                const auto selectedPasses = optimisations::SelectPasses(config.optimisations, irAllocator);
                for (const auto& pass : selectedPasses) ir = pass.Run(std::move(ir));
                if (config.IsVerbose(VerboseFeature::OptimisedIR))
@@ -408,6 +423,7 @@ namespace ecpps::cli
                sourceAST.reset();
 
                CurrentICEContext().stage = "Code generation";
+               astParser.CheckTrigger(ast::ICEStage::CodeGeneration);
                codegen::AssemblyContext asmContext{config};
                codegen::Compile(asmContext, config, source, ir, &target);
 
@@ -420,8 +436,10 @@ namespace ecpps::cli
                if (config.StopsAfter(VerboseFeature::VInst)) return FinishDump(source, config, outputState);
 
                CurrentICEContext().stage = "Assembly";
+               astParser.CheckTrigger(ast::ICEStage::Assembly);
                for (auto& routine : source.compiledRoutines)
                {
+                    const trace::Scope routineScope{"Assembling", {.label = routine.name}};
                     target.encoder->SetFunctionCallTable(routine.copyOfUsageTable);
                     *target.registerMap = routine.registerState;
                     routine.physicalInstructions = target.encoder->Encode(routine.virtualInstructions);
@@ -583,6 +601,8 @@ namespace ecpps::cli
                const auto startTime = std::chrono::steady_clock::now();
 
                CompilerConfig config{static_cast<int>(arguments.size()), arguments.data()};
+               trace::Settings() = config.ice;
+               trace::Active().mode.store(config.ice.mode);
 
                const auto includeDirectory = fs::DetectIncludeDirectory();
                if (includeDirectory) config.includeDirectories.emplace_back(includeDirectory.path.string());
@@ -684,13 +704,14 @@ namespace ecpps::cli
                generatedMachineCode.reserve(4096);
                functions.reserve(128);
 
+               PendingLinkICE linkTrigger;
                bool hadErrors = false;
                DiagnosticOutputState diagnosticOutputState{};
 
                for (auto& source : sources.files)
                {
                     const auto result = DoFileIteration(source, config, generatedMachineCode, functions, *emitter,
-                                                        mainOffset, target, diagnosticOutputState);
+                                                        mainOffset, target, diagnosticOutputState, linkTrigger);
 
                     CurrentICEContext() = {};
                     hadErrors |= result == FileIterationStatus::Failure;
@@ -720,6 +741,7 @@ namespace ecpps::cli
                if (config.IsVerbose(VerboseFeature::FinalEmit)) PrintStringTable(config);
 
                CurrentICEContext().stage = "Linking";
+               if (!linkTrigger.message.empty()) IssueICEWithTrace(linkTrigger.message, linkTrigger.program);
                if (config.IsVerbose()) std::println("Linking objects...");
 
                std::vector<std::byte> codeSection;

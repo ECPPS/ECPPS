@@ -12,6 +12,7 @@
 #include <Optimiser/passes/deadCode.h>
 #include <TypeSystem/TypeBase.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <atomic>
 #include <format>
 #include <ranges>
@@ -1524,6 +1525,7 @@ static Routine CompileRoutine(ecpps::codegen::AssemblyContext& context, const ec
      const auto& body = node.Body();
      for (std::size_t index = 0; index < body.size(); index++)
      {
+          const ecpps::trace::Scope nodeScope{"IR instruction", {.position = index + 1}};
           if (const auto* compare = dynamic_cast<const ecpps::ir::SSACompareNode*>(body[index].get());
               compare && compare->Result().UseCount() == 1 && index + 1 < body.size())
           {
@@ -1572,6 +1574,8 @@ void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, S
           auto* procedure = dynamic_cast<ecpps::ir::ProcedureNode*>(node.get());
           if (procedure == nullptr) continue;
 
+          const auto& procedureName = procedure->Name();
+          const trace::Scope functionScope{"Function", {.label = procedureName}};
           target->registerMap->Reset();
           ir::CreateReferenceMap(*target->registerMap, procedure->Body()); // per routine, not global
 
