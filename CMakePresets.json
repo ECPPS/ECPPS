@@ -86,7 +86,7 @@
 		},
 		{
 			"name": "gcc",
-			"environment": { "ECPPS_CXX_WARNINGS": "-Wall -Wextra -pedantic-errors -Werror" },
+			"environment": { "ECPPS_CXX_WARNINGS": "-Wall -Wextra -pedantic-errors -Werror -Wno-unknown-pragmas" },
 			"hidden": true,
 			"cacheVariables": {
 				"CMAKE_CXX_COMPILER": "g++",
