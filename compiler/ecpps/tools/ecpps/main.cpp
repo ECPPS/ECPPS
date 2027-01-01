@@ -46,6 +46,14 @@
 
 namespace ecpps::cli
 {
+     struct FileCloser
+     {
+          void operator()(std::FILE* file) const noexcept
+          {
+               if (file != nullptr) std::fclose(file);
+          }
+     };
+
      enum struct FileIterationStatus : bool
      {
           Success = true,
@@ -682,7 +690,7 @@ namespace ecpps::cli
 
                if (emitter == nullptr) return -1;
 
-               std::unique_ptr<std::FILE, decltype(&std::fclose)> dumpFile{nullptr, &std::fclose};
+               std::unique_ptr<std::FILE, FileCloser> dumpFile{nullptr};
 
                if (config.dumpToFile)
                {
