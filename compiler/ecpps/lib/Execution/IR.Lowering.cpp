@@ -179,7 +179,7 @@ void ecpps::ir::IR::RegisterCallArgumentDestructors(const FunctionScope& functio
      const auto thisParameterCount =
           static_cast<std::size_t>(function.memberClassInfo != nullptr && !function.isStatic);
      const auto firstExplicitArgument = hiddenResultParameterCount + thisParameterCount;
-     for (std::size_t argumentIndex = firstExplicitArgument; argumentIndex < arguments.size(); argumentIndex += 1)
+     for (std::size_t argumentIndex = firstExplicitArgument; argumentIndex < arguments.size(); argumentIndex++)
      {
           const auto parameterIndex = argumentIndex - firstExplicitArgument;
           if (parameterIndex >= function.parameters.size()) break;

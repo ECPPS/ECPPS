@@ -1,3 +1,9 @@
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wreserved-macro-identifier"
+#pragma clang diagnostic ignored "-Wreserved-identifier"
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#endif
 
 #ifdef __ecpps_version
 #define _DLLIMPORT [[dllimport]]
@@ -21,5 +27,9 @@ _DLLIMPORT extern "C" void _exit(int);
 #endif
 _DLLEXPORT void _FastExit(void) // NOLINT(readability-identifier-naming, bugprone-reserved-identifier)
 {
-     _EXIT((-1));
+     _EXIT(static_cast<_EXIT_ARG>(-1));
 }
+
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif

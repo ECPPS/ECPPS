@@ -41,11 +41,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitXchg(
                                                         static_cast<std::int32_t>(mem.offset)),
                                         a);
                               },
-                              [](const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
+                              [] [[noreturn]] (const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
                               {
                                    throw TracedException("unresolved StackOperand: Finalise must run before emission");
                               },
-                              [](auto&&...) -> std::vector<std::byte>
+                              [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                               {
                                    throw TracedException("invalid XCHG source");
                               },
@@ -62,22 +62,22 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitXchg(
                               {
                                    return x86_64::GenerateXchgMemReg(width, mem, std::to_underlying(other.index));
                               },
-                              [](const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
+                              [] [[noreturn]] (const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
                               {
                                    throw TracedException("unresolved StackOperand: Finalise must run before emission");
                               },
-                              [](auto&&...) -> std::vector<std::byte>
+                              [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                               {
                                    throw TracedException("XCHG cannot exchange memory with memory/immediate");
                               },
                          },
                          source);
                },
-               [](const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const abi::encoders::x8664::StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid XCHG destination");
                },

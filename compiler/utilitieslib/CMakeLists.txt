@@ -1,4 +1,4 @@
-add_library(utilitieslib src/SBOVector.cpp src/RuntimeAssert.cpp)
+add_library(utilitieslib src/SBOVector.cpp src/RuntimeAssert.cpp src/Trace.cpp)
 add_library(ECPPS::Utilities ALIAS utilitieslib)
 
 target_include_directories(utilitieslib PUBLIC

@@ -2665,7 +2665,7 @@ void ecpps::ir::IR::InitialisePositionalAggregateSubobject(const std::vector<ast
      const auto& clause = clauses[nextClause];
      if (dynamic_cast<const ast::InitialiserListNode*>(clause.get()) != nullptr)
      {
-          nextClause += 1;
+          nextClause++;
           InitialiseAtAddress(subobjectType, subobjectAddress, &clause, ast::InitialisationType::BracedInitialiser,
                               ObjectInitialisationMode::Explicit, clause->Source(), true);
           return;
@@ -2696,7 +2696,7 @@ void ecpps::ir::IR::InitialisePositionalAggregateSubobject(const std::vector<ast
           return;
      }
 
-     nextClause += 1;
+     nextClause++;
      InitialiseAtAddress(subobjectType, subobjectAddress, &clause, ast::InitialisationType::EqualInitialiser,
                          ObjectInitialisationMode::Explicit, clause->Source(), true);
 }

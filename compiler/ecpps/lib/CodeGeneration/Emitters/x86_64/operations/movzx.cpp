@@ -80,11 +80,11 @@ static std::vector<std::byte> AsmMovzx(Width targetWidth, Width sourceWidth, Reg
                {
                     return AsmMovzx(targetWidth, sourceWidth, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid MOVZX source");
                },
@@ -104,11 +104,11 @@ static std::vector<std::byte> AsmMovzx(Width targetWidth, Width sourceWidth, Mem
                {
                     return AsmMovzx(targetWidth, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid MOVZX source");
                },
@@ -137,11 +137,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitMovzx(
                {
                     return AsmMovzx(targetWidth, sourceWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid MOVZX source");
                },

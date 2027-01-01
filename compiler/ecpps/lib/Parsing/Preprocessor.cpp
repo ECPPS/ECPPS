@@ -1,8 +1,10 @@
 #include <Diagnostics/Error.h>
+#include <Diagnostics/Progress.h>
 #include <FileSystem/SourceScanner.h>
 #include <Parsing/Preprocessor.h>
 #include <Shared/RangeCompat.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -66,6 +68,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                                                                   Location location)
 {
      std::vector<ecpps::PreprocessingToken> tokens{};
+     const trace::Scope fileScope{"Preprocessing file", {.label = fileName}};
      if (location.line == 0) location = Location{1, 0, 0, InternSourceFileName(fileName)};
      auto Advance = [&](auto& it)
      {
@@ -89,8 +92,11 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
           }
      };
 
-     for (auto sourceIterator = source.begin(); sourceIterator != source.end(); ++sourceIterator)
+     trace::ProgressGuard progress;
+     for (auto sourceIterator = source.begin(); sourceIterator != source.end();
+          sourceIterator != source.end() ? ++sourceIterator : sourceIterator)
      {
+          progress.Check(static_cast<std::size_t>(sourceIterator - source.begin()), __func__);
           auto character = *sourceIterator;
 
           location.position++;
@@ -125,6 +131,8 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                }
 
                sourceIterator = directiveIt;
+               const trace::Scope directiveScope{
+                    "Directive", {.line = location.line, .column = location.position, .label = directive}};
                if (directive.empty()) continue;
                if (directive == "pragma")
                {
@@ -194,7 +202,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                {
                     while (sourceIterator != source.end() &&
                            (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
-                         sourceIterator++;
+                         ++sourceIterator;
 
                     std::string macroName;
                     if (sourceIterator != source.end() && IsCharacterBeginning(*sourceIterator))
@@ -239,7 +247,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                     }
                     while (sourceIterator != source.end() &&
                            (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
-                         sourceIterator++;
+                         ++sourceIterator;
 
                     std::string contents;
                     while (sourceIterator != source.end() && *sourceIterator != '\n' && *sourceIterator != '\r')
@@ -261,7 +269,8 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                     // Parse macro name
                     while (sourceIterator != source.end() &&
                            (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
-                         sourceIterator++;
+                         ++sourceIterator;
+
                     std::string macroName{};
                     while (sourceIterator != source.end() && IsCharacterContinuation(*sourceIterator))
                          macroName += *sourceIterator++;
@@ -394,7 +403,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                {
                     while (sourceIterator != source.end() &&
                            (std::isspace(static_cast<unsigned char>(*sourceIterator)) != 0))
-                         sourceIterator++;
+                         ++sourceIterator;
 
                     std::string macroName;
                     while (sourceIterator != source.end() && IsCharacterContinuation(*sourceIterator))
@@ -435,9 +444,10 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
           if (IsCharacterBeginning(character))
           {
                std::string identifier{character};
-               while (sourceIterator != source.end() && std::next(sourceIterator) != source.end() &&
-                      (character = *std::next(sourceIterator), IsCharacterContinuation(character)))
+               while (std::next(sourceIterator) != source.end())
                {
+                    character = *std::next(sourceIterator);
+                    if (!IsCharacterContinuation(character)) break;
                     identifier += character;
                     ++sourceIterator;
                }
@@ -517,6 +527,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
 
                     if (it != macros.end())
                     {
+                         const trace::Scope macroScope{
+                              "Macro expansion",
+                              {.line = location.line, .column = location.position, .label = identifier}};
                          if (it->Type() == ecpps::MacroReplacementType::FunctionLike)
                          {
                               auto peekIt = std::next(sourceIterator);
@@ -713,8 +726,9 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                while (sourceIterator != source.end())
                {
                     if (*sourceIterator == ')' &&
+                        static_cast<std::size_t>(source.end() - sourceIterator) >= delimiter.size() + 2 &&
                         std::string_view{&*std::next(sourceIterator), delimiter.size()} == delimiter &&
-                        *std::next(sourceIterator, static_cast<std::streamsize>(delimiter.size())) == '"')
+                        *std::next(sourceIterator, static_cast<std::ptrdiff_t>(delimiter.size() + 1)) == '"')
                     {
                          literal += ')';
                          for (std::size_t i = 0; i < delimiter.size(); i++) literal += *++sourceIterator;
@@ -747,7 +761,7 @@ std::vector<ecpps::PreprocessingToken> ecpps::Preprocessor::Parse(const std::str
                {
                     std::string candidate{};
                     auto lookahead = sourceIterator;
-                    for (std::size_t length = 0; length < 4 && lookahead != source.end(); ++length, ++lookahead)
+                    for (std::size_t length = 0; length < 4 && lookahead != source.end(); length++, ++lookahead)
                     {
                          candidate += *lookahead;
                          if (IsOperatorOrPunctuator(candidate)) operatorOrPunctuator = candidate;
@@ -897,7 +911,7 @@ static std::string ExpandMacroString(const std::string& contents,
                while (!result.empty() && std::isspace(static_cast<unsigned char>(result.back()))) result.pop_back();
 
                i += 2;
-               while (i < contents.size() && std::isspace(static_cast<unsigned char>(contents[i]))) ++i;
+               while (i < contents.size() && std::isspace(static_cast<unsigned char>(contents[i]))) i++;
 
                std::string rhs;
                while (i < contents.size() &&
@@ -952,11 +966,17 @@ static std::string ExpandMacroString(const std::string& contents,
 }
 
 static std::vector<ecpps::PreprocessingToken> TokeniseExpandedMacro(const std::string& expanded,
+                                                                    std::string_view disabled,
                                                                     const ecpps::Location& location,
                                                                     const std::vector<ecpps::MacroReplacement>& macros,
                                                                     ecpps::StringPool& stringPool)
 {
      std::vector<ecpps::MacroReplacement> macrosCopy = macros;
+     std::erase_if(macrosCopy,
+                   [disabled](const auto& macro)
+                   {
+                        return macro.name == disabled;
+                   });
      std::set<std::filesystem::path> includedFiles;
      auto tokens = ecpps::Preprocessor{stringPool}.Parse(expanded, macrosCopy, "", includedFiles);
      for (std::size_t i = 0; i < tokens.size(); i++)
@@ -971,7 +991,7 @@ static std::vector<ecpps::PreprocessingToken> TokeniseExpandedMacro(const std::s
 std::vector<ecpps::PreprocessingToken> ecpps::MacroReplacement::ProcessObjectLike(
      const Location& location, const std::vector<ecpps::MacroReplacement>& macros, StringPool& stringPool) const
 {
-     return TokeniseExpandedMacro(ExpandMacroString(contents, {}, {}), location, macros, stringPool);
+     return TokeniseExpandedMacro(ExpandMacroString(contents, {}, {}), name, location, macros, stringPool);
 }
 
 std::vector<ecpps::PreprocessingToken> ecpps::MacroReplacement::ProcessFunctionLike(
@@ -1049,5 +1069,5 @@ std::vector<ecpps::PreprocessingToken> ecpps::MacroReplacement::ProcessFunctionL
      }
 
      auto expandedString = ExpandMacroString(contents, parameterMap, rawParameterMap);
-     return TokeniseExpandedMacro(expandedString, location, macros, stringPool);
+     return TokeniseExpandedMacro(expandedString, name, location, macros, stringPool);
 }

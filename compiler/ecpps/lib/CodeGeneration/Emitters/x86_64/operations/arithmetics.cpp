@@ -121,11 +121,11 @@ static std::vector<std::byte> AsmAdd(Width width, RegisterOperand target, const 
                {
                     return AsmAdd(width, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -144,11 +144,11 @@ static std::vector<std::byte> AsmAdd(Width width, MemoryOperand target, const Op
                {
                     return AsmAdd(width, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -173,11 +173,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitAdd(const ir:
                {
                     return AsmAdd(instructionWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -282,11 +282,11 @@ static std::vector<std::byte> AsmSub(Width width, RegisterOperand target, const 
                {
                     return AsmSub(width, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid SUB source");
                },
@@ -305,11 +305,11 @@ static std::vector<std::byte> AsmSub(Width width, MemoryOperand target, const Op
                {
                     return AsmSub(width, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid SUB source");
                },
@@ -334,11 +334,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitSub(const ir:
                {
                     return AsmSub(instructionWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid SUB source");
                },

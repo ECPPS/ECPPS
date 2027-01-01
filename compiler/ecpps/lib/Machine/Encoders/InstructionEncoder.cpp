@@ -3,14 +3,7 @@
 #include <Machine/Encoders/InstructionEncoder.h>
 
 #ifdef ECPPS_TARGET_X86_64
-namespace ecpps::abi
-{
-     std::unique_ptr<api::Target> CreateX8664Target(encoding::CompilationContext context);
-}
-namespace ecpps::codegen
-{
-     std::unique_ptr<CodeEmitter> CreateX8664Emitter(void);
-}
+#include <Machine/Encoders/X8664Factories.h>
 #endif
 
 std::unordered_map<ecpps::abi::encoding::CompilationId, std::unique_ptr<ecpps::abi::api::Target>>

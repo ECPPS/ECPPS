@@ -1,7 +1,9 @@
+#include <Diagnostics/Diagnostics.h>
 #include <TypeSystem/ArithmeticTypes.h>
 #include <TypeSystem/ClassType.h>
 #include <TypeSystem/CompoundTypes.h>
 #include <TypeSystem/TypeBase.h>
+#include <algorithm>
 #include <memory>
 #include <ranges>
 
@@ -39,6 +41,8 @@ std::vector<ecpps::typeSystem::QualificationDecomposition> ecpps::typeSystem::Qu
           else
                break;
 
+          if (trace::Settings().stalls && std::ranges::contains(decomposition.pointerAndArrayTypes, current))
+               IssueICE("cyclic pointer or array type in qualification decomposition");
           decomposition.unqualifiedType = current;
           decompositions.push_back(decomposition);
      }

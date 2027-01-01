@@ -1,23 +1,28 @@
 #include <ecpps/platformlib/Console.h>
 
 #ifdef _WIN32
+#include <Windows.h>
 #include <io.h>
-#include <windows.h>
 #else
 #include <unistd.h>
 #endif
 
 namespace ecpps::platformlib
 {
+#ifdef _WIN32
+     static void EnableStreamColours(DWORD stream) noexcept
+     {
+          auto* const handle = ::GetStdHandle(stream);
+          DWORD mode{};
+          if (::GetConsoleMode(handle, &mode)) ::SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+     }
+#endif
+
      void EnableTerminalColours(void) noexcept
      {
 #ifdef _WIN32
-          for (const auto stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE})
-          {
-               auto* const handle = ::GetStdHandle(stream);
-               DWORD mode{};
-               if (::GetConsoleMode(handle, &mode)) ::SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-          }
+          EnableStreamColours(STD_OUTPUT_HANDLE);
+          EnableStreamColours(STD_ERROR_HANDLE);
 #endif
      }
 
@@ -40,6 +45,8 @@ namespace ecpps::platformlib
           return ::isatty(STDERR_FILENO) == 1;
 #endif
      }
+
+     OutputRedirect::~OutputRedirect(void) = default;
 
      class StandardOutputRedirect final : public OutputRedirect
      {
@@ -65,17 +72,19 @@ namespace ecpps::platformlib
           StandardOutputRedirect(const StandardOutputRedirect&) = delete;
           StandardOutputRedirect& operator=(const StandardOutputRedirect&) = delete;
 
-          ~StandardOutputRedirect(void) override
-          {
-               if (_saved < 0) return;
-               std::fflush(stdout);
-               Replace(_saved, Descriptor(stdout));
-               Close(_saved);
-          }
+          ~StandardOutputRedirect(void) override;
 
      private:
           int _saved;
      };
+
+     StandardOutputRedirect::~StandardOutputRedirect(void)
+     {
+          if (_saved < 0) return;
+          std::fflush(stdout);
+          Replace(_saved, Descriptor(stdout));
+          Close(_saved);
+     }
 
      std::unique_ptr<OutputRedirect> RedirectStandardOutput(std::FILE* destination)
      {

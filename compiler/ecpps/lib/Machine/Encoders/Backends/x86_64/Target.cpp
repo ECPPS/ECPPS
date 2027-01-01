@@ -1,6 +1,7 @@
 #include <Diagnostics/Diagnostics.h>
 #include <Machine/Encoders/API/Target.h>
 #include <Machine/Encoders/Context.h>
+#include <Machine/Encoders/X8664Factories.h>
 #include <Machine/Machine.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
 #include <format>

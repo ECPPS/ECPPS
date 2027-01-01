@@ -31,11 +31,11 @@ static std::vector<std::byte> AsmShift(const ShiftOp op, const Width width, cons
                                    "invalid shift count register [expected CL, got a different register]");
                     return GenerateShiftRegCl(op, width, reg);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid shift source");
                },
@@ -60,11 +60,11 @@ static std::vector<std::byte> AsmShift(const ShiftOp op, const Width width, cons
                                    "invalid shift count register [expected CL, got a different register]");
                     return GenerateShiftMemCl(op, width, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid shift source");
                },
@@ -90,11 +90,11 @@ static std::vector<std::byte> EmitShift(const ShiftOp op, const ecpps::ir::abstr
                {
                     return AsmShift(op, width, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid shift destination");
                },

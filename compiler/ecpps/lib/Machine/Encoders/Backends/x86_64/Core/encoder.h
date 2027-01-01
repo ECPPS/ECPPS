@@ -1,4 +1,5 @@
 #pragma once
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <CodeGeneration/AbstractNodes.h>
 #include <Machine/Encoders/API/VirtualInstructionEncoder.h>
@@ -332,8 +333,11 @@ namespace ecpps::abi::encoders::x8664
                               return this->Claim(owner, candidate);
                          }
 
+                         const auto occupied = this->_occupancy.size();
                          if (!this->_onExhausted || !this->_onExhausted())
                               throw TracedException("Out of physical registers and nothing could be evicted");
+                         if (ecpps::trace::Settings().stalls && this->_occupancy.size() >= occupied)
+                              ecpps::IssueICE("register eviction made no progress");
                     }
                }
 
@@ -552,7 +556,7 @@ namespace ecpps::abi::encoders::x8664
           void CollectDependencies(ir::abstract::VirtualRegister reg, std::unordered_set<std::size_t>& required);
           [[nodiscard]] std::string DescribeRegisterState(void) const;
 
-          std::vector<ir::abstract::Instruction> EncodeSingle(const ir::abstract::VirtualInstruction& /*instruction*/);
+          std::vector<ir::abstract::Instruction> EncodeSingle(const ir::abstract::VirtualInstruction& instruction);
           [[nodiscard]] ir::abstract::VirtualRegisterMap& GetVRM(void) noexcept;
 
           std::vector<ecpps::ir::abstract::Instruction> EnsureMaterialisation(

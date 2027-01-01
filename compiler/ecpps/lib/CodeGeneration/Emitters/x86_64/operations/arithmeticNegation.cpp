@@ -39,15 +39,15 @@ static std::vector<std::byte> AsmBitwiseNeg(Width width, const Operand& operand)
                {
                     return AsmBitwiseNeg(width, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](const IntegerOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const IntegerOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("invalid NOT operand: x86-64 NOT does not accept an immediate operand");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid NOT operand");
                },

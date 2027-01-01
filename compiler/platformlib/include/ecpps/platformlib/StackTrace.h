@@ -26,6 +26,7 @@ namespace ecpps::platformlib
 
      void InstallCrashHandler(CrashHandler handler);
      NativeStackTrace CaptureStack(void) noexcept;
+     NativeStackTrace CaptureNativeStack(void);
      std::string_view HostPlatform(void) noexcept;
 #if ECPPS_HAS_STD_STACKTRACE
      NativeStackTrace ResolveStack(const std::stacktrace& stack) noexcept;

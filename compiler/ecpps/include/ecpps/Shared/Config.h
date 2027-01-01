@@ -2,6 +2,7 @@
 #include <ecpps/Machine/Encoders/Context.h>
 #include <ecpps/Shared/API.h>
 #include <ecpps/Shared/MacroReplacement.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <bitset>
 #include <cstdint>
 #include <cstdio>
@@ -169,6 +170,7 @@ namespace ecpps
 
           LinkerUsed linker = DefaultLinker;
 
+          trace::Options ice{};
           VerboseFeatures verboseFeatures = 0;
 
           std::optional<VerboseFeature> firstVerboseFeature{};
@@ -187,14 +189,14 @@ namespace ecpps
 
           OptimisationFeatureSets optimisations{};
 
-          abi::encoding::CompilationContext target{};
-          abi::encoding::CompilationId currentTarget{};
-
           Size sizeSize{};
           Size ptrdiffSize{};
           Size boolSize{};
           Size intptrSize{};
           std::vector<MacroReplacement> predefinedMacros{};
+
+          abi::encoding::CompilationContext target{};
+          abi::encoding::CompilationId currentTarget{};
 
           [[nodiscard]] bool IsVerbose(VerboseFeature feature) const noexcept
           {

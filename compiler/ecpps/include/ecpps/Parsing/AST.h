@@ -1,6 +1,8 @@
 #pragma once
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <ecpps/utilitieslib/SBOVector.h>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -920,7 +922,7 @@ namespace ecpps::ast
           InternedString _value;
      };
 
-     class IntegerLiteralNode final : public Node
+     class IntegerLiteralNode : public Node
      {
      public:
           explicit IntegerLiteralNode(const unsigned long long value, Location source) : Node(source), _value(value)
@@ -934,6 +936,32 @@ namespace ecpps::ast
 
      private:
           unsigned long long _value;
+     };
+
+     enum struct ICEStage : std::uint8_t
+     {
+          AST,
+          IR,
+          Optimisation,
+          CodeGeneration,
+          Assembly,
+          Linking,
+     };
+     inline constexpr std::array<std::string_view, 6> ICENames{
+          "__ice_ast", "__ice_ir", "__ice_opt", "__ice_codegen", "__ice_asm", "__ice_link",
+     };
+
+     class ICEExpressionNode final : public IntegerLiteralNode
+     {
+     public:
+          explicit ICEExpressionNode(ICEStage target, Location source) : IntegerLiteralNode(0, source), stage(target)
+          {
+          }
+          ICEStage stage;
+          [[nodiscard]] std::string ToString(std::size_t indent) const override
+          {
+               return std::string(indent, ' ') + std::string(ICENames[static_cast<std::size_t>(stage)]);
+          }
      };
 
      class CharacterLiteralNode final : public Node
@@ -1208,8 +1236,22 @@ namespace ecpps::ast
           }
           [[nodiscard]] std::vector<NodePointer> Parse(ASTContext& context);
 
+          [[nodiscard]] std::string TriggerMessage(ICEStage stage) const;
+          [[nodiscard]] std::string TriggerTrace(ICEStage stage) const;
+          void CheckTrigger(ICEStage stage) const;
+
      private:
+          struct Request
+          {
+               std::size_t position{};
+               ICEStage stage{};
+               std::string trace{};
+          };
+          std::vector<Request> _requests;
+          [[nodiscard]] trace::Detail TraceDetail(void) const noexcept;
+
           std::vector<Token> _tokens;
+          Token _end{TokenType::EndOfInput, std::monostate{}, _tokens.empty() ? Location{} : _tokens.back().location};
           std::size_t _position{};
           std::reference_wrapper<Diagnostics> _diagnostics;
           std::vector<InternedString> _templateTypeParameters;
@@ -1221,8 +1263,8 @@ namespace ecpps::ast
           [[nodiscard]] const Token& Peek(const std::ptrdiff_t offset = 0) const noexcept
           {
                const auto index = static_cast<std::ptrdiff_t>(this->_position) + offset;
-               if (index < 0) return this->_tokens.front();
-               if (static_cast<std::size_t>(index) >= this->_tokens.size()) return this->_tokens.back();
+               if (index < 0) return this->_tokens.empty() ? this->_end : _tokens.front();
+               if (static_cast<std::size_t>(index) >= this->_tokens.size()) return this->_end;
                return this->_tokens[static_cast<std::size_t>(index)];
           }
           [[nodiscard]] Token& Peek(const std::ptrdiff_t offset = 0)
@@ -1231,11 +1273,11 @@ namespace ecpps::ast
           }
           void Advance(void) noexcept
           {
-               this->_position++;
+               if (_position < this->_tokens.size()) this->_position++;
           }
           void Retreat(void) noexcept
           {
-               if (this->_position > 0) this->_position--;
+               if (this->_position > 0) SetPosition(this->_position - 1);
           }
           [[nodiscard]] std::size_t CurrentPosition(void) const noexcept
           {
@@ -1243,6 +1285,8 @@ namespace ecpps::ast
           }
           void SetPosition(const std::size_t newPosition) noexcept
           {
+               while (!this->_requests.empty() && this->_requests.back().position >= newPosition)
+                    this->_requests.pop_back();
                this->_position = newPosition;
           }
           [[nodiscard]] bool Match(const TokenType type) noexcept

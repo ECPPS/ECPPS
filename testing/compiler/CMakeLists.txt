@@ -13,7 +13,7 @@ function(addCompilerTest target source label)
         "${compilerRoot}/../include/ecpps" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
     target_precompile_headers(${target} PRIVATE "${compilerRoot}/Shared/pch.h")
     add_test(NAME ${target} COMMAND ${target})
-    set_tests_properties(${target} PROPERTIES LABELS ${label})
+    set_tests_properties(${target} PROPERTIES LABELS ${label} TIMEOUT 180)
     if(ECPPS_ENABLE_COVERAGE)
         set_tests_properties(${target} PROPERTIES
             ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
@@ -56,3 +56,14 @@ foreach(target IN ITEMS test_unit_ir_codegen test_x86_64_opcodes)
     target_include_directories(${target} PRIVATE "$<TARGET_PROPERTY:ecppsEmitterx86_64,ECPPS_PRIVATE_HEADERS>")
 endforeach()
 target_include_directories(test_unit_ir_overload_resolution PRIVATE "$<TARGET_PROPERTY:ecppsExecution,ECPPS_PRIVATE_HEADERS>")
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_executable(ice_probe tests/ice_probe.cpp)
+target_link_libraries(ice_probe PRIVATE ECPPS::ECPPS)
+target_include_directories(ice_probe PRIVATE "${compilerRoot}/../include/ecpps")
+add_test(NAME test_ice COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ice.py"
+         "$<TARGET_FILE:ecpps>" "$<TARGET_FILE:ice_probe>")
+set_tests_properties(test_ice PROPERTIES LABELS integration TIMEOUT 180)
+add_test(NAME test_ice_scopes COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check-trace.py"
+         "$<TARGET_FILE:ecpps>")
+set_tests_properties(test_ice_scopes PROPERTIES LABELS integration TIMEOUT 180)

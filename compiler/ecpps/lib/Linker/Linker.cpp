@@ -4,6 +4,7 @@
 #include <Linker/Linker.h>
 #include <Linker/WindowsLinker.h>
 #include <Linker/dllHelp.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -106,7 +107,10 @@ std::vector<std::byte> ecpps::linker::Linker::SelectAndLink(
      diagnosticsCodeSection = selectedLinker->CodeSection(std::move(generatedMachineCode), relocationMap);
 
      for (const auto& [functionName, functionOffset] : functions)
+     {
+          const trace::Scope exportScope{"Export", {.label = functionName}};
           selectedLinker->ExportFunction(functionName, static_cast<std::uint32_t>(functionOffset));
+     }
 
      return selectedLinker->ToBytes(config.outputImage, static_cast<std::uint32_t>(mainOffset), stringData);
 }

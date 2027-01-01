@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <format>
 #include <print>
+#include <ranges>
 #include <span>
 
 namespace ecpps
@@ -18,36 +19,45 @@ namespace ecpps
 
      static std::string commandLine;
 
+#if !defined(__cpp_lib_format) || __cpp_lib_format < 202207L
+     static void AppendEscapedCharacter(char character)
+     {
+          switch (character)
+          {
+          case '\\': commandLine += "\\\\"; break;
+          case '"': commandLine += "\\\""; break;
+          case '\n': commandLine += "\\n"; break;
+          case '\r': commandLine += "\\r"; break;
+          case '\t': commandLine += "\\t"; break;
+          default: commandLine += character; break;
+          }
+     }
+#endif
+
+     static void AppendQuotedArgument(std::string_view argument)
+     {
+#if defined(__cpp_lib_format) && __cpp_lib_format >= 202207L
+          commandLine += std::format("{:?}", argument);
+#else
+          commandLine += '"';
+          std::ranges::for_each(argument, AppendEscapedCharacter);
+          commandLine += '"';
+#endif
+     }
+
+     static void AppendArgument(std::string_view argument)
+     {
+          if (!commandLine.empty()) commandLine += ' ';
+          if (argument.empty() || argument.find_first_of(" \t\n\r\"") != std::string_view::npos)
+               AppendQuotedArgument(argument);
+          else
+               commandLine += argument;
+     }
+
      void SetICECommandLine(std::span<const char* const> arguments)
      {
           commandLine.clear();
-          for (std::string_view argument : arguments)
-          {
-               if (!commandLine.empty()) commandLine += ' ';
-               if (argument.empty() || argument.find_first_of(" \t\n\r\"") != std::string_view::npos)
-#if defined(__cpp_lib_format) && __cpp_lib_format >= 202207L
-                    commandLine += std::format("{:?}", argument);
-#else
-               {
-                    commandLine += '"';
-                    for (const char character : argument)
-                    {
-                         switch (character)
-                         {
-                         case '\\': commandLine += "\\\\"; break;
-                         case '"': commandLine += "\\\""; break;
-                         case '\n': commandLine += "\\n"; break;
-                         case '\r': commandLine += "\\r"; break;
-                         case '\t': commandLine += "\\t"; break;
-                         default: commandLine += character; break;
-                         }
-                    }
-                    commandLine += '"';
-               }
-#endif
-               else
-                    commandLine += argument;
-          }
+          std::ranges::for_each(arguments, AppendArgument);
      }
 
      TracedException::TracedException(std::string message) : _message(std::move(message))
@@ -112,33 +122,40 @@ namespace ecpps
           }
      }
 
+     static void PrintStackFrame(std::ptrdiff_t index, const NativeStackFrame& frame, const ICEColours& colours)
+     {
+          std::print(stderr, "  {}#{}{}  ", colours.detail, index, colours.reset);
+          if (!frame.function.empty()) std::print(stderr, "{}{}{}", colours.symbol, frame.function, colours.reset);
+          else if (frame.instruction)
+               std::print(stderr, "{}{:#x}{}", colours.warning, frame.instruction, colours.reset);
+          else
+               std::print(stderr, "<unknown>");
+          if (!frame.sourceFile.empty())
+          {
+               std::print(stderr, "  {}{}", colours.label, frame.sourceFile);
+               if (frame.sourceLine) std::print(stderr, ":{}", frame.sourceLine);
+               std::print(stderr, "{}", colours.reset);
+          }
+          if (!frame.module.empty()) std::print(stderr, "  {}[{}]{}", colours.detail, frame.module, colours.reset);
+          std::println(stderr, "");
+     }
+
      static void PrintStack(const NativeStackTrace& trace, const ICEColours& colours)
      {
           std::println(stderr, "\n{}Stack trace:{}", colours.label, colours.reset);
           if (trace.empty()) std::println(stderr, "  {}Stack trace unavailable{}", colours.warning, colours.reset);
-          std::size_t index = 0;
-          for (const auto& frame : trace)
-          {
-               std::print(stderr, "  {}#{}{}  ", colours.detail, index++, colours.reset);
-               if (!frame.function.empty()) std::print(stderr, "{}{}{}", colours.symbol, frame.function, colours.reset);
-               else if (frame.instruction)
-                    std::print(stderr, "{}{:#x}{}", colours.warning, frame.instruction, colours.reset);
-               else
-                    std::print(stderr, "<unknown>");
-               if (!frame.sourceFile.empty())
-               {
-                    std::print(stderr, "  {}{}", colours.label, frame.sourceFile);
-                    if (frame.sourceLine) std::print(stderr, ":{}", frame.sourceLine);
-                    std::print(stderr, "{}", colours.reset);
-               }
-               if (!frame.module.empty()) std::print(stderr, "  {}[{}]{}", colours.detail, frame.module, colours.reset);
-               std::println(stderr, "");
-          }
+          std::ranges::for_each(trace | std::views::enumerate,
+                                [&colours](const auto& entry)
+                                {
+                                     const auto& [number, frame] = entry;
+                                     PrintStackFrame(number, frame, colours);
+                                });
      }
 
      // TODO: Allow saving the report to a file.
      [[noreturn]] static void ReportICE(std::string_view message, const NativeStackTrace& trace,
-                                        const std::exception_ptr& cause = {}) noexcept
+                                        const std::exception_ptr& cause = {},
+                                        const std::string* program = nullptr) noexcept
      {
           static std::atomic_flag reporting;
           if (reporting.test_and_set()) std::_Exit(EXIT_FAILURE);
@@ -162,6 +179,14 @@ namespace ecpps
                field("Stage:", iceContext.stage);
                field("Command line:", commandLine);
                PrintCauses(cause, message, colours);
+               try
+               {
+                    std::print(stderr, "{}", program ? *program : ecpps::trace::FailureTrace());
+               }
+               catch (...)
+               {
+                    std::println(stderr, "Program trace unavailable");
+               }
                PrintStack(trace, colours);
                std::println(stderr, "\nPlease include this report and a minimal reproduction.");
           }
@@ -174,9 +199,14 @@ namespace ecpps
           std::_Exit(EXIT_FAILURE);
      }
 
+     [[noreturn]] void IssueICEWithTrace(std::string_view message, const std::string& program)
+     {
+          ReportICE(message, platformlib::CaptureStack(), {}, &program);
+     }
+
      [[noreturn]] void IssueICE(const TracedException& exception)
      {
-          ReportICE(exception.what(), exception.Trace(), exception.Inner());
+          ReportICE(exception.what(), exception.Trace(), exception.Inner(), &exception.ProgramTrace());
      }
 
      [[noreturn]] void IssueICE(const std::exception& exception)

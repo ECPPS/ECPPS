@@ -58,7 +58,7 @@ namespace ecpps::ir
                                    new (allocator) IntegerArrayNode(allHoldInts, intElementType, result.source)),
                               true);
                     },
-                    [](const auto&) -> std::unique_ptr<T>
+                    [] [[noreturn]] (const auto&) -> std::unique_ptr<T>
                     {
                          throw std::logic_error{"Unsupported constant-evaluation result type"};
                     },

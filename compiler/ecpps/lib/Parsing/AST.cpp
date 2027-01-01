@@ -1,6 +1,7 @@
 #include <Diagnostics/DamerauLevenshtein.h>
 #include <Diagnostics/Diagnostics.h>
 #include <Diagnostics/Error.h>
+#include <Diagnostics/Progress.h>
 #include <Machine/ABI.h>
 #include <Parsing/AST.h>
 #include <Parsing/ASTContext.h>
@@ -8,6 +9,7 @@
 #include <Parsing/ASTs/Type.h>
 #include <Parsing/Tokeniser.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -15,11 +17,87 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+static std::string EscapeTraceSpelling(std::string_view spelling)
+{
+     constexpr std::size_t limit = 64;
+     std::string escaped;
+     for (const char ch : spelling.substr(0, limit))
+     {
+          if (ch == '"' || ch == '\\') escaped += '\\';
+          if (static_cast<unsigned char>(ch) < 32 || ch == 127)
+               escaped += std::format("\\x{:02x}", static_cast<unsigned char>(ch));
+          else
+               escaped += ch;
+     }
+     if (spelling.size() > limit) escaped += "...";
+     return escaped;
+}
+
+static std::string FormatTraceToken(const ecpps::Token& token, std::size_t index)
+{
+     static constexpr std::array<std::string_view, 13> kinds{
+          "Identifier",   "Keyword",   "Literal",    "Operator",  "LeftParenthesis", "RightParenthesis", "LeftBracket",
+          "RightBracket", "LeftBrace", "RightBrace", "SemiColon", "Colon",           "EndOfInput",
+     };
+     const auto& loc = token.location;
+     return std::format("{}:{}:{} {} \"{}\" [token {}]",
+                        loc.fileName ? *loc.fileName : ecpps::CurrentICEContext().source, loc.line, loc.position,
+                        kinds[static_cast<std::size_t>(token.type)], EscapeTraceSpelling(token.ToString()), index);
+}
+
+ecpps::trace::Detail ecpps::ast::AST::TraceDetail(void) const noexcept
+{
+     struct TokenTrace
+     {
+          static std::string Describe(const void* owner, std::size_t index, bool current)
+          {
+               const auto& parser = *static_cast<const AST*>(owner);
+               if (current) index = parser._position;
+               if (index >= parser._tokens.size()) return "<EOF>";
+               return FormatTraceToken(parser._tokens[index], index);
+          }
+     };
+
+     const auto location = _position < _tokens.size() ? _tokens[_position].location : Location{};
+     return {
+          .owner = this,
+          .position = _position,
+          .line = location.line,
+          .column = location.position,
+          .describe = TokenTrace::Describe,
+     };
+}
+
+std::string ecpps::ast::AST::TriggerMessage(ICEStage stage) const
+{
+     for (const auto& request : _requests)
+     {
+          if (request.stage != stage) continue;
+          const auto& loc = _tokens[request.position].location;
+          return std::format("deliberate {} at {}:{}:{}", ICENames[static_cast<std::size_t>(stage)],
+                             loc.fileName ? *loc.fileName : CurrentICEContext().source, loc.line, loc.position);
+     }
+     return {};
+}
+
+std::string ecpps::ast::AST::TriggerTrace(ICEStage stage) const
+{
+     for (const auto& request : _requests)
+          if (request.stage == stage) return request.trace;
+     return {};
+}
+
+void ecpps::ast::AST::CheckTrigger(ICEStage stage) const
+{
+     if (auto message = TriggerMessage(stage); !message.empty()) IssueICEWithTrace(message, TriggerTrace(stage));
+}
 
 ecpps::ast::Node::~Node(void) = default;
 
@@ -177,10 +255,13 @@ static bool HasBinaryOperands(const NodePointer& left, const NodePointer& right,
 
 std::vector<NodePointer> ecpps::ast::AST::Parse(ASTContext& context)
 {
+     const trace::Scope scope{"translation unit", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      std::vector<NodePointer> nodes{};
 
-     while (!this->AtEnd()) // declaration-seq
+     for (trace::ProgressGuard progress; !this->AtEnd();) // declaration-seq
      {
+          progress.Check(_position, __func__);
           const auto before = CurrentPosition();
           auto node = this->ParseDeclaration(context);
           if (node != nullptr) nodes.push_back(std::move(node));
@@ -188,12 +269,14 @@ std::vector<NodePointer> ecpps::ast::AST::Parse(ASTContext& context)
                Advance(); // stray '}' etc.
      }
 
+     CheckTrigger(ICEStage::AST);
      return nodes;
 }
 
 std::unique_ptr<ecpps::ast::IdentifierNode, ecpps::ast::ASTDeleter> ecpps::ast::AST::ParseIdentifier(
      ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Peek().type != TokenType::Identifier) return nullptr;
      const auto& identifier = Peek();
      Advance();
@@ -204,6 +287,7 @@ std::unique_ptr<ecpps::ast::IdentifierNode, ecpps::ast::ASTDeleter> ecpps::ast::
 
 NodePointer ecpps::ast::AST::ParseSimpleTypeSpecifier(ASTContext& context, bool isConst, bool isVolatile)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
 
      if (Peek().type == TokenType::Keyword &&
@@ -223,13 +307,15 @@ NodePointer ecpps::ast::AST::ParseSimpleTypeSpecifier(ASTContext& context, bool 
 
 NodePointer ecpps::ast::AST::ParseNamedType(ASTContext& context, bool isConst, bool isVolatile, bool hasTypename)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto source = Peek().location;
      auto name = ParseIdExpression(context);
 
      if (name == nullptr) return nullptr;
 
-     while (!AtEnd() && Peek().type == TokenType::Keyword)
+     for (trace::ProgressGuard progress; !AtEnd() && Peek().type == TokenType::Keyword;)
      {
+          progress.Check(_position, __func__);
           if (Peek().AsKeyword() == "const") isConst = true;
           else if (Peek().AsKeyword() == "volatile")
                isVolatile = true;
@@ -269,15 +355,18 @@ NodePointer ecpps::ast::AST::ParseNamedType(ASTContext& context, bool isConst, b
 
 ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context, bool typeOnly)
 {
+     const trace::Scope scope{"type", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
-     auto parseCV = [this]
+     auto parseCV = [this, routine = std::string_view{__func__}]
      {
           bool isConst = false;
           bool isVolatile = false;
 
-          while (Peek().type == TokenType::Keyword)
+          for (trace::ProgressGuard progress; Peek().type == TokenType::Keyword;)
           {
+               progress.Check(_position, routine);
                const auto& kw = std::get<InternedString>(Peek().value);
                if (kw == "const")
                {
@@ -358,8 +447,9 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context, bool t
                                                                   ArrayType(std::move(type), std::move(bound), source));
      }
 
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           if (IsOperatorToken(Peek(), "*"))
           {
                Advance();
@@ -425,6 +515,7 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context, bool t
 
 NodePointer ecpps::ast::AST::ParseDeclaration(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      // TODO: special-declaration
 
      const auto start = Peek();
@@ -443,6 +534,7 @@ NodePointer ecpps::ast::AST::ParseDeclaration(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      Location source = Peek().location;
 
      if (Match(TokenType::SemiColon)) return nullptr; // empty-declaration
@@ -454,15 +546,19 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
           if (keyword == "namespace")
           {
                Advance();
+               auto namespaceDetail = TraceDetail();
                auto name = ParseIdentifier(context);
+               if (name) namespaceDetail.label = name->Value().View();
+               const trace::Scope namespaceScope{"namespace", std::move(namespaceDetail)};
 
                if (name != nullptr && Peek().type == TokenType::Operator &&
                    std::get<InternedString>(Peek().value) == "=")
                {
                     Advance();
                     SBOVector<std::unique_ptr<IdentifierNode, ecpps::ast::ASTDeleter>> aliased{};
-                    while (!AtEnd())
+                    for (trace::ProgressGuard progress; !AtEnd();)
                     {
+                         progress.Check(_position, __func__);
                          auto nested = ParseIdentifier(context);
                          if (nested == nullptr)
                          {
@@ -490,8 +586,10 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                std::vector<std::pair<std::unique_ptr<IdentifierNode, ecpps::ast::ASTDeleter>, bool>> nestedNames;
                nestedNames.emplace_back(std::move(name), false);
 
-               while (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "::")
+               for (trace::ProgressGuard progress;
+                    Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "::";)
                {
+                    progress.Check(_position, __func__);
                     Advance(); // eat ::
                     auto nestedName = ParseIdentifier(context);
                     if (nestedName == nullptr)
@@ -508,8 +606,9 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
                     Advance(); // {
                     SBOVector<NodePointer> declarations{};
 
-                    while (!AtEnd() && Peek().type != TokenType::RightBrace)
+                    for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBrace;)
                     {
+                         progress.Check(_position, __func__);
                          const auto before = CurrentPosition();
                          auto decl = ParseDeclaration(context);
                          if (decl != nullptr) declarations.Push(std::move(decl));
@@ -552,6 +651,8 @@ NodePointer ecpps::ast::AST::ParseBlockDeclaration(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseUsingDeclaration(ASTContext& context)
 {
+     const trace::Scope scope{"using declaration", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      Location source = Peek().location;
      Advance(); // using
 
@@ -604,6 +705,7 @@ NodePointer ecpps::ast::AST::ParseUsingDeclaration(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Match(TokenType::SemiColon)) return nullptr; // empty-declaration
      if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "template")
           return ParseTemplateDeclaration(context);
@@ -631,6 +733,8 @@ NodePointer ecpps::ast::AST::ParseNameDeclaration(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseLinkageSpecification(ASTContext& context)
 {
+     const trace::Scope scope{"linkage specification", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
      Advance(); // extern
      if (Peek().type != TokenType::Literal || !std::holds_alternative<StringLiteral>(Peek().value))
@@ -650,8 +754,9 @@ NodePointer ecpps::ast::AST::ParseLinkageSpecification(ASTContext& context)
      }
 
      SBOVector<NodePointer> declarations{};
-     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBrace;)
      {
+          progress.Check(_position, __func__);
           const auto before = CurrentPosition();
           auto declaration = ParseDeclaration(context);
           if (declaration != nullptr) declarations.Push(std::move(declaration));
@@ -701,6 +806,8 @@ static bool IsPartialSpecialisation(const NodePointer& declaration)
 
 NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool isMember)
 {
+     const trace::Scope scope{"template declaration", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
 
      auto head = ParseTemplateHead(context);
@@ -756,6 +863,8 @@ NodePointer ecpps::ast::AST::ParseTemplateDeclaration(ASTContext& context, bool 
 
 ecpps::ast::TemplateParameter ecpps::ast::AST::ParseTemplateParameter([[maybe_unused]] ASTContext& context)
 {
+     const trace::Scope scope{"template parameter", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Peek().type == TokenType::Keyword && (Peek().AsKeyword() == "typename" || Peek().AsKeyword() == "class"))
      {
           Advance();
@@ -779,6 +888,7 @@ ecpps::ast::TemplateParameter ecpps::ast::AST::ParseTemplateParameter([[maybe_un
 }
 ecpps::ast::TemplateHead ecpps::ast::AST::ParseTemplateHead(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      runtime_assert(Peek().type == TokenType::Keyword && Peek().AsKeyword() == "template",
                     "Expected 'template' in a template-head");
      Advance(); // template
@@ -816,6 +926,7 @@ ecpps::ast::TemplateHead ecpps::ast::AST::ParseTemplateHead(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isConst, bool isVolatile)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
 
      runtime_assert(Peek().type == TokenType::Keyword, "Cannot parse a non-keyword as a class-key");
@@ -845,18 +956,23 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
      const auto* terminal = TerminalId(name);
      const auto* id = dynamic_cast<const SimpleTemplateIdNode*>(terminal);
      const auto className = id ? id->Value() : dynamic_cast<const IdentifierNode&>(*terminal).Value();
+     auto classDetail = TraceDetail();
+     classDetail.label = className.View();
+     const trace::Scope classScope{"class", std::move(classDetail)};
      std::vector<ClassBaseClause> bases{};
      if (Match(TokenType::Colon))
      {
-          while (true)
+          for (trace::ProgressGuard progress; true;)
           {
+               progress.Check(_position, __func__);
                AccessSpecifier accessSpecifier =
                     key == ClassKey::Class ? AccessSpecifier::Private : AccessSpecifier::Public;
                bool baseAccessHasBeenSet = false;
                bool isVirtual = false;
 
-               while (Peek().type == TokenType::Keyword)
+               for (trace::ProgressGuard specifierProgress; Peek().type == TokenType::Keyword;)
                {
+                    specifierProgress.Check(_position, __func__);
                     const auto& keyword = Peek().AsKeyword();
                     if (keyword == "public")
                     {
@@ -975,8 +1091,9 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
                new (context) ClassType(className, key, isConst, isVolatile, source, std::move(name)));
      }
      std::vector<NodePointer> body{};
-     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBrace;)
      {
+          progress.Check(_position, __func__);
           const auto before = CurrentPosition();
           const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
           const auto start = Peek();
@@ -1009,6 +1126,7 @@ NodePointer ecpps::ast::AST::ParseClassDeclaration(ASTContext& context, bool isC
 
 NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto declarationStart = CurrentPosition();
      const auto diagnosticsStart = this->_diagnostics.get().diagnosticsList.size();
      auto source = Peek().location;
@@ -1140,8 +1258,9 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
 
      bool isExtern = false;
      std::optional<InternedString> externOptional = std::nullopt;
-     while (Peek().type == TokenType::Keyword)
+     for (trace::ProgressGuard progress; Peek().type == TokenType::Keyword;)
      {
+          progress.Check(_position, __func__);
           const auto& keyword = std::get<InternedString>(Peek().value);
           if (keyword != "extern") break;
 
@@ -1164,9 +1283,13 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
           callingConvention = abi::CallingConventionName::Microsoftx64;
      }
 
+     auto functionDetail = TraceDetail();
      auto declarator = ParseDeclarator(context);
      if (!declarator.has_value()) return fallBackToSimpleDeclaration();
      if (!declarator->IsFunction()) return fallBackToSimpleDeclaration();
+     if (const auto* id = dynamic_cast<const IdentifierNode*>(TerminalId(declarator->declaredIdExpression)))
+          functionDetail.label = id->Value().View();
+     const trace::Scope functionScope{"function", std::move(functionDetail)};
 
      if (declarator->nested != nullptr)
      {
@@ -1271,6 +1394,7 @@ NodePointer ecpps::ast::AST::ParseFunctionDefinition(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseMemberSpecification(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Peek().type == TokenType::Keyword)
      {
           const auto& keyword = Peek().AsKeyword();
@@ -1299,6 +1423,7 @@ NodePointer ecpps::ast::AST::ParseMemberSpecification(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseMemberDeclaration(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      /*
      [*] attribute-specifier-seqopt decl-specifier-seqopt member-declarator-listopt ;
      function-definition
@@ -1441,6 +1566,8 @@ InternedString CombineTypeWords(const std::vector<InternedString>& words, ecpps:
 }
 std::tuple<NodePointer, ecpps::ast::InitialisationType> ecpps::ast::AST::ParseInitialiser(ASTContext& context)
 {
+     const trace::Scope scope{"initialiser", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      InitialisationType initialisationType = InitialisationType::Default;
      NodePointer initialiser = nullptr;
      if (IsOperatorToken(Peek(), "="))
@@ -1473,6 +1600,8 @@ std::tuple<NodePointer, ecpps::ast::InitialisationType> ecpps::ast::AST::ParseIn
 std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::ast::AST::ParseInitialiserList(
      ASTContext& context)
 {
+     const trace::Scope scope{"initialiser list", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      if (!Match(TokenType::LeftBrace))
      {
           ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
@@ -1481,8 +1610,9 @@ std::unique_ptr<ecpps::ast::InitialiserListNode, ecpps::ast::ASTDeleter> ecpps::
      }
 
      std::vector<NodePointer> initialisers{};
-     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBrace;)
      {
+          progress.Check(_position, __func__);
           NodePointer initialiser{};
           if (IsOperatorToken(Peek(), "."))
           {
@@ -1546,6 +1676,7 @@ NodePointer ecpps::ast::AST::MakePackExpansion(ASTContext& context, NodePointer 
 
 NodePointer ecpps::ast::AST::ParseInitialiserClause(ASTContext& context, bool allowPackExpansion)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto clause =
           Peek().type == TokenType::LeftBrace ? ParseInitialiserList(context) : ParseAssignmentExpression(context);
      if (clause == nullptr || !allowPackExpansion || !IsOperatorToken(Peek(), "...")) return clause;
@@ -1555,6 +1686,7 @@ NodePointer ecpps::ast::AST::ParseInitialiserClause(ASTContext& context, bool al
 }
 ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      Location source = Peek().location;
 
      bool isFriend = false;
@@ -1576,8 +1708,9 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
      bool nextConst = false;
      bool nextVolatile = false;
 
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           if (Peek().type == TokenType::Keyword)
           {
                auto& keyword = std::get<InternedString>(Peek().value);
@@ -1754,8 +1887,10 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                     InternedString combinedType = CombineTypeWords(typeWords, context);
 
                     std::size_t pointerLevel = 0;
-                    while (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*")
+                    for (trace::ProgressGuard pointerProgress;
+                         Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*";)
                     {
+                         pointerProgress.Check(_position, __func__);
                          pointerLevel++;
                          Advance();
                     }
@@ -1794,8 +1929,10 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
                if (typeSpecifier == nullptr) return {};
 
                std::size_t pointerLevel = 0;
-               while (Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*")
+               for (trace::ProgressGuard pointerProgress;
+                    Peek().type == TokenType::Operator && std::get<InternedString>(Peek().value) == "*";)
                {
+                    pointerProgress.Check(_position, __func__);
                     pointerLevel++;
                     Advance();
                }
@@ -1843,8 +1980,9 @@ ecpps::ast::DeclSpecifierSequence ecpps::ast::AST::ParseDeclSpecifiers(ASTContex
 void ecpps::ast::AST::SynchroniseMember(void)
 {
      int braceDepth = 0;
-     while (!AtEnd())
+     for (trace::ProgressGuard progress; !AtEnd();)
      {
+          progress.Check(_position, __func__);
           const auto type = Peek().type;
           if (type == TokenType::LeftBrace)
           {
@@ -1873,13 +2011,16 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
 {
      std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> attributes{};
 
-     while (Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::LeftBracket)
+     for (trace::ProgressGuard progress;
+          Peek().type == TokenType::LeftBracket && Peek(1).type == TokenType::LeftBracket;)
      {
+          progress.Check(_position, __func__);
           Advance();
           Advance();
 
-          while (!AtEnd() && Peek().type != TokenType::RightBracket)
+          for (trace::ProgressGuard attributeProgress; !AtEnd() && Peek().type != TokenType::RightBracket;)
           {
+               attributeProgress.Check(_position, __func__);
                auto attributeSource = Peek().location;
                if (Peek().type != TokenType::Identifier)
                {
@@ -1902,8 +2043,9 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
                if (Match(TokenType::LeftParenthesis))
                {
                     int depth = 1;
-                    while (!AtEnd())
+                    for (trace::ProgressGuard parenthesisProgress; !AtEnd();)
                     {
+                         parenthesisProgress.Check(_position, __func__);
                          if (Peek().type == TokenType::LeftParenthesis) ++depth;
                          else if (Peek().type == TokenType::RightParenthesis && --depth == 0)
                               break;
@@ -1935,8 +2077,10 @@ std::vector<std::unique_ptr<ecpps::ast::AttributeNode, ecpps::ast::ASTDeleter>> 
 
 void ecpps::ast::AST::ParseCvQualifierSeq(bool& isConst, bool& isVolatile)
 {
-     while (Peek().type == TokenType::Keyword)
+     const trace::ProductionGuard production{this, __func__, _position};
+     for (trace::ProgressGuard progress; Peek().type == TokenType::Keyword;)
      {
+          progress.Check(_position, __func__);
           const auto& keyword = Peek().AsKeyword();
           if (keyword == "const")
           {
@@ -1962,6 +2106,7 @@ void ecpps::ast::AST::ParseCvQualifierSeq(bool& isConst, bool& isVolatile)
 
 std::vector<ecpps::ast::PtrOperator> ecpps::ast::AST::ParsePtrOperators(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto isPointerToMember = [this]
      {
           std::ptrdiff_t i = 0;
@@ -1977,8 +2122,9 @@ std::vector<ecpps::ast::PtrOperator> ecpps::ast::AST::ParsePtrOperators(ASTConte
 
      std::vector<PtrOperator> operators{};
 
-     while (!AtEnd())
+     for (trace::ProgressGuard progress; !AtEnd();)
      {
+          progress.Check(_position, __func__);
           PtrOperator op{};
           op.location = Peek().location;
 
@@ -2011,8 +2157,10 @@ std::vector<ecpps::ast::PtrOperator> ecpps::ast::AST::ParsePtrOperators(ASTConte
                     parts.push_back(
                          std::unique_ptr<GlobalScopeNode, ASTDeleter>(new (context) GlobalScopeNode(source)));
                }
-               while (Peek().type == TokenType::Identifier && IsOperatorToken(Peek(1), "::"))
+               for (trace::ProgressGuard qualifierProgress;
+                    Peek().type == TokenType::Identifier && IsOperatorToken(Peek(1), "::");)
                {
+                    qualifierProgress.Check(_position, __func__);
                     parts.push_back(std::unique_ptr<IdentifierNode, ASTDeleter>(
                          new (context) IdentifierNode(Peek().AsIdentifier(), Peek().location)));
                     Advance(); // identifier
@@ -2044,6 +2192,7 @@ std::vector<ecpps::ast::PtrOperator> ecpps::ast::AST::ParsePtrOperators(ASTConte
 
 NodePointer ecpps::ast::AST::ParseDeclaratorId(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto& token = Peek();
 
      if (token.type == TokenType::Identifier || IsWord(token, "operator")) return ParseIdExpression(context);
@@ -2070,6 +2219,7 @@ NodePointer ecpps::ast::AST::ParseDeclaratorId(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseClassOrDecltype(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
      NodePointer decltypeSpecifier{};
      if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "decltype")
@@ -2110,6 +2260,7 @@ NodePointer ecpps::ast::AST::ParseClassOrDecltype(ASTContext& context)
 
 bool ecpps::ast::AST::ParseCtorInitialiser(ASTContext& context, std::vector<MemberInitialiser>& initialisers)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      Advance(); // :
      do
      {
@@ -2170,6 +2321,7 @@ bool ecpps::ast::AST::ParseCtorInitialiser(ASTContext& context, std::vector<Memb
 
 std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParametersAndQualifiers(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      ParametersAndQualifiers result{};
      result.location = Peek().location;
 
@@ -2183,8 +2335,9 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
      // parameter-declaration-clause
      if (!Match(TokenType::RightParenthesis))
      {
-          while (!AtEnd())
+          for (trace::ProgressGuard progress; !AtEnd();)
           {
+               progress.Check(_position, __func__);
                if (IsOperatorToken(Peek(), "..."))
                {
                     Advance();
@@ -2266,6 +2419,7 @@ std::optional<ecpps::ast::ParametersAndQualifiers> ecpps::ast::AST::ParseParamet
 std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContext& context,
                                                                        const bool parseFunctionSuffix)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      Declarator declarator{};
      declarator.location = Peek().location;
 
@@ -2298,8 +2452,9 @@ std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContex
           declarator.attributes = ParseAttributeSpecifierSeq(context);
      }
 
-     while (!AtEnd())
+     for (trace::ProgressGuard progress; !AtEnd();)
      {
+          progress.Check(_position, __func__);
           if (parseFunctionSuffix && Peek().type == TokenType::LeftParenthesis)
           {
                auto parameters = ParseParametersAndQualifiers(context);
@@ -2345,6 +2500,8 @@ std::optional<ecpps::ast::Declarator> ecpps::ast::AST::ParseDeclarator(ASTContex
 
 std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarator(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
+     auto memberDetail = TraceDetail();
      MemberDeclarator member{};
 
      const bool startsUnnamedBitField = Peek().type == TokenType::Colon || (Peek().type == TokenType::LeftBracket &&
@@ -2369,6 +2526,9 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
      }
 
      const bool isFunction = member.IsFunction();
+     if (const auto* id = dynamic_cast<const IdentifierNode*>(TerminalId(member.declaredIdExpression)))
+          memberDetail.label = id->Value().View();
+     const trace::Scope memberScope{isFunction ? "member function" : "data member", std::move(memberDetail)};
 
      if (isFunction)
      {
@@ -2454,6 +2614,7 @@ std::optional<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarat
 
 std::vector<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarators(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      std::vector<MemberDeclarator> declarators{};
 
      // clang-format off
@@ -2477,6 +2638,7 @@ std::vector<ecpps::ast::MemberDeclarator> ecpps::ast::AST::ParseMemberDeclarator
 }
 NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto start = CurrentPosition();
      Location source = Peek().location;
 
@@ -2516,6 +2678,7 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
      do
      {
           // clang-format on
+          auto variableDetail = TraceDetail();
           const auto declaratorStart = CurrentPosition();
           auto& diagnostics = this->_diagnostics.get().diagnosticsList;
           const auto diagnosticsBeforeDeclarator = diagnostics.size();
@@ -2559,6 +2722,9 @@ NodePointer ecpps::ast::AST::ParseSimpleDeclaration(ASTContext& context)
                }
           }
 
+          if (const auto* identifier = dynamic_cast<const IdentifierNode*>(TerminalId(id)))
+               variableDetail.label = identifier->Value().View();
+          const trace::Scope variableScope{"variable", std::move(variableDetail)};
           auto [initialiser, initialisationType] = ParseInitialiser(context);
 
           auto syntax = hasComplexDeclarator ? std::make_shared<ecpps::ast::Declarator>(std::move(*parsedDeclarator))
@@ -2622,6 +2788,7 @@ NodePointer ecpps::ast::AST::TryParseNoPtrDeclarator([[maybe_unused]] ASTContext
 
 NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      if (this->AtEnd())
      {
           ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
@@ -2688,11 +2855,12 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      case TokenType::LeftParenthesis: // ( expression )
      {
           this->Advance();
+          const trace::Scope group{"parenthesised expression", TraceDetail()};
           auto expression = this->ParseExpression(context);
           if (!Match(TokenType::RightParenthesis))
           {
                ReportSyntaxError(this->_diagnostics.get().diagnosticsList,
-                                 ExpectedTokenMessage("')' after the parenthesized expression", Peek()),
+                                 ExpectedTokenMessage("')' after the parenthesised expression", Peek()),
                                  Peek().location);
                return nullptr;
           }
@@ -2714,6 +2882,18 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
      }
      case TokenType::Identifier:
      {
+          if (trace::Settings().nodes)
+          {
+               const auto name = currentToken.AsIdentifier().View();
+               const auto stageName = std::ranges::find(ICENames, name);
+               if (stageName != ICENames.end())
+               {
+                    const auto stage = static_cast<ICEStage>(std::ranges::distance(ICENames.begin(), stageName));
+                    _requests.push_back({.position = _position, .stage = stage, .trace = trace::Snapshot()});
+                    Advance();
+                    return NodePointer(new (context) ICEExpressionNode(stage, currentToken.location));
+               }
+          }
           return ParseIdExpression(context);
      }
      default:
@@ -2736,6 +2916,8 @@ static bool IsTemplateArgumentTerminator(const ecpps::Token& token)
 
 NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
 {
+     const trace::Scope scope{"template argument", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto position = CurrentPosition();
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto typeId = ParseTypeId(context);
@@ -2780,6 +2962,7 @@ NodePointer ecpps::ast::AST::ParseTemplateArgument(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto source = Peek().location;
      std::vector<NodePointer> parts;
 
@@ -2798,8 +2981,9 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                std::unique_ptr<GlobalScopeNode, ecpps::ast::ASTDeleter>(new (context) GlobalScopeNode(source)));
      }
 
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           if (!AtEnd() && Peek().type == TokenType::Keyword && std::get<InternedString>(Peek().value) == "template")
           {
                sawTemplateKeyword = true;
@@ -2856,8 +3040,9 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
                const auto savedDiagnostics = this->_diagnostics.get().diagnosticsList.size();
 
                Advance(); // <
-               while (!AtEnd())
+               for (trace::ProgressGuard templateArgumentProgress; !AtEnd();)
                {
+                    templateArgumentProgress.Check(_position, __func__);
                     if (!templateArguments.empty() || (!IsOperatorToken(Peek(), ">") && !IsOperatorToken(Peek(), ">>")))
                     {
                          auto parsed = ParseTemplateArgument(context);
@@ -2951,6 +3136,7 @@ NodePointer ecpps::ast::AST::ParseIdExpression([[maybe_unused]] ASTContext& cont
 
 NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto currentToken = this->Peek();
      auto source = currentToken.location;
      NodePointer expression = nullptr;
@@ -3039,8 +3225,9 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
      }
      if (expression == nullptr) return nullptr;
 
-     while (!AtEnd())
+     for (trace::ProgressGuard progress; !AtEnd();)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if (currentToken.type == TokenType::Operator)
           {
@@ -3080,9 +3267,11 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
                SBOVector<NodePointer> arguments{};
                if (!Match(TokenType::RightBracket))
                {
-                    while (!AtEnd())
+                    for (trace::ProgressGuard subscriptProgress; !AtEnd();)
                     {
+                         subscriptProgress.Check(_position, __func__);
                          const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+                         const trace::Scope indexScope{"subscript", TraceDetail()};
                          auto argument = ParseAssignmentExpression(context);
                          if (argument == nullptr)
                          {
@@ -3120,13 +3309,19 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
           }
           if (currentToken.type == TokenType::LeftParenthesis)
           {
+               auto callDetail = TraceDetail();
+               if (const auto* callee = dynamic_cast<const IdentifierNode*>(expression.get()))
+                    callDetail.label = callee->Value().View();
+               const trace::Scope call{"function call", std::move(callDetail)};
                SBOVector<NodePointer> argumentList{}; // TODO: Initialiser lists; for now expressions only
                bool closed = false;
                Advance();
                if (Match(TokenType::RightParenthesis)) closed = true;
-               while (!AtEnd() && !closed)
+               for (trace::ProgressGuard argumentProgress; !AtEnd() && !closed;)
                {
+                    argumentProgress.Check(_position, __func__);
                     const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
+                    const trace::Scope argumentScope{"argument", TraceDetail()};
                     auto argument = ParseInitialiserClause(context);
                     if (argument == nullptr)
                     {
@@ -3179,6 +3374,7 @@ NodePointer ecpps::ast::AST::ParsePostfixExpresssion([[maybe_unused]] ASTContext
 
 NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto& currentToken = this->Peek();
      if ((currentToken.type == TokenType::Operator) &&
          (std::get<InternedString>(currentToken.value) == "++" || std::get<InternedString>(currentToken.value) == "--"))
@@ -3337,6 +3533,7 @@ NodePointer ecpps::ast::AST::ParseUnaryExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseCastExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto currentToken = this->Peek();
      if (currentToken.type == TokenType::LeftParenthesis)
      {
@@ -3348,13 +3545,15 @@ NodePointer ecpps::ast::AST::ParseCastExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseCastExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == ".*" ||
                                                              std::get<InternedString>(currentToken.value) == "->*"))
@@ -3366,6 +3565,9 @@ NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
                const auto operatorId = std::get<InternedString>(currentToken.value) == ".*"
                                             ? Operator::PointerToMemberObject
                                             : Operator::PointerToMember;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseCastExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3382,13 +3584,15 @@ NodePointer ecpps::ast::AST::ParsePmExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParsePmExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "*" ||
                                                              std::get<InternedString>(currentToken.value) == "/" ||
@@ -3400,6 +3604,9 @@ NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
                const auto operatorId = std::get<InternedString>(currentToken.value) == "*"   ? Operator::Asterisk
                                        : std::get<InternedString>(currentToken.value) == "/" ? Operator::Solidus
                                                                                              : Operator::Percent;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParsePmExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3417,13 +3624,15 @@ NodePointer ecpps::ast::AST::ParseMultiplicativeExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseMultiplicativeExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "+" ||
                                                              std::get<InternedString>(currentToken.value) == "-"))
@@ -3433,6 +3642,9 @@ NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId =
                     std::get<InternedString>(currentToken.value) == "+" ? Operator::Plus : Operator::Minus;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseMultiplicativeExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3449,13 +3661,15 @@ NodePointer ecpps::ast::AST::ParseAdditiveExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseAdditiveExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == ">>" ||
                                                              std::get<InternedString>(currentToken.value) == "<<"))
@@ -3465,6 +3679,9 @@ NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId =
                     std::get<InternedString>(currentToken.value) == ">>" ? Operator::RightShift : Operator::LeftShift;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseAdditiveExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3481,19 +3698,24 @@ NodePointer ecpps::ast::AST::ParseShiftExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseCompareExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseShiftExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "<=>"))
 
           {
                Advance();
                source.endPosition = currentToken.location.endPosition;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseShiftExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3515,13 +3737,15 @@ NodePointer ecpps::ast::AST::ParseCompareExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseCompareExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if (currentToken.type == TokenType::Operator)
           {
@@ -3534,6 +3758,9 @@ NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
                                             : operatorr == ">"  ? Operator::Greater
                                             : operatorr == "<=" ? Operator::LessEqual
                                                                 : Operator::GreaterEqual;
+                    auto operandDetail = TraceDetail();
+                    if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+                    const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                     auto right = ParseCompareExpression(context);
                     if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                            diagnosticsBefore))
@@ -3551,13 +3778,15 @@ NodePointer ecpps::ast::AST::ParseRelationalExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseRelationalExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if (currentToken.type == TokenType::Operator)
           {
@@ -3567,6 +3796,9 @@ NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
                     Advance();
                     source.endPosition = currentToken.location.endPosition;
                     const auto operatorId = operatorr == "==" ? Operator::EqualsSign : Operator::NotEqual;
+                    auto operandDetail = TraceDetail();
+                    if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+                    const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                     auto right = ParseRelationalExpression(context);
                     if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                            diagnosticsBefore))
@@ -3584,13 +3816,15 @@ NodePointer ecpps::ast::AST::ParseEqualityExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseEqualityExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "&"))
 
@@ -3598,6 +3832,9 @@ NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::Ampersand;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseEqualityExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3614,13 +3851,15 @@ NodePointer ecpps::ast::AST::ParseBinaryAndExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseBinaryAndExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "^"))
 
@@ -3628,6 +3867,9 @@ NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& contex
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::CircumflexAccent;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseBinaryAndExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3644,13 +3886,15 @@ NodePointer ecpps::ast::AST::ParseBinaryExclusiveOrExpression(ASTContext& contex
 
 NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto currentToken = this->Peek();
      auto source = currentToken.location;
 
      auto expression = ParseBinaryExclusiveOrExpression(context);
-     while (true)
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           currentToken = this->Peek();
           if ((currentToken.type == TokenType::Operator) && (std::get<InternedString>(currentToken.value) == "|"))
 
@@ -3658,6 +3902,9 @@ NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& contex
                Advance();
                source.endPosition = currentToken.location.endPosition;
                const auto operatorId = Operator::VerticalLine;
+               auto operandDetail = TraceDetail();
+               if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+               const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
                auto right = ParseBinaryExclusiveOrExpression(context);
                if (!HasBinaryOperands(expression, right, currentToken, this->_diagnostics.get().diagnosticsList,
                                       diagnosticsBefore))
@@ -3674,13 +3921,18 @@ NodePointer ecpps::ast::AST::ParseBinaryInclusiveOrExpression(ASTContext& contex
 
 NodePointer ecpps::ast::AST::ParseLogicalAndExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseBinaryInclusiveOrExpression(context);
-     while (!AtEnd() && IsOperatorToken(Peek(), "&&"))
+     for (trace::ProgressGuard progress; !AtEnd() && IsOperatorToken(Peek(), "&&");)
      {
+          progress.Check(_position, __func__);
           const auto operation = Peek();
           Advance();
+          auto operandDetail = TraceDetail();
+          if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+          const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
           auto right = ParseBinaryInclusiveOrExpression(context);
           if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
                                  diagnosticsBefore))
@@ -3694,13 +3946,18 @@ NodePointer ecpps::ast::AST::ParseLogicalAndExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseLogicalOrExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseLogicalAndExpression(context);
-     while (!AtEnd() && IsOperatorToken(Peek(), "||"))
+     for (trace::ProgressGuard progress; !AtEnd() && IsOperatorToken(Peek(), "||");)
      {
+          progress.Check(_position, __func__);
           const auto operation = Peek();
           Advance();
+          auto operandDetail = TraceDetail();
+          if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+          const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
           auto right = ParseLogicalAndExpression(context);
           if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
                                  diagnosticsBefore))
@@ -3714,6 +3971,7 @@ NodePointer ecpps::ast::AST::ParseLogicalOrExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseConditionalExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      [[maybe_unused]] auto currentToken = this->Peek();
      [[maybe_unused]] auto source = currentToken.location;
 
@@ -3723,6 +3981,7 @@ NodePointer ecpps::ast::AST::ParseConditionalExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseConditionalExpression(context);
@@ -3739,6 +3998,9 @@ NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
      if (found == assignmentOperators.end()) return expression;
      const auto operation = Peek();
      Advance();
+     auto operandDetail = TraceDetail();
+     if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+     const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
      auto right = ParseAssignmentExpression(context);
      if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList, diagnosticsBefore))
      {
@@ -3751,13 +4013,18 @@ NodePointer ecpps::ast::AST::ParseAssignmentExpression(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseExpression(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto source = this->Peek().location;
      auto expression = ParseAssignmentExpression(context);
-     while (!AtEnd() && IsOperatorToken(Peek(), ","))
+     for (trace::ProgressGuard progress; !AtEnd() && IsOperatorToken(Peek(), ",");)
      {
+          progress.Check(_position, __func__);
           const auto operation = Peek();
           Advance();
+          auto operandDetail = TraceDetail();
+          if (Peek(-1).type == TokenType::Operator) operandDetail.label = Peek(-1).AsOperator().View();
+          const trace::Scope operandScope{"right operand of", std::move(operandDetail)};
           auto right = ParseAssignmentExpression(context);
           if (!HasBinaryOperands(expression, right, operation, this->_diagnostics.get().diagnosticsList,
                                  diagnosticsBefore))
@@ -3770,6 +4037,8 @@ NodePointer ecpps::ast::AST::ParseExpression(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseCondition(ASTContext& context)
 {
+     const trace::Scope scope{"condition", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      // TODO: decl-specifier-seq declarator brace-or-equal-initialiser
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
      auto condition = ParseExpression(context);
@@ -3785,6 +4054,7 @@ NodePointer ecpps::ast::AST::ParseCondition(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
      if (Peek().type == TokenType::Identifier && Peek(1).type == TokenType::Colon)
      {
@@ -3798,6 +4068,7 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
      {
           if (std::get<InternedString>(Peek().value) == "goto" && Peek(1).type == TokenType::Identifier)
           {
+               const trace::Scope statement{"goto statement", TraceDetail()};
                Advance();
                const auto& name = std::get<InternedString>(Peek().value);
                Advance();
@@ -3812,6 +4083,7 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
           }
           if (std::get<InternedString>(Peek().value) == "return")
           {
+               const trace::Scope statement{"return statement", TraceDetail()};
 
                Advance();
                if (Match(TokenType::SemiColon))
@@ -3833,6 +4105,7 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
           }
           if (std::get<InternedString>(Peek().value) == "break")
           {
+               const trace::Scope statement{"break statement", TraceDetail()};
 
                Advance();
 
@@ -3845,6 +4118,7 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
           }
           if (std::get<InternedString>(Peek().value) == "continue")
           {
+               const trace::Scope statement{"continue statement", TraceDetail()};
 
                Advance();
 
@@ -3858,23 +4132,27 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
           }
           if (std::get<InternedString>(Peek().value) == "if")
           {
+               const trace::Scope statement{"if statement", TraceDetail()};
                Advance();
                return ParseIfStatement(context);
           }
           if (std::get<InternedString>(Peek().value) == "while")
           {
+               const trace::Scope statement{"while statement", TraceDetail()};
 
                Advance();
                return ParseWhileStatement(context);
           }
           if (std::get<InternedString>(Peek().value) == "for")
           {
+               const trace::Scope statement{"for statement", TraceDetail()};
 
                Advance();
                return ParseForStatement(context);
           }
           if (std::get<InternedString>(Peek().value) == "do")
           {
+               const trace::Scope statement{"do statement", TraceDetail()};
 
                Advance();
                return ParseDoWhileStatement(context);
@@ -3885,6 +4163,7 @@ NodePointer ecpps::ast::AST::ParseStatement(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseIfStatement(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
      bool hadLeftParen = true;
@@ -3907,13 +4186,15 @@ NodePointer ecpps::ast::AST::ParseIfStatement(ASTContext& context)
      std::vector<NodePointer> body{};
      std::vector<NodePointer> elseBody{};
 
-     if (Match(TokenType::LeftBrace)) ParseBlockBody(context, body);
-     else
+     {
+          const trace::Scope branch{"then branch", TraceDetail()};
           ParseBodyOrStatement(context, body);
+     }
 
      if (Peek().type == TokenType::Keyword && Peek().AsKeyword() == "else")
      {
           Advance();
+          const trace::Scope branch{"else branch", TraceDetail()};
           if (Match(TokenType::LeftBrace)) ParseBlockBody(context, elseBody);
           else
                ParseBodyOrStatement(context, elseBody);
@@ -3925,6 +4206,7 @@ NodePointer ecpps::ast::AST::ParseIfStatement(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseWhileStatement(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
      bool hadLeftParen = true;
@@ -3956,6 +4238,7 @@ NodePointer ecpps::ast::AST::ParseWhileStatement(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseForStatement(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
      bool hadLeftParen = true;
@@ -3998,6 +4281,7 @@ NodePointer ecpps::ast::AST::ParseForStatement(ASTContext& context)
 }
 NodePointer ecpps::ast::AST::ParseDoWhileStatement(ASTContext& context)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
      std::vector<NodePointer> body{};
@@ -4045,6 +4329,8 @@ NodePointer ecpps::ast::AST::ParseDoWhileStatement(ASTContext& context)
 
 NodePointer ecpps::ast::AST::ParseExpressionStatement(ASTContext& context)
 {
+     const trace::Scope scope{"expression statement", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Match(TokenType::SemiColon)) return nullptr;
 
      const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
@@ -4066,6 +4352,8 @@ NodePointer ecpps::ast::AST::ParseExpressionStatement(ASTContext& context)
 
 ecpps::ast::FunctionParameter ecpps::ast::AST::ParseFunctionParameter(ASTContext& context)
 {
+     const trace::Scope scope{"parameter", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      // TODO: Attributes
      // TODO: explicit this
 
@@ -4111,8 +4399,10 @@ ecpps::ast::FunctionParameter ecpps::ast::AST::ParseFunctionParameter(ASTContext
 
 void ecpps::ast::AST::ParseVirtSpecifierSeq(bool& isOverride, bool& isFinal)
 {
-     while (true)
+     const trace::ProductionGuard production{this, __func__, _position};
+     for (trace::ProgressGuard progress; true;)
      {
+          progress.Check(_position, __func__);
           const auto& token = Peek();
           if (IsWord(token, "override"))
           {
@@ -4139,17 +4429,18 @@ void ecpps::ast::AST::ParseVirtSpecifierSeq(bool& isOverride, bool& isFinal)
 void ecpps::ast::AST::SynchroniseStatement(void)
 {
      int braceDepth = 0;
-     while (!AtEnd())
+     for (trace::ProgressGuard progress; !AtEnd();)
      {
+          progress.Check(_position, __func__);
           const auto type = Peek().type;
           if (type == TokenType::LeftBrace)
           {
-               ++braceDepth;
+               braceDepth++;
           }
           else if (type == TokenType::RightBrace)
           {
                if (braceDepth == 0) return;
-               --braceDepth;
+               braceDepth--;
           }
           else if (type == TokenType::SemiColon && braceDepth == 0)
           {
@@ -4162,8 +4453,10 @@ void ecpps::ast::AST::SynchroniseStatement(void)
 
 void ecpps::ast::AST::ParseBlockBody(ASTContext& context, std::vector<NodePointer>& body)
 {
-     while (!AtEnd() && Peek().type != TokenType::RightBrace)
+     const trace::ProductionGuard production{this, __func__, _position};
+     for (trace::ProgressGuard progress; !AtEnd() && Peek().type != TokenType::RightBrace;)
      {
+          progress.Check(_position, __func__);
           const auto before = CurrentPosition();
           const auto diagnosticsBefore = this->_diagnostics.get().diagnosticsList.size();
           const auto start = Peek();
@@ -4191,6 +4484,7 @@ void ecpps::ast::AST::ParseBlockBody(ASTContext& context, std::vector<NodePointe
 
 void ecpps::ast::AST::ParseBodyOrStatement(ASTContext& context, std::vector<NodePointer>& body)
 {
+     const trace::ProductionGuard production{this, __func__, _position};
      if (Match(TokenType::LeftBrace))
      {
           ParseBlockBody(context, body);
@@ -4215,6 +4509,8 @@ void ecpps::ast::AST::ParseBodyOrStatement(ASTContext& context, std::vector<Node
 
 NodePointer ecpps::ast::AST::ParseStaticAssertDeclaration(ASTContext& context)
 {
+     const trace::Scope scope{"static assertion", TraceDetail()};
+     const trace::ProductionGuard production{this, __func__, _position};
      auto source = Peek().location;
      if (!Match(TokenType::Keyword) || Peek(-1).AsKeyword() != "static_assert")
           throw TracedException("Expected a static_assert-declaration");

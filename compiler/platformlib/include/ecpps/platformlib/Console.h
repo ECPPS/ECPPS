@@ -11,7 +11,7 @@ namespace ecpps::platformlib
 
      struct OutputRedirect
      {
-          virtual ~OutputRedirect(void) = default;
+          virtual ~OutputRedirect(void);
      };
 
      [[nodiscard]] std::unique_ptr<OutputRedirect> RedirectStandardOutput(std::FILE* destination);

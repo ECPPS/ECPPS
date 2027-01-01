@@ -578,7 +578,7 @@ namespace ecpps::ast
                          const auto& function = std::get<ParametersAndQualifiers>(suffix);
                          current += '(';
                          for (std::size_t parameterIndex = 0; parameterIndex < function.parameters.size();
-                              ++parameterIndex)
+                              parameterIndex++)
                          {
                               const auto& parameter = function.parameters[parameterIndex];
                               if (parameterIndex != 0) current += ", ";

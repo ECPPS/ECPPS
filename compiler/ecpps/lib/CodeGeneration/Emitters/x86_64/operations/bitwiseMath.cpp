@@ -69,11 +69,11 @@ static std::vector<std::byte> AsmBinaryOr(Width width, RegisterOperand target, c
                {
                     return AsmBinaryOr(width, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -92,11 +92,11 @@ static std::vector<std::byte> AsmBinaryOr(Width width, MemoryOperand target, con
                {
                     return AsmBinaryOr(width, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -123,11 +123,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitBinaryOr(
                {
                     return AsmBinaryOr(instructionWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -193,11 +193,11 @@ static std::vector<std::byte> AsmBinaryAnd(Width width, RegisterOperand target, 
                {
                     return AsmBinaryAnd(width, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -216,11 +216,11 @@ static std::vector<std::byte> AsmBinaryAnd(Width width, MemoryOperand target, co
                {
                     return AsmBinaryAnd(width, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid OR source");
                },
@@ -248,11 +248,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitBinaryAnd(
                {
                     return AsmBinaryAnd(instructionWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -318,11 +318,11 @@ static std::vector<std::byte> AsmBinaryXor(Width width, RegisterOperand target, 
                {
                     return AsmBinaryXor(width, target, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -341,11 +341,11 @@ static std::vector<std::byte> AsmBinaryXor(Width width, MemoryOperand target, co
                {
                     return AsmBinaryXor(width, target, integer);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -373,11 +373,11 @@ std::vector<std::byte> ecpps::codegen::emitters::X8664Emitter::EmitBinaryXor(
                {
                     return AsmBinaryXor(instructionWidth, mem, source);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid ADD source");
                },
@@ -412,15 +412,15 @@ static std::vector<std::byte> AsmBitwiseNot(Width width, const Operand& operand)
                {
                     return AsmBitwiseNot(width, mem);
                },
-               [](const StackOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const StackOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("unresolved StackOperand: Finalise must run before emission");
                },
-               [](const IntegerOperand&) -> std::vector<std::byte>
+               [] [[noreturn]] (const IntegerOperand&) -> std::vector<std::byte>
                {
                     throw TracedException("invalid NOT operand: x86-64 NOT does not accept an immediate operand");
                },
-               [](auto&&...) -> std::vector<std::byte>
+               [] [[noreturn]] (auto&&...) -> std::vector<std::byte>
                {
                     throw TracedException("invalid NOT operand");
                },

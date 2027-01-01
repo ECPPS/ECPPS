@@ -12,6 +12,7 @@
 #include <Optimiser/passes/deadCode.h>
 #include <TypeSystem/TypeBase.h>
 #include <ecpps/utilitieslib/RuntimeAssert.h>
+#include <ecpps/utilitieslib/Trace.h>
 #include <atomic>
 #include <format>
 #include <ranges>
@@ -544,8 +545,9 @@ void ecpps::codegen::ParsingContext::ParseAddNode(const ir::SSAAddNode& node)
                     std::format("Addition operands have different widths ({} and {} bits; SSA registers {} and {})",
                                 width, rightWidth, ssaLeftIndex, ssaRightIndex));
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -574,8 +576,9 @@ void ecpps::codegen::ParsingContext::ParseSubNode(const ir::SSASubNode& node)
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -604,8 +607,9 @@ void ecpps::codegen::ParsingContext::ParseLeftShiftNode(const ir::SSALeftShiftNo
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -634,8 +638,9 @@ void ecpps::codegen::ParsingContext::ParseRightShiftNode(const ir::SSARightShift
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -664,8 +669,9 @@ void ecpps::codegen::ParsingContext::ParseBinOrNode(const ir::SSABinOrNode& node
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -694,8 +700,9 @@ void ecpps::codegen::ParsingContext::ParseBinAndNode(const ir::SSABinAndNode& no
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -725,8 +732,9 @@ void ecpps::codegen::ParsingContext::ParseBinXorNode(const ir::SSABinXorNode& no
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -751,8 +759,9 @@ void ecpps::codegen::ParsingContext::ParseBitwiseNotNode(const ir::SSABitwiseNot
 
      auto width = describedLeft.width;
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaOperandIndex);
 
@@ -779,8 +788,9 @@ void ecpps::codegen::ParsingContext::ParseMultiplicationNode(const ir::SSAMulNod
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -809,8 +819,9 @@ void ecpps::codegen::ParsingContext::ParseDivisionNode(const ir::SSADivNode& nod
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualRightIndex).width,
                     "Widths don't match while getting a common width");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaLeftIndex);
      this->DereferenceSSA(ssaRightIndex);
@@ -834,8 +845,9 @@ void ecpps::codegen::ParsingContext::ParseArithmeticNegationNode(const ir::SSAAr
 
      auto width = describedLeft.width;
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, width, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaOperandIndex);
 
@@ -862,8 +874,9 @@ void ecpps::codegen::ParsingContext::ParseConvertNode(const ir::SSAConvertNode& 
      runtime_assert(width == this->virtualRegisterAllocationMap.GetDescriptorFromVirtual(virtualSourceIndex).width,
                     "Sizes don't match while getting a common size");
 
-     ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, targetSize, AllocationDescriptor::Type::Temporary));
+     ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, targetSize, AllocationDescriptor::Type::Temporary),
+     };
 
      this->DereferenceSSA(ssaSourceIndex);
 
@@ -917,7 +930,7 @@ void ecpps::codegen::ParsingContext::ParseLoadNode(const ir::SSALoadNode& node)
 
      const auto allocationType =
           node.Access().isAggregate ? AllocationDescriptor::Type::Allocation : AllocationDescriptor::Type::Temporary;
-     ir::abstract::VirtualRegister allocatedIndex(this->AllocateVirtual(ssaResultIndex, width, allocationType));
+     ir::abstract::VirtualRegister allocatedIndex{this->AllocateVirtual(ssaResultIndex, width, allocationType)};
 
      this->DereferenceSSA(ssaSourceIndex);
 
@@ -1168,8 +1181,9 @@ void ecpps::codegen::ParsingContext::ParsePointerConvertNode(const ir::SSAPointe
      runtime_assert(node.Src().Width() == resultWidth, "Pointer conversion changed the pointer width");
 
      const auto virtualSourceIndex = this->virtualRegisterAllocationMap.FindVirtualBySSA(ssaSourceIndex);
-     const ir::abstract::VirtualRegister allocatedIndex(
-          this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary));
+     const ir::abstract::VirtualRegister allocatedIndex{
+          this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary),
+     };
      const ir::abstract::VirtualRegister virtualSource{virtualSourceIndex};
 
      this->DereferenceSSA(ssaSourceIndex);
@@ -1195,8 +1209,9 @@ void ecpps::codegen::ParsingContext::ParsePointerConvertNode(const ir::SSAPointe
           const auto ssaSourceIndex = allocationRegister->Index();
           const auto virtualSourceIndex = this->virtualRegisterAllocationMap.FindVirtualBySSA(ssaSourceIndex);
 
-          ir::abstract::VirtualRegister allocatedIndex(
-               this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary));
+          ir::abstract::VirtualRegister allocatedIndex{
+               this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary),
+          };
 
           this->DereferenceSSA(ssaSourceIndex);
 
@@ -1228,8 +1243,9 @@ void ecpps::codegen::ParsingContext::ParsePointerConvertNode(const ir::SSAPointe
 
           const auto stringIndex = this->assembly->AddString(bytes);
 
-          ir::abstract::VirtualRegister allocatedIndex(
-               this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary));
+          ir::abstract::VirtualRegister allocatedIndex{
+               this->AllocateVirtual(ssaResultIndex, resultWidth, AllocationDescriptor::Type::Temporary),
+          };
           ir::abstract::VirtualRegister tableIndex{static_cast<std::size_t>(stringIndex.indexInTable)};
           ir::abstract::VirtualRegister tableOffset{static_cast<std::size_t>(stringIndex.offset)};
 
@@ -1524,6 +1540,7 @@ static Routine CompileRoutine(ecpps::codegen::AssemblyContext& context, const ec
      const auto& body = node.Body();
      for (std::size_t index = 0; index < body.size(); index++)
      {
+          const ecpps::trace::Scope nodeScope{"IR instruction", {.position = index + 1}};
           if (const auto* compare = dynamic_cast<const ecpps::ir::SSACompareNode*>(body[index].get());
               compare && compare->Result().UseCount() == 1 && index + 1 < body.size())
           {
@@ -1557,8 +1574,14 @@ static Routine CompileRoutine(ecpps::codegen::AssemblyContext& context, const ec
                : ecpps::abi::ABI::MangleName(node.Linkage(), node.Name(), node.CallingConvention(), node.ReturnType(),
                                              parameters, node.NamespacePath());
 
-     return Routine(std::move(parseContext.instructions), mangledName, std::vector<ecpps::ir::abstract::Instruction>{},
-                    parseContext.functionUsageTable, node.Scope(), parseContext.functionUsageTable);
+     return Routine{
+          .virtualInstructions = std::move(parseContext.instructions),
+          .name = mangledName,
+          .physicalInstructions = {},
+          .scopes = parseContext.functionUsageTable,
+          .currentScope = node.Scope(),
+          .copyOfUsageTable = parseContext.functionUsageTable,
+     };
 }
 
 void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, SourceFile& source,
@@ -1572,6 +1595,8 @@ void ecpps::codegen::Compile(AssemblyContext& context, CompilerConfig& config, S
           auto* procedure = dynamic_cast<ecpps::ir::ProcedureNode*>(node.get());
           if (procedure == nullptr) continue;
 
+          const auto& procedureName = procedure->Name();
+          const trace::Scope functionScope{"Function", {.label = procedureName}};
           target->registerMap->Reset();
           ir::CreateReferenceMap(*target->registerMap, procedure->Body()); // per routine, not global
 

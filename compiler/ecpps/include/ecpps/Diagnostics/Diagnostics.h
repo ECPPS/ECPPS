@@ -1,4 +1,5 @@
 #pragma once
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <ecpps/Diagnostics/Error.h>
 #include <ecpps/platformlib/StackTrace.h>
@@ -49,7 +50,7 @@ namespace ecpps
           {
                return this->_message.c_str();
           }
-          [[nodiscard]] const NativeStackTrace& Trace() const noexcept
+          [[nodiscard]] const NativeStackTrace& Trace(void) const noexcept
           {
                return _trace;
           }
@@ -58,12 +59,19 @@ namespace ecpps
                return this->_inner;
           }
 
+          [[nodiscard]] const std::string& ProgramTrace(void) const noexcept
+          {
+               return _programTrace;
+          }
+
      private:
           std::string _message;
+          std::string _programTrace = trace::Snapshot();
           NativeStackTrace _trace = platformlib::CaptureStack();
           std::exception_ptr _inner;
      };
 
+     [[noreturn]] void IssueICEWithTrace(std::string_view message, const std::string& program);
      [[noreturn]] void IssueICE(const TracedException& exception);
      [[noreturn]] void IssueICE(std::string_view message);
      [[noreturn]] void IssueICE(std::string_view message, const NativeStackTrace& trace);

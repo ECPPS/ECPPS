@@ -28,6 +28,8 @@ template <> struct ecpps::platformlib::PointerInterconvertibility<ecpps::platfor
 #include <cstdint>
 #include <vector>
 
+ecpps::platformlib::NativeException::~NativeException(void) = default;
+
 ecpps::platformlib::DebuggerContext& ecpps::platformlib::debugger::New(void)
 {
 #ifdef _WIN32
@@ -116,12 +118,12 @@ std::vector<void*> ecpps::platformlib::debugger::WalkTrace([[maybe_unused]] Debu
      std::vector<void*> stack;
      ptrace(PTRACE_ATTACH, pid, nullptr, nullptr); // NOLINT(cppcoreguidelines-pro-type-vararg)
      waitpid(pid, nullptr, 0);
-     for (int i = 0; i < 64; i++)
+     while (stack.size() < 64)
      {
           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-          void* addr = reinterpret_cast<void*>(ptrace(PTRACE_PEEKUSER, pid, sizeof(void*) * 16, nullptr));
-          if (addr == nullptr) break;
-          stack.push_back(addr);
+          void* address = reinterpret_cast<void*>(ptrace(PTRACE_PEEKUSER, pid, sizeof(void*) * 16, nullptr));
+          if (address == nullptr) break;
+          stack.push_back(address);
      }
      ptrace(PTRACE_DETACH, pid, nullptr, nullptr); // NOLINT(cppcoreguidelines-pro-type-vararg)
      return stack;

@@ -1,4 +1,5 @@
 #include <Shared/Config.h>
+#include <ecpps/utilitieslib/Trace.h>
 
 #include <bit>
 #include <cctype>
@@ -923,6 +924,28 @@ ecpps::CompilerConfig::CompilerConfig(
                CommandLineError(option.index, option.original, std::format("unknown warnings mode '{}'", option.value));
           }
 
+          if (EqualsInsensitive(option.name, "ice-trace"))
+          {
+               if (EqualsInsensitive(option.value, "off")) ice.mode = trace::Mode::Off;
+               else if (EqualsInsensitive(option.value, "compact"))
+                    ice.mode = trace::Mode::Compact;
+               else if (EqualsInsensitive(option.value, "full"))
+                    ice.mode = trace::Mode::Full;
+               else
+                    CommandLineError(option.index, option.original, "expected off, compact or full");
+               continue;
+          }
+          if (EqualsInsensitive(option.name, "ice-stalls") || EqualsInsensitive(option.name, "ice-nodes"))
+          {
+               auto& setting = EqualsInsensitive(option.name, "ice-nodes") ? ice.nodes : ice.stalls;
+               if (EqualsInsensitive(option.value, "on")) setting = true;
+               else if (EqualsInsensitive(option.value, "off"))
+                    setting = false;
+               else
+                    CommandLineError(option.index, option.original, "expected on or off");
+               continue;
+          }
+
           if (EqualsInsensitive(option.name, "verbose"))
           {
                if (!option.hasValue)
@@ -1285,6 +1308,9 @@ void ecpps::CompilerConfig::PrintHelpAndExit(void)
 
      std::println();
      std::println("Diagnostics:");
+     std::println("  /ice-trace:off|compact|full  Program trace in ICE reports (default compact)");
+     std::println("  /ice-stalls:on|off          Detect compiler non-progress (default on)");
+     std::println("  /ice-nodes:on|off           Enable deliberate ICE expressions (default on)");
      std::println("  /verbose");
      std::println("      Enable the default verbose pipeline diagnostics.");
      std::println();

@@ -434,18 +434,24 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
 
      if (auto* const returnNode = dynamic_cast<ast::ReturnNode*>(node.get()); returnNode != nullptr)
      {
+          const trace::Scope statement{"return statement",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseReturn(*returnNode);
           return;
      }
      if (auto* const variableDeclarationNode = dynamic_cast<ast::VariableDeclarationNode*>(node.get());
          variableDeclarationNode != nullptr)
      {
+          const trace::Scope statement{"variable declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseVariableDeclaration(*variableDeclarationNode);
           return;
      }
 
      if (auto* const namespaceNode = dynamic_cast<ast::NamespaceNode*>(node.get()); namespaceNode != nullptr)
      {
+          const trace::Scope statement{"namespace declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseNamespace(*namespaceNode);
           return;
      }
@@ -458,22 +464,30 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
 
      if (auto* const ifNode = dynamic_cast<ast::IfStatementNode*>(node.get()); ifNode != nullptr)
      {
+          const trace::Scope statement{"if statement",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseIfStatement(*ifNode);
           return;
      }
 
      if (auto* const whileNode = dynamic_cast<ast::WhileStatementNode*>(node.get()); whileNode != nullptr)
      {
+          const trace::Scope statement{"while statement",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseWhileStatement(*whileNode);
           return;
      }
      if (auto* const forNode = dynamic_cast<ast::ForStatementNode*>(node.get()); forNode != nullptr)
      {
+          const trace::Scope statement{"for statement",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseForStatement(*forNode);
           return;
      }
      if (auto* const doWhileNode = dynamic_cast<ast::DoWhileStatementNode*>(node.get()); doWhileNode != nullptr)
      {
+          const trace::Scope statement{"do statement",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseDoWhileStatement(*doWhileNode);
           return;
      }
@@ -490,6 +504,8 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
 
      if (auto* const aliasNode = dynamic_cast<ast::TypeAliasNode*>(node.get()); aliasNode != nullptr)
      {
+          const trace::Scope statement{"alias declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           const auto* targetType = ParseType(aliasNode->TargetType());
           if (targetType == nullptr)
           {
@@ -513,6 +529,8 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
      }
      if (auto* const usingNode = dynamic_cast<ast::UsingDeclarationNode*>(node.get()); usingNode != nullptr)
      {
+          const trace::Scope statement{"using declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           const auto* targetName = dynamic_cast<const ast::QualifiedIdNode*>(usingNode->TargetName().get());
           if (targetName == nullptr) throw TracedException("Using-declaration target was not qualified");
 
@@ -570,11 +588,15 @@ void ecpps::ir::IR::ParseNode(const ast::NodePointer& node)
      }
      if (auto* const classNode = dynamic_cast<ast::ClassType*>(node.get()); classNode != nullptr)
      {
+          const trace::Scope statement{"class declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseClassNode(*classNode);
           return;
      }
      if (auto* const templateNode = dynamic_cast<ast::TemplateNode*>(node.get()); templateNode != nullptr)
      {
+          const trace::Scope statement{"template declaration",
+                                       {.line = node->Source().line, .column = node->Source().position}};
           ParseTemplateNode(*templateNode);
           return;
      }
@@ -1127,6 +1149,13 @@ bool ecpps::ir::IR::ParseConstructorDefinition(const ast::FunctionDefinitionNode
 
 void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& node)
 {
+     const auto* id = dynamic_cast<const ast::IdentifierNode*>(node.Signature().name.get());
+     const trace::Scope functionTrace{"function",
+                                      {
+                                           .line = node.Source().line,
+                                           .column = node.Source().position,
+                                           .label = id ? id->Value().View() : std::string_view{},
+                                      }};
      if (ParseConstructorDefinition(node)) return;
 
      if (const auto error = UnsupportedOperator(node.Signature().name.get()); error.has_value())

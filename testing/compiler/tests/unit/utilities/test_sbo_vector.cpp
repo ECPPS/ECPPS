@@ -212,7 +212,7 @@ TEST_CASE("SBOVector - Iterator correctness", "[utilities][sbo_vector]")
           int count = 0;
           for (const auto* it = constVec.begin(); it != constVec.end(); ++it)
           {
-               ++count;
+               count++;
           }
           REQUIRE((count == 5));
      }
