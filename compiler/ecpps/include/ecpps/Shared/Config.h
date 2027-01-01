@@ -189,14 +189,14 @@ namespace ecpps
 
           OptimisationFeatureSets optimisations{};
 
-          abi::encoding::CompilationContext target{};
-          abi::encoding::CompilationId currentTarget{};
-
           Size sizeSize{};
           Size ptrdiffSize{};
           Size boolSize{};
           Size intptrSize{};
           std::vector<MacroReplacement> predefinedMacros{};
+
+          abi::encoding::CompilationContext target{};
+          abi::encoding::CompilationId currentTarget{};
 
           [[nodiscard]] bool IsVerbose(VerboseFeature feature) const noexcept
           {
