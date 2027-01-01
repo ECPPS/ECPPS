@@ -91,7 +91,7 @@ namespace ecpps::ir
 
      bool IsDependent(typeSystem::NonowningTypePointer type)
      {
-          auto checkpoint = type;
+          const auto* checkpoint = type;
           std::size_t distance = 0;
           std::size_t interval = 1;
 

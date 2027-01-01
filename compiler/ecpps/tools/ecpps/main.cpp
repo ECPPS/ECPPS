@@ -380,8 +380,10 @@ namespace ecpps::cli
                auto& ast = sourceAST->nodes;
                ast = astParser.Parse(astContext);
                if (linkTrigger.message.empty())
-                    linkTrigger = {astParser.TriggerMessage(ast::ICEStage::Linking),
-                                   astParser.TriggerTrace(ast::ICEStage::Linking)};
+                    linkTrigger = {
+                         .message = astParser.TriggerMessage(ast::ICEStage::Linking),
+                         .program = astParser.TriggerTrace(ast::ICEStage::Linking),
+                    };
 
                if (config.IsVerbose(VerboseFeature::AST))
                {

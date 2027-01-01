@@ -945,10 +945,11 @@ namespace ecpps::ast
           Optimisation,
           CodeGeneration,
           Assembly,
-          Linking
+          Linking,
      };
-     inline constexpr std::array<std::string_view, 6> ICENames{"__ice_ast",     "__ice_ir",  "__ice_opt",
-                                                               "__ice_codegen", "__ice_asm", "__ice_link"};
+     inline constexpr std::array<std::string_view, 6> ICENames{
+          "__ice_ast", "__ice_ir", "__ice_opt", "__ice_codegen", "__ice_asm", "__ice_link",
+     };
 
      class ICEExpressionNode final : public IntegerLiteralNode
      {
@@ -957,7 +958,7 @@ namespace ecpps::ast
           {
           }
           ICEStage stage;
-          std::string ToString(std::size_t indent) const override
+          [[nodiscard]] std::string ToString(std::size_t indent) const override
           {
                return std::string(indent, ' ') + std::string(ICENames[static_cast<std::size_t>(stage)]);
           }
@@ -1247,7 +1248,7 @@ namespace ecpps::ast
                std::string trace{};
           };
           std::vector<Request> _requests;
-          trace::Detail TraceDetail(void) const noexcept;
+          [[nodiscard]] trace::Detail TraceDetail(void) const noexcept;
 
           std::vector<Token> _tokens;
           Token _end{TokenType::EndOfInput, std::monostate{}, _tokens.empty() ? Location{} : _tokens.back().location};

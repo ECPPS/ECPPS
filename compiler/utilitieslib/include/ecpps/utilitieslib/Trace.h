@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -13,7 +14,7 @@ namespace ecpps::trace
      {
           Off,
           Compact,
-          Full
+          Full,
      };
      struct Options
      {
@@ -66,6 +67,6 @@ namespace ecpps::trace
 
      private:
           void Enter(std::string_view routine) noexcept;
-          void Leave(void) noexcept;
+          void Leave(void) const noexcept;
      };
 } // namespace ecpps::trace

@@ -359,14 +359,14 @@ ecpps::ast::ASTExpected ecpps::ast::AST::ParseTypeId(ASTContext& context, bool t
      const trace::ProductionGuard production{this, __func__, _position};
      auto source = this->Peek().location;
 
-     auto parseCV = [this]
+     auto parseCV = [this, routine = std::string_view{__func__}]
      {
           bool isConst = false;
           bool isVolatile = false;
 
           for (trace::ProgressGuard progress; Peek().type == TokenType::Keyword;)
           {
-               progress.Check(_position, __func__);
+               progress.Check(_position, routine);
                const auto& kw = std::get<InternedString>(Peek().value);
                if (kw == "const")
                {
@@ -2889,7 +2889,7 @@ NodePointer ecpps::ast::AST::ParsePrimaryExpression([[maybe_unused]] ASTContext&
                if (stageName != ICENames.end())
                {
                     const auto stage = static_cast<ICEStage>(std::ranges::distance(ICENames.begin(), stageName));
-                    _requests.push_back({_position, stage, trace::Snapshot()});
+                    _requests.push_back({.position = _position, .stage = stage, .trace = trace::Snapshot()});
                     Advance();
                     return NodePointer(new (context) ICEExpressionNode(stage, currentToken.location));
                }

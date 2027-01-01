@@ -14,9 +14,11 @@ std::vector<ecpps::Token> ecpps::Tokeniser::Tokenise(const std::vector<Preproces
      for (const auto& preprocessorToken : ppTokens)
      {
           const trace::Scope tokenScope{"Token",
-                                        {.line = preprocessorToken.source.line,
-                                         .column = preprocessorToken.source.position,
-                                         .label = preprocessorToken.value.View()}};
+                                        {
+                                             .line = preprocessorToken.source.line,
+                                             .column = preprocessorToken.source.position,
+                                             .label = preprocessorToken.value.View(),
+                                        }};
           switch (preprocessorToken.type)
           {
           case PreprocessingTokenType::Identifier:

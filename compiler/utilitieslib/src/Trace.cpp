@@ -8,7 +8,7 @@
 namespace ecpps::trace
 {
      static thread_local Options options;
-#if defined(__linux__)
+#ifdef __linux__
      __attribute__((tls_model("initial-exec")))
 #endif
      static constinit thread_local State active;
@@ -38,7 +38,7 @@ namespace ecpps::trace
           active.top.store(this, std::memory_order_release);
      }
 
-     void Scope::Leave(void) noexcept
+     void Scope::Leave(void) const noexcept
      {
           if (std::uncaught_exceptions() > exceptions && failure.empty())
           {
@@ -48,6 +48,7 @@ namespace ecpps::trace
                }
                catch (...)
                {
+                    failure.clear();
                }
           }
           state->top.store(parent, std::memory_order_release);

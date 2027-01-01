@@ -1151,9 +1151,11 @@ void ecpps::ir::IR::ParseFunctionDefinition(const ast::FunctionDefinitionNode& n
 {
      const auto* id = dynamic_cast<const ast::IdentifierNode*>(node.Signature().name.get());
      const trace::Scope functionTrace{"function",
-                                      {.line = node.Source().line,
-                                       .column = node.Source().position,
-                                       .label = id ? id->Value().View() : std::string_view{}}};
+                                      {
+                                           .line = node.Source().line,
+                                           .column = node.Source().position,
+                                           .label = id ? id->Value().View() : std::string_view{},
+                                      }};
      if (ParseConstructorDefinition(node)) return;
 
      if (const auto error = UnsupportedOperator(node.Signature().name.get()); error.has_value())
